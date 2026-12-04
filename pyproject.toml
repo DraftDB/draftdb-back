@@ -14,9 +14,15 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "bandit>=1.9.4",
+    "go-task-bin>=3.55.0",
     "httpx2>=2.17.1",
+    "mypy>=2.4.1",
+    "pylint>=4.1.5",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+    "ty>=1.1.0",
 ]
 
 [tool.pytest]
@@ -33,3 +39,69 @@ omit = [
 	"*/tests/*",
     "*/.venv/*"
 ]
+
+[tool.pylint]
+max-line-length = 120
+disable = [
+    "C0112",
+    "C0114",
+    "C0115",
+    "C0116",
+    "W0613"
+]
+
+[tool.ruff]
+src = ["app", "tests"]
+exclude = ["docs","tests"]
+line-length = 120
+preview = true
+
+[tool.ruff.lint]
+ignore = ["T20","T10","D","DOC","ERA"]
+select = [
+    "A",
+    "ANN",
+    "ARG",
+    "ASYNC",
+    "B",
+    "BLE",
+    "C4",
+    "C90",
+    "COM",
+    "E",
+    "EM",
+    "EXE",
+    "F",
+    "FAST",
+    "FLY",
+    "FIX",
+    "FURB",
+    "G",
+    "I",
+    "ICN",
+    "INP",
+    "ISC",
+    "LOG",
+    "N",
+    "PERF",
+    "PL",
+    "PIE",
+    "PGH",
+    "PTH",
+    "PYI",
+    "Q",
+    "RSE",
+    "RET",
+    "RUF",
+    "SLF",
+    "SIM",
+    "SLOT",
+    "TID",
+    "TRY",
+    "UP",
+    "YTT",
+    "W"
+]
+
+[tool.ty]
+src.exclude = ["tests"]

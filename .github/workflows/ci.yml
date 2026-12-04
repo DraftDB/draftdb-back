@@ -73,3 +73,47 @@ jobs:
 
       - name: Lancer les tests
         run: uv run pytest -v -rs
+  lint:
+    name: "Installe Python, les dépendances et lance les outils de lint."
+    runs-on: 'ubuntu-26.04'
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        command: [uv run ruff format --check, uv run ruff check, uv run pylint src, uv run mypy src, uv run ty check]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      
+      - name: Setup Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14'
+      
+      - name: Restore cached venv
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: restore-venv
+        with:
+          key: venv-ubuntu-26.04-${{ hashFiles('**/uv.lock') }}
+          restore-keys: |
+            venv-ubuntu-26.04-
+          path: .venv
+
+      - name: Install dependencies
+        if: steps.restore-venv.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install --upgrade pip uv
+          uv sync --all-groups
+
+      - name: Cache venv
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: venv-ubuntu-26.04-${{ hashFiles('**/uv.lock') }}
+          path: .venv
+      
+      - name: Excecute linting
+        run: |
+          ${{ matrix.command }}
