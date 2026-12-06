@@ -1,0 +1,35 @@
+[project]
+name = "DraftDB"
+version = "1.0.0"
+description = "Application Backend du projet DraftDB."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi[standard-no-fastapi-cloud-cli]>=0.165.1",
+    "psycopg[binary]>=3.3.9",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "sqlalchemy>=2.1.9",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.17.1",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+]
+
+[tool.pytest]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = ["integration: nécessite la base PostgreSQL du docker-compose (docker compose up -d)"]
+
+[tool.fastapi]
+entrypoint = "app.main:app"
+
+[tool.coverage.run]
+source = ["app"]
+omit = [
+	"*/tests/*",
+    "*/.venv/*"
+]

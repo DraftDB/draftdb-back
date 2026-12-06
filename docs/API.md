@@ -12,7 +12,7 @@ du client elles répondent**. Le détail de chaque route (entrées, sorties, err
 
 ### Documentation interactive
 
-Quand le serveur tourne (`python -m uvicorn app.main:app --reload`) :
+Quand le serveur tourne (`uv run fastapi dev`) :
 
 | Adresse | Rôle |
 |---|---|

@@ -65,13 +65,15 @@ sans doute, mais elles n'ont pas été vérifiées.
 | WSL 2 (Windows seulement) | avec une distribution Ubuntu | Moteur de Docker Desktop |
 | Python | **3.13** ou plus récent (testé en 3.13 et 3.14 ; la CI utilise 3.14) | API |
 | PostgreSQL | **16** | Base de données (image `postgres:16`) |
-| FastAPI / Uvicorn | 0.162.7 / 0.54.0 | API et serveur |
-| SQLAlchemy / psycopg | 2.1.8 / 3.3.9 | Accès à la base (SQL direct) |
-| Pydantic / pydantic-settings | 2.x / 2.16.3 | Validation et configuration |
-| pytest / httpx | 9.2.0 / 0.28.1 | Tests |
+| FastAPI / Uvicorn | >=0.165.1 / >=0.55.0 | API et serveur |
+| SQLAlchemy / psycopg | >=2.1.9 / >=3.3.9 | Accès à la base (SQL direct) |
+| Pydantic / pydantic-settings | >=2.14.4 / >=2.16.4 | Validation et configuration |
+| pytest / httpx2 | >=9.2.0 / >=2.17.1 | Tests |
+| pytest-cov | >=7.1.0 | Couverture des tests |
 | Git | récent | Clonage |
+| uv | >=0.13.7 | Gestionnaire de paquet et configuration des dépendances de dev |
 
-Les dépendances sont dans `requirements.txt` (exécution) et `requirements-dev.txt` (tests).
+Le détail des dépendances est dans `pyproject.toml`.
 
 ---
 
@@ -95,12 +97,14 @@ sur **WSL 2**. Sans eux, la commande `docker compose` n'existe pas ou ne trouve 
    *Applications*, *Paramètres avancés des applications*, *Alias d'exécution d'application*, puis désactiver
    `python.exe` et `python3.exe`.
 5. **Installer Git pour Windows** (https://git-scm.com/download/win).
+6. **Installer uv**. Exécutez cette commande dans PowerShell pour installer uv : `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`. Vous devrez ensuite redémarrer votre PowerShell une fois.
 
 Vérifier dans un **nouveau** PowerShell :
 
 ```powershell
 python --version             # doit afficher 3.13 ou plus
 git --version
+uv --version
 docker --version
 docker compose version
 docker run --rm hello-world
@@ -121,6 +125,7 @@ La dernière commande doit afficher « Hello from Docker! ».
     `python3.13 -m venv .venv`.
   - macOS : l'installateur de https://www.python.org/downloads/ ou `brew install python@3.13`.
 - **Git** : `sudo apt install git` (Ubuntu) ; sur macOS, il est proposé au premier appel de `git`.
+- **uv** : `curl -LsSf https://astral.sh/uv/install.sh | sh` ou avec wget si vous n'avez pas curl `wget -qO- https://astral.sh/uv/install.sh | sh` à exécuter dans le terminal.
 
 Sous Linux et macOS, la commande s'appelle `python3` **tant que l'environnement virtuel n'est pas activé** ; une fois
 activé, `python` suffit.
@@ -142,9 +147,9 @@ docker compose up -d                 # PostgreSQL 16 : crée la base, joue db/01
 
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements-dev.txt
+uv sync                              # avec l'option --all-groups pour installer les dépendances de développement
 
-python -m uvicorn app.main:app --reload
+uv run fastapi dev
 ```
 
 **Linux et macOS** :
@@ -158,9 +163,9 @@ docker compose up -d
 
 python3 -m venv .venv                # ou python3.13 -m venv .venv (voir plus haut)
 source .venv/bin/activate
-python -m pip install -r requirements-dev.txt
+uv sync                              # avec l'option --all-groups si besoin (voir plus haut)
 
-python -m uvicorn app.main:app --reload
+uv run fastapi dev
 ```
 
 Au **tout premier** `docker compose up -d`, PostgreSQL met quelques secondes à créer la base et à jouer les scripts de
@@ -178,9 +183,6 @@ est prête quand `docker compose logs db` affiche « database system is ready to
 | http://127.0.0.1:8000/api/health | État de l'API et de la base : `{"status": "ok", "database": "ok"}` |
 
 Vérifier que la base tourne : `docker compose ps` (le service `db` doit être « running »).
-
-> Toujours `python -m pip` plutôt que `pip`, et `python -m uvicorn` plutôt que `uvicorn` : voir le
-> [dépannage](#dépannage).
 
 ### Essayer l'API dans Swagger
 
@@ -264,15 +266,14 @@ cela **efface la base locale**.
 ## Tests
 
 ```powershell
-python -m pytest
+uv run pytest --cov
 ```
 
 - Les tests marqués `integration` ont besoin de la base démarrée (`docker compose up -d`) et d'un `.env`. Sinon, ils
   sont **sautés** (`skipped`), pas en échec.
 - Chaque test d'intégration s'exécute dans une **transaction annulée** à la fin : aucune donnée ne reste en base.
 - Les tests unitaires (validation des objets ChartDB, traduction en lignes de tables) tournent **sans base**.
-- Un test précis : `python -m pytest tests/test_table_ajout.py -v`.
-- L'avertissement `StarletteDeprecationWarning` (`httpx`) est connu et sans conséquence.
+- Un test précis : `uv run pytest tests/test_table_ajout.py -v --cov`.
 
 La stratégie de test est détaillée dans [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#tests).
 
