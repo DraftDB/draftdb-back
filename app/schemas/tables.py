@@ -3,9 +3,8 @@
 from pydantic import BaseModel
 
 from app.schemas.chartdb import DBTable
-from app.schemas.regles import Avertissement
 
-__all__ = ["Avertissement", "TableAjout", "TableAjoutee", "TableSupprimee"]
+__all__ = ["TableAjout", "TableSupprimee"]
 
 
 class TableAjout(DBTable):
@@ -15,17 +14,6 @@ class TableAjout(DBTable):
     DBTable, communes avec l'import. Ce qui dépend de la base (nom de table libre dans le projet, types admis
     selon le dialecte du projet, identifiants déjà utilisés ou à restaurer) est contrôlé par le service.
     """
-
-
-class TableAjoutee(BaseModel):
-    table: dict  # objet DBTable de ChartDB tel qu'il est enregistré (P1)
-    numero_sequence: int
-    # Avertissement « table sans clé primaire » seulement (RG-12) : champ conservé pour le front existant.
-    avertissement: Avertissement | None  # toujours présent dans la réponse : le client lit la même structure
-    # Tous les avertissements non bloquants (EX-05) : clé primaire, mots réservés, noms à protéger.
-    avertissements: list[Avertissement]
-    # True si la table reprend l'identifiant d'une table supprimée du même projet (annuler, RG-09 précisée).
-    restauree: bool
 
 
 class TableSupprimee(BaseModel):

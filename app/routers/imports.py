@@ -1,11 +1,10 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
-from sqlalchemy.orm import Session
+from fastapi import APIRouter
 
-from app.database import get_db
+from app.database import DBSession
 from app.schemas.imports import ImportRequest, ImportResponse
-from app.security import get_current_user
+from app.security import CurrentUser
 from app.services.importer import importer_diagramme
 
 router = APIRouter(tags=["Import de dump"])
@@ -14,7 +13,6 @@ router = APIRouter(tags=["Import de dump"])
 @router.post(
     "/projets/{id_projet}/import",
     status_code=201,
-    response_model=ImportResponse,
     summary="Importer le diagramme obtenu à partir d'un dump (CU 1.5)",
     responses={
         401: {"description": "Utilisateur non identifié"},
@@ -28,7 +26,7 @@ router = APIRouter(tags=["Import de dump"])
 def importer_dump(
     id_projet: UUID,
     requete: ImportRequest,
-    db: Session = Depends(get_db),
-    id_utilisateur: UUID = Depends(get_current_user),
-):
+    db: DBSession,
+    id_utilisateur: CurrentUser,
+) -> ImportResponse:
     return importer_diagramme(db, id_projet, id_utilisateur, requete)

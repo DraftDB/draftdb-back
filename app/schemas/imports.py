@@ -3,8 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.avertissements import Avertissement
 from app.schemas.chartdb import Diagramme
-from app.schemas.regles import Avertissement
 
 
 class FichierImport(BaseModel):

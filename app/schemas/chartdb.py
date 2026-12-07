@@ -5,7 +5,7 @@ tels qu'il les a reçus. Les noms (camelCase) suivent le modèle ChartDB (dossie
 conception, § 3.3.3) : à vérifier contre src/lib/domain de ChartDB v1.20.1.
 """
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -65,7 +65,7 @@ class DBTable(ChartDBModel):
     indexes: list[DBIndex] = []
 
     @model_validator(mode="after")
-    def verifier_regles_internes(self):
+    def verifier_regles_internes(self) -> Self:
         """Règles qui se voient dans la table seule, communes à l'ajout (CU 2.1) et à l'import (CU 1.5).
 
         RG-10 entre colonnes (sans tenir compte de la casse), RG-12, RG-14 et unicité des identifiants
@@ -78,8 +78,10 @@ class DBTable(ChartDBModel):
                 raise ValueError(f"Identifiant en double dans la table : {champ.id!r}.")
             ids_elements.add(champ.id)
             if cle_nom(champ.name) in noms_colonnes:  # RG-10
-                raise ValueError(f"Deux colonnes de la table {self.name!r} portent le nom {champ.name!r} "
-                                 "(sans tenir compte de la casse, RG-10).")
+                raise ValueError(
+                    f"Deux colonnes de la table {self.name!r} portent le nom {champ.name!r} "
+                    "(sans tenir compte de la casse, RG-10).",
+                )
             noms_colonnes.add(cle_nom(champ.name))
             if champ.primary_key and champ.nullable:  # RG-12
                 raise ValueError(f"La colonne {self.name}.{champ.name} est clé primaire mais nullable (RG-12).")
@@ -94,7 +96,9 @@ class DBTable(ChartDBModel):
                 raise ValueError(f"L'index {index.name!r} cite deux fois la même colonne (RG-14).")
             inconnues = set(index.field_ids) - ids_colonnes
             if inconnues:  # RG-14
-                raise ValueError(f"L'index {index.name!r} cite des colonnes absentes de sa table : {sorted(inconnues)}.")
+                raise ValueError(
+                    f"L'index {index.name!r} cite des colonnes absentes de sa table : {sorted(inconnues)}.",
+                )
         return self
 
 
@@ -121,21 +125,24 @@ class Diagramme(ChartDBModel):
     dependencies: list[dict] = []
 
     @model_validator(mode="after")
-    def verifier_coherence(self):
+    def verifier_coherence(self) -> Self:
         """Règles entre tables (RG-10, RG-13, unicité des identifiants), contrôlées avant toute écriture.
 
         Les règles internes à chaque table (RG-10 entre colonnes, RG-12, RG-14) sont vérifiées par DBTable.
         """
         if not self.tables:
             raise ValueError("Le diagramme ne contient aucune table : rien à importer.")
-        ids_elements, ids_index, ids_relations = set(), set(), set()  # tables et colonnes : même clé en base
+        ids_elements: set[str] = set()
+        ids_index: set[str] = set()
+        ids_relations: set[str] = set()  # tables et colonnes : même clé en base
         noms_tables = set()
         for table in self.tables:
             _unique(ids_elements, table.id, "table")
             nom_complet = (cle_nom(table.schema_sql), cle_nom(table.name))
             if nom_complet in noms_tables:  # RG-10
-                raise ValueError(f"Deux tables portent le même nom : {table.name!r} "
-                                 "(sans tenir compte de la casse, RG-10).")
+                raise ValueError(
+                    f"Deux tables portent le même nom : {table.name!r} (sans tenir compte de la casse, RG-10).",
+                )
             noms_tables.add(nom_complet)
             for champ in table.fields:
                 _unique(ids_elements, champ.id, "colonne")
@@ -148,7 +155,9 @@ class Diagramme(ChartDBModel):
                 raise ValueError(f"La relation {rel.name!r} relie une colonne à elle-même (RG-13).")
             for id_colonne in (rel.source_field_id, rel.target_field_id):
                 if id_colonne not in ids_colonnes:
-                    raise ValueError(f"La relation {rel.name!r} cite une colonne absente du diagramme : {id_colonne!r}.")
+                    raise ValueError(
+                        f"La relation {rel.name!r} cite une colonne absente du diagramme : {id_colonne!r}.",
+                    )
         return self
 
 

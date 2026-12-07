@@ -54,7 +54,7 @@ jobs:
           path: .venv
 
       - name: Install dependencies
-        if: steps.restore-venv.outputs.cache-hit != 'true'
+        # if: steps.restore-venv.outputs.cache-hit != 'true'
         run: |
           python -m pip install --upgrade pip uv
           uv sync --all-groups
@@ -82,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        command: [uv run ruff format --check, uv run ruff check, uv run pylint src, uv run mypy src, uv run ty check]
+        command: [uv run ruff format --check, uv run ruff check, uv run pylint app, uv run mypy app, uv run ty check, uv run bandit -r app]
 
     steps:
       - name: Checkout
@@ -103,7 +103,7 @@ jobs:
           path: .venv
 
       - name: Install dependencies
-        if: steps.restore-venv.outputs.cache-hit != 'true'
+        # if: steps.restore-venv.outputs.cache-hit != 'true'
         run: |
           python -m pip install --upgrade pip uv
           uv sync --all-groups

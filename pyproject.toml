@@ -4,12 +4,14 @@ version = "1.0.0"
 description = "Application Backend du projet DraftDB."
 readme = "README.md"
 requires-python = ">=3.13"
+audit.malware-check = true
 dependencies = [
     "fastapi[standard-no-fastapi-cloud-cli]>=0.165.1",
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "sqlalchemy>=2.1.9",
+    "uv>=0.13.13",
 ]
 
 [dependency-groups]
@@ -57,7 +59,7 @@ line-length = 120
 preview = true
 
 [tool.ruff.lint]
-ignore = ["T20","T10","D","DOC","ERA"]
+ignore = ["T20","T10","D","DOC", "ERA", "RUF201", "TRY003"]
 select = [
     "A",
     "ANN",
@@ -69,7 +71,6 @@ select = [
     "C90",
     "COM",
     "E",
-    "EM",
     "EXE",
     "F",
     "FAST",

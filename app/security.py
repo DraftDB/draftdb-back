@@ -6,29 +6,30 @@ seul le corps de get_current_user changera : les routes qui en dépendent n'auro
 pas à être modifiées.
 """
 
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException
 from sqlalchemy import text
-from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.database import DBSession
 
 
 def get_current_user(
+    db: DBSession,
     x_user_id: str | None = Header(default=None, description="Provisoire : UUID de l'utilisateur"),
-    db: Session = Depends(get_db),
 ) -> UUID:
     if x_user_id is None:
         raise HTTPException(status_code=401, detail="Utilisateur non identifié (en-tête X-User-Id manquant).")
     try:
         id_utilisateur = UUID(x_user_id)
-    except ValueError:
-        raise HTTPException(status_code=401, detail="Identifiant utilisateur invalide.")
+    except ValueError as err:
+        raise HTTPException(status_code=401, detail="Identifiant utilisateur invalide.") from err
 
-    existe = db.execute(
-        text("SELECT 1 FROM utilisateur WHERE id_utilisateur = :id"), {"id": id_utilisateur}
-    ).first()
+    existe = db.execute(text("SELECT 1 FROM utilisateur WHERE id_utilisateur = :id"), {"id": id_utilisateur}).first()
     if existe is None:
         raise HTTPException(status_code=401, detail="Utilisateur inconnu.")
     return id_utilisateur
+
+
+CurrentUser = Annotated[UUID, Depends(get_current_user)]

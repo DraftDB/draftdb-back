@@ -286,7 +286,7 @@ La stratégie de test est détaillée dans [`docs/ARCHITECTURE.md`](docs/ARCHITE
 ---
 
 ## Qualité du code
-
+### Usage
 ```bash
 uv run task check
 ```
@@ -297,6 +297,21 @@ Cette commande permet de lancer l'**entièreté** des outils d'évaluation de la
 - MyPy : `uv run mypy app/`
 - Bandit : `uv run bandit -r app/`
 - Ty : `uv run ty check`
+
+À noter que dans le Taskfile, les outils s'exécutent dans l'ordre listé ci-dessus.
+L'échec de validation de n'importe quel outil stop le Taskfile, vous invitant à régler les problèmes au fur et à mesure.
+Les outils se basant sur des règles, il est possible que ces dernières soient parfois impertinente auquel cas il est possible de les désactiver.
+Si une règles vous pose un doute, contactez Lino (Zar0102).
+Pour la procédure de désactivation, il s'agit de mettre un commentaire dans le code sur la ligne qui pose problème.
+Je vous renvoie à la documentation de chaque outil pour la marche à suivre précise.
+Notez que chaques règles y est expliqué clairement avec des exemples donc en première instance, n'hésitez pas.
+
+Par ailleurs, la pipeline CI demande à ce que chaques outils valident le code.
+### Des conseils
+Si vous exécutez les outils un à un, je conseille de rendre le code conforme à Ruff en premier lieu.
+Il s'agit d'un agrégateur de règles, par conséquent il en valide beaucoup plus que les autres outils.
+Vous aurez donc plus de chance de valider les règles d'autres outils ainsi.
+N'oubliez pas le formatage avant un push.
 
 ## Intégration continue et releases
 
