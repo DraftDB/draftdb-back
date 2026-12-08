@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from app.schemas.chartdb import Diagramme
 from app.schemas.tables import TableAjout
 from app.services.importer import construire_lignes
-from app.schemas.regles import avertissement_cle_primaire as _avertissement, avertissements_table
+from app.schemas.avertissements import avertissement_cle_primaire as _avertissement, avertissements_table
 from app.schemas.types_colonnes import types_admis
 
 
