@@ -308,7 +308,7 @@ Notez que chaques règles y est expliqué clairement avec des exemples donc en p
 
 Par ailleurs, la pipeline CI demande à ce que chaques outils valident le code.
 ### Des conseils
-Si vous exécutez les outils un à un, je conseille de rendre le code conforme à Ruff en premier lieu.
+Si vous exécutez les outils un à un, nous vous conseillons de rendre le code conforme à Ruff en premier lieu.
 Il s'agit d'un agrégateur de règles, par conséquent il en valide beaucoup plus que les autres outils.
 Vous aurez donc plus de chance de valider les règles d'autres outils ainsi.
 N'oubliez pas le formatage avant un push.
