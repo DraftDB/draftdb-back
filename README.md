@@ -46,6 +46,7 @@ Sprint 1 (du 04/11 au 26/11/2026) : les cas d'utilisation suivants sont réalis�
 | CU 1.6 Ouvrir un projet | `GET /api/projets/{id_projet}` | participant du projet |
 | CU 1.5 Importer le dump d'une base existante | `POST /api/projets/{id_projet}/import` | responsable du projet |
 | CU 2.1 Ajouter une table | `POST /api/projets/{id_projet}/tables` | concepteur du projet |
+| CU 2.2 Modifier une table et ses colonnes | `PATCH /api/projets/{id_projet}/tables/{id_table}` | concepteur du projet |
 | CU 2.3 Supprimer une table | `DELETE /api/projets/{id_projet}/tables/{id_table}` | concepteur du projet |
 
 L'identification est **provisoire** (en-tête `X-User-Id`) : les comptes et la connexion (CU 0.1 à 0.3) arrivent plus tard.
@@ -328,7 +329,7 @@ app/
   database.py      connexion PostgreSQL, une session par requête (aucun commit automatique)
   security.py      identification de l'utilisateur (provisoire : en-tête X-User-Id)
   routers/         une route par sujet : health, imports, ouverture, projets, tables
-  services/        logique métier : acces, importer, lecture, projets, tables
+  services/        logique métier : acces, importer, lecture, modification_table, projets, tables
   schemas/         objets Pydantic : format ChartDB, requêtes et réponses
 db/
   01_schema.sql    schéma de la base (19 tables), source de vérité

@@ -42,6 +42,7 @@ app/
     ouverture.py         GET  /api/projets/{id_projet}
     imports.py           POST /api/projets/{id_projet}/import
     tables.py            POST /api/projets/{id_projet}/tables
+                         PATCH /api/projets/{id_projet}/tables/{id_table}
                          DELETE /api/projets/{id_projet}/tables/{id_table}
                          + la dépendance projet_modifiable
 
@@ -51,12 +52,14 @@ app/
     importer.py          construire_lignes, annexes_depuis, importer_diagramme
     lecture.py           reconstituer_diagramme
     tables.py            ajouter_table (ajout ou restauration), supprimer_table (+ vérifications privées)
+    modification_table.py  modifier_table (CU 2.2) : six changements, un par requête, état avant et après
 
   schemas/               objets de transfert (DTO) Pydantic
     chartdb.py           objets du format ChartDB : DBTable, DBField, DBIndex, DBRelationship, Diagramme
     projets.py           ProjetOuvert, ProjetCreation, ProjetCree
     imports.py           ImportRequest, ImportResponse
     tables.py            TableAjout, TableAjoutee, TableSupprimee
+    modification_table.py  ModificationTable (union discriminée sur `action`), TableModifiee
     regles.py            règles de nommage (RG-10), Avertissement, avertissements de nommage et de clé primaire
     mots_reserves.py     mots réservés de MySQL 8.4 et de PostgreSQL 16 (avec leur source)
     types_colonnes.py    types de colonnes admis selon le dialecte du projet (RG-11, listes de ChartDB v1.20.1)
@@ -151,7 +154,7 @@ n'auront pas à être modifiées.
 | `charger_projet` | (404 si le projet n'existe pas) | toutes les routes sur un projet |
 | `exiger_participant` | l'utilisateur ne participe pas au projet (le responsable est toujours accepté) | ouverture, import |
 | `exiger_responsable` | l'utilisateur n'est pas le responsable du projet | import |
-| `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) | ajout et suppression de table |
+| `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) | ajout, modification et suppression de table |
 
 Le responsable n'est concepteur que s'il a ce rôle : il le reçoit à la création du projet (CU 1.1) et pourra l'ajuster.
 
@@ -327,6 +330,32 @@ Le premier appel n'écrit rien et prévient le concepteur de ce que la suppressi
 chaque suppression, même sans lien (diagramme du dossier, fig. 34). L'**état avant** de la table, au format ChartDB,
 est conservé dans `operation.donnees_avant` : il permet de la restituer dans l'historique.
 
+### Modifier une table (CU 2.2)
+
+```mermaid
+sequenceDiagram
+    participant F as Front
+    participant R as route PATCH …/tables/{id_table}
+    participant S as services/modification_table.py
+    participant DB as PostgreSQL
+    F->>R: PATCH {action, …} (un seul changement)
+    R->>DB: SELECT projet FOR UPDATE, droits de concepteur (403)
+    R->>R: forme du changement (422)
+    R->>S: modifier_table(…)
+    S->>DB: table active ? colonne active ? (404)
+    S->>DB: état avant, noms (RG-10), types (RG-11), clé primaire (RG-12), liens (409)
+    S->>DB: UPDATE table_schema / colonne / element_schema (une seule écriture métier)
+    S->>DB: UPDATE projet (séquence + 1), INSERT operation (modification, état avant et après)
+    R->>DB: COMMIT
+    R-->>F: 200 {table, numero_sequence, avertissement}
+```
+
+Le champ `action` choisit l'un des six changements ; une modification de plusieurs propriétés est donc plusieurs
+requêtes, donc plusieurs opérations (RG-16). L'**état après** est relu en base sous verrou, pas pris dans la requête
+(P2) : deux concepteurs qui changent des propriétés différentes d'une même colonne gardent chacun leur changement.
+Tous les contrôles précèdent l'écriture. Un index qui porte une colonne supprimée disparaît avec elle de l'état
+renvoyé et historisé, sans que sa ligne soit modifiée (comme en CU 2.3).
+
 ### Importer un dump (CU 1.5)
 
 Le dump est analysé **dans le navigateur** par le module d'import SQL de ChartDB. Le serveur ne reçoit **jamais** le
@@ -368,9 +397,10 @@ Corps d'erreur : `{"detail": …}`.
 |---|---|
 | Authentification | Provisoire (`X-User-Id`). Argon2, sessions et login : CU 0.1 à 0.3. |
 | Temps réel | Non réalisé. `pycrdt-websocket` pour la synchronisation, la présence et la prise de main. |
-| Prise de main (RG-29) | Non contrôlée : l'ajout et la suppression de table ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
+| Prise de main (RG-29) | Non contrôlée : l'ajout, la modification et la suppression de table ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
 | Contrôles de cohérence complets | Non réalisés (CU 2.4 et 2.5). Seul l'avertissement « table sans clé primaire » existe (EX-05). |
 | Relations et index à la suppression d'une table | Non traités : ils disparaissent du schéma avec leur table (à confirmer avec CU 2.4 et 2.5). |
+| Index d'une colonne supprimée (CU 2.2) | Masqué dans la réponse et l'historique de `PATCH`, mais `GET /api/projets/{id}` et le 409 de CU 2.3 le montrent encore (leurs fonctions n'ont pas été modifiées). |
 | Versions, approbation, scripts de migration, export | Non réalisés (CU 3.x). |
 | Doublon de SQL | Les `INSERT` de `services/tables.py` sont recopiés de `importer.py` : à factoriser dans un commit `[REFACTOR]`. |
 | Coût de l'état avant | `supprimer_table` relit tout le diagramme du projet pour en extraire une table : simple, mais à optimiser si les schémas grossissent. |
@@ -381,12 +411,12 @@ Corps d'erreur : `{"detail": …}`.
 
 ## Tests
 
-182 tests (au 25/11/2026), en deux familles :
+258 tests (au 08/12/2026), en deux familles :
 
 - **Sans base** : validation des objets ChartDB (`tests/test_import_diagramme.py`, `tests/test_table_ajout.py`),
   traduction en lignes de tables, route de santé avec une session factice.
 - **D'intégration** (marqueur `integration`) : contre la vraie base PostgreSQL du `docker-compose` (`test_import.py`,
-  `test_ouverture.py`, `test_creation_projet.py`, `test_ajout_table.py`, `test_suppression_table.py`). Ils sont **sautés**
+  `test_ouverture.py`, `test_creation_projet.py`, `test_ajout_table.py`, `test_modification_table.py`, `test_suppression_table.py`). Ils sont **sautés**
   si la base n'est pas joignable.
 
 ### Isolation
