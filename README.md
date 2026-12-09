@@ -73,6 +73,12 @@ sans doute, mais elles n'ont pas été vérifiées.
 | pytest-cov | >=7.1.0 | Couverture des tests |
 | Git | récent | Clonage |
 | uv | >=0.13.7 | Gestionnaire de paquet et configuration des dépendances de dev |
+| ruff | >=0.17.6 | Qualité de code et formatage |
+| ty | >=1.1.0 | Qualité de code |
+| pylint | >=4.1.5 | Qualité de code |
+| mypy | >=2.4.1 | Qualité de code |
+| task | >=3.55.0 | Exécution de script YAML (lancer tous les outils de qualité de code en même temps) |
+| bandit | >=1.9.4 | Qualité de code |
 
 Le détail des dépendances est dans `pyproject.toml`.
 
@@ -280,13 +286,41 @@ La stratégie de test est détaillée dans [`docs/ARCHITECTURE.md`](docs/ARCHITE
 
 ---
 
+## Qualité du code
+### Usage
+```bash
+uv run task check
+```
+Cette commande permet de lancer l'**entièreté** des outils d'évaluation de la qualité de code et de formatage. Vous pouvez également les lancer séparemment :
+- Formatage : `uv run ruff format`
+- Ruff : `uv run ruff check --fix` (`--fix` permet d'appliquer les fix safe)
+- Pylint : `uv run pylint app/`
+- MyPy : `uv run mypy app/`
+- Bandit : `uv run bandit -r app/`
+- Ty : `uv run ty check`
+
+À noter que dans le Taskfile, les outils s'exécutent dans l'ordre listé ci-dessus.
+L'échec de validation de n'importe quel outil stop le Taskfile, vous invitant à régler les problèmes au fur et à mesure.
+Les outils se basant sur des règles, il est possible que ces dernières soient parfois impertinente auquel cas il est possible de les désactiver.
+Si une règles vous pose un doute, contactez Lino (Zar0102).
+Pour la procédure de désactivation, il s'agit de mettre un commentaire dans le code sur la ligne qui pose problème.
+Je vous renvoie à la documentation de chaque outil pour la marche à suivre précise.
+Notez que chaques règles y est expliqué clairement avec des exemples donc en première instance, n'hésitez pas.
+
+Par ailleurs, la pipeline CI demande à ce que chaques outils valident le code.
+### Des conseils
+Si vous exécutez les outils un à un, nous vous conseillons de rendre le code conforme à Ruff en premier lieu.
+Il s'agit d'un agrégateur de règles, par conséquent il en valide beaucoup plus que les autres outils.
+Vous aurez donc plus de chance de valider les règles d'autres outils ainsi.
+N'oubliez pas le formatage avant un push.
+
 ## Intégration continue et releases
 
 Deux workflows GitHub Actions sont dans [`.github/workflows/`](.github/workflows/) :
 
 | Workflow | Quand | Ce qu'il fait |
 |---|---|---|
-| `ci.yml` | À chaque push et pull request sur `develop` et `main` | Démarre un PostgreSQL 16, joue `db/01_schema.sql` et `db/02_seed.sql`, puis lance toute la suite `pytest` (tests d'intégration compris) avec Python 3.14 |
+| `ci.yml` | À chaque push et pull request sur `develop` et `main` | Démarre un PostgreSQL 16, joue `db/01_schema.sql` et `db/02_seed.sql`, puis lance toute la suite `pytest` (tests d'intégration compris) avec Python 3.14. Lance également les tests de qualité du code. |
 | `release.yml` | À chaque tag `v*` poussé | Crée la release GitHub avec des notes générées à partir des PR, sauf si elle existe déjà |
 
 Le résultat s'affiche dans l'onglet **Actions** du dépôt et en bas de chaque pull request. Dans le journal du job
@@ -409,6 +443,7 @@ lancé, ou le terminal a été ouvert avant l'installation (en ouvrir un nouveau
 - Avant une PR : `python -m pytest`, et mettre à jour la documentation (`docs/CONTRAT_API.md`, `docs/API.md`) si une
   route change.
 - Sur la PR, le job `tests` de l'intégration continue doit être **vert** avant le merge.
+- Chaque PR doit obligatoirement valider les tests de qualité de code.
 
 Les conventions de code sont dans [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#conventions-de-code).
 

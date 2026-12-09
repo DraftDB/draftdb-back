@@ -1,5 +1,5 @@
 """Ajout d'une relation, c'est-à-dire d'une clé étrangère entre deux colonnes (CU 2.4, DRAFTDB-17)."""
-
+from typing import NoReturn
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -8,8 +8,9 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 
+from app.schemas.avertissements import avertissements_relation
 from app.schemas.chartdb import Diagramme
-from app.schemas.regles import avertissements_relation
+from app.schemas.projets import ProjetOuvertComplet
 from app.schemas.relations import RelationAjout
 from app.services.importer import construire_lignes
 
@@ -20,7 +21,7 @@ _INSERER_RELATION = """INSERT INTO relation (id_relation, nom, cardinalite_sourc
                                :id_colonne_source, :id_colonne_cible)"""
 
 
-def _refuser(detail: str):
+def _refuser(detail: str) -> NoReturn:
     raise HTTPException(status_code=422, detail=detail)
 
 
@@ -33,19 +34,25 @@ def _charger_colonnes(db: Session, id_projet: UUID, relation: RelationAjout):
     Renvoie (colonne source, colonne cible).
     """
     # Les deux bouts de la relation : (rôle, table, colonne), pour les messages d'erreur.
-    extremites = (("source", relation.source_table_id, relation.source_field_id),
-                  ("cible", relation.target_table_id, relation.target_field_id))
+    extremites = (
+        ("source", relation.source_table_id, relation.source_field_id),
+        ("cible", relation.target_table_id, relation.target_field_id),
+    )
     # Identifiants des tables source et cible qui existent, appartiennent au projet et ne sont pas supprimées.
-    tables = set(db.execute(
-        text("""SELECT t.id_element FROM table_schema t JOIN element_schema e ON e.id_element = t.id_element
+    tables = set(
+        db.execute(
+            text("""SELECT t.id_element FROM table_schema t JOIN element_schema e ON e.id_element = t.id_element
                 WHERE t.id_element = ANY(:ids) AND e.id_projet = :p AND e.date_suppression IS NULL"""),
-        {"ids": [relation.source_table_id, relation.target_table_id], "p": id_projet},
-    ).scalars())
+            {"ids": [relation.source_table_id, relation.target_table_id], "p": id_projet},
+        ).scalars(),
+    )
     # Colonnes source et cible actives du projet, indexées par identifiant, avec ce que RG-13 demande de relire :
     # leur table (id_table, nom_table), leur type, clé primaire et unicité, et nb_cles, le nombre de colonnes clé
     # primaire actives de leur table (plus d'une = clé primaire composite).
-    colonnes = {c["id_element"]: c for c in db.execute(
-        text("""SELECT c.id_element, c.id_table, c.nom, c.type_donnee, c.cle_primaire, c.est_unique,
+    colonnes = {
+        c["id_element"]: c
+        for c in db.execute(
+            text("""SELECT c.id_element, c.id_table, c.nom, c.type_donnee, c.cle_primaire, c.est_unique,
                        t.nom AS nom_table,
                        (SELECT count(*) FROM colonne k JOIN element_schema ek ON ek.id_element = k.id_element
                         WHERE k.id_table = c.id_table AND k.cle_primaire AND ek.date_suppression IS NULL) AS nb_cles
@@ -53,8 +60,9 @@ def _charger_colonnes(db: Session, id_projet: UUID, relation: RelationAjout):
                 JOIN element_schema e ON e.id_element = c.id_element
                 JOIN table_schema t ON t.id_element = c.id_table
                 WHERE c.id_element = ANY(:ids) AND e.id_projet = :p AND e.date_suppression IS NULL"""),
-        {"ids": [relation.source_field_id, relation.target_field_id], "p": id_projet},
-    ).mappings()}
+            {"ids": [relation.source_field_id, relation.target_field_id], "p": id_projet},
+        ).mappings()
+    }
 
     for role, id_table, _ in extremites:
         if id_table not in tables:
@@ -63,7 +71,7 @@ def _charger_colonnes(db: Session, id_projet: UUID, relation: RelationAjout):
         colonne = colonnes.get(id_colonne)
         if colonne is None:
             _refuser(f"Colonne {role} introuvable dans ce projet, ou supprimée : {id_colonne!r} (RG-15).")
-        if colonne["id_table"] != id_table:
+        elif colonne["id_table"] != id_table:
             _refuser(f"La colonne {role} {id_colonne!r} n'appartient pas à la table indiquée {id_table!r}.")
     return colonnes[relation.source_field_id], colonnes[relation.target_field_id]
 
@@ -88,8 +96,10 @@ def _verifier_regles(db: Session, id_projet: UUID, relation: RelationAjout, cibl
 
     if not (cible["est_unique"] or (cible["cle_primaire"] and cible["nb_cles"] == 1)):
         if cible["cle_primaire"]:
-            _refuser(f"La colonne cible {cible['nom']!r} fait partie d'une clé primaire composite : "
-                     "elle n'est pas unique à elle seule (RG-13, cible non unique).")
+            _refuser(
+                f"La colonne cible {cible['nom']!r} fait partie d'une clé primaire composite : "
+                "elle n'est pas unique à elle seule (RG-13, cible non unique).",
+            )
         _refuser(f"La colonne cible {cible['nom']!r} n'est ni clé primaire ni unique (RG-13).")
 
     nom_pris = db.execute(
@@ -103,7 +113,7 @@ def _verifier_regles(db: Session, id_projet: UUID, relation: RelationAjout, cibl
         _refuser(f"Une relation du projet porte déjà le nom {relation.name!r} (sans tenir compte de la casse, RG-10).")
 
 
-def ajouter_relation(db: Session, projet, id_utilisateur: UUID, relation: RelationAjout) -> dict:
+def ajouter_relation(db: Session, projet: ProjetOuvertComplet, id_utilisateur: UUID, relation: RelationAjout) -> dict:
     """Ajoute la relation au schéma du projet et inscrit l'opération d'ajout (cible « relation »).
 
     `projet` est la ligne du projet, chargée avec verrou et dont le rôle de concepteur de l'utilisateur
@@ -113,27 +123,33 @@ def ajouter_relation(db: Session, projet, id_utilisateur: UUID, relation: Relati
     Renvoie la relation telle qu'elle est enregistrée (P1), le numéro de séquence de l'opération et les
     avertissements non bloquants (EX-05).
     """
-    id_projet = projet["id_projet"]
+    id_projet = projet.id_projet
 
     # RG-29 (prise de main, CU 2.6) : le contrôle « aucun autre concepteur ne détient la main » viendra ici.
     # Il est grisé dans le dossier : il n'existe pas encore, il n'est pas réalisé.
 
     ligne = construire_lignes(Diagramme.model_construct(tables=[], relationships=[relation]), id_projet).relations[0]
-    numero_sequence = projet["numero_sequence"] + 1  # le projet est verrouillé : personne d'autre ne le prend (RG-16)
+    numero_sequence = projet.numero_sequence + 1  # le projet est verrouillé : personne d'autre ne le prend (RG-16)
     enregistree = relation.model_dump(by_alias=True, mode="json")
 
-    try:
+    try:  # ruff: ignore[too-many-statements-in-try-clause]
         # Les contrôles lisent la base : une valeur qu'elle refuse (NUL) les fait échouer comme une écriture.
         source, cible = _charger_colonnes(db, id_projet, relation)
         _verifier_regles(db, id_projet, relation, cible)
 
-        en_double = db.execute(  # même couple de colonnes, même sens (colonnes actives : elles viennent d'être relues)
-            text("SELECT 1 FROM relation WHERE id_colonne_source = :s AND id_colonne_cible = :c"),
-            {"s": relation.source_field_id, "c": relation.target_field_id},
-        ).first() is not None
+        en_double = (
+            db.execute(  # même couple de colonnes, même sens (colonnes actives : elles viennent d'être relues)
+                text("SELECT 1 FROM relation WHERE id_colonne_source = :s AND id_colonne_cible = :c"),
+                {"s": relation.source_field_id, "c": relation.target_field_id},
+            ).first()
+            is not None
+        )
         avertissements = avertissements_relation(
-            relation, source["type_donnee"], cible["type_donnee"],
-            nom_source=f"{source['nom_table']}.{source['nom']}", nom_cible=f"{cible['nom_table']}.{cible['nom']}",
+            relation,
+            source["type_donnee"],
+            cible["type_donnee"],
+            nom_source=f"{source['nom_table']}.{source['nom']}",
+            nom_cible=f"{cible['nom_table']}.{cible['nom']}",
             en_double=en_double,
         )
 
@@ -143,17 +159,27 @@ def ajouter_relation(db: Session, projet, id_utilisateur: UUID, relation: Relati
             {"seq": numero_sequence, "p": id_projet},
         )
         db.execute(
-            text("""INSERT INTO operation (numero_sequence, cible, action, id_entite, donnees_apres, id_projet, id_auteur)
-                    VALUES (:seq, 'relation', 'ajout', :id_entite, :apres, :p, :u)""")
-            .bindparams(bindparam("apres", type_=JSONB)),
-            {"seq": numero_sequence, "id_entite": relation.id, "apres": enregistree, "p": id_projet, "u": id_utilisateur},
+            text("""INSERT INTO operation (numero_sequence, cible, action, id_entite, donnees_apres, id_projet,
+            id_auteur)
+                    VALUES (:seq, 'relation', 'ajout', :id_entite, :apres, :p, :u)""").bindparams(
+                bindparam("apres", type_=JSONB),
+            ),
+            {
+                "seq": numero_sequence,
+                "id_entite": relation.id,
+                "apres": enregistree,
+                "p": id_projet,
+                "u": id_utilisateur,
+            },
         )
     except (IntegrityError, DataError) as erreur:
         db.rollback()
         if isinstance(erreur, DataError):  # valeur refusée par PostgreSQL, par exemple un caractère NUL
             cause = "une valeur n'est pas acceptée par la base (caractère NUL, par exemple)"
         else:  # course improbable : le projet est verrouillé
-            cause = f"contrainte du schéma violée ({getattr(getattr(erreur.orig, 'diag', None), 'constraint_name', None)})"
-        raise HTTPException(status_code=422, detail=f"Relation refusée : {cause}.")
+            cause = (
+                f"contrainte du schéma violée ({getattr(getattr(erreur.orig, 'diag', None), 'constraint_name', None)})"
+            )
+        raise HTTPException(status_code=422, detail=f"Relation refusée : {cause}.") from erreur
 
     return {"relation": enregistree, "numero_sequence": numero_sequence, "avertissements": avertissements}

@@ -5,7 +5,7 @@ from app.routers import health, imports, ouverture, projets, relations, tables
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(
+    application = FastAPI(
         title="DraftDB API",
         version="0.1.0",
         docs_url=f"{API_PREFIX}/docs",
@@ -23,8 +23,8 @@ def create_app() -> FastAPI:
     api.include_router(projets.router)
     api.include_router(relations.router)
     api.include_router(tables.router)
-    app.include_router(api)
-    return app
+    application.include_router(api)
+    return application
 
 
 app = create_app()

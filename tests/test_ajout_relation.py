@@ -5,7 +5,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
-from app.schemas.regles import avertissements_relation, compatibilite_types
+from app.schemas.avertissements import avertissements_relation
+from app.schemas.regles import compatibilite_types
 from tests.conftest import en_tete, i
 
 # --------------------------------------------------------------------------------------------------
