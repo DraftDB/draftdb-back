@@ -77,7 +77,9 @@ db/
   01_schema.sql      schéma de la base, SOURCE DE VÉRITÉ (traduction du MLD)
   02_seed.sql        données de test, développement uniquement
 tests/               tests unitaires (sans base) et d'intégration (avec base)
+e2e/                 tests de bout en bout : vrai serveur, base jetable, attendus des cahiers de recette
 docs/                documentation (Markdown) et documents de référence (PDF)
+docker-compose.e2e.yml  base PostgreSQL jetable des tests e2e (port 5434)
 ```
 
 Pour ajouter une fonctionnalité : un fichier dans `app/routers/` (+ `app/services/` et `app/schemas/`),
@@ -114,6 +116,14 @@ python -m pytest tests/test_x.py -v        # un fichier
 - **Piège** : la route et les fixtures partagent la même session. Un `rollback()` dans la route annule aussi
   les données de la fixture : ne pas comparer des totaux avant/après, filtrer sur les identifiants du test.
 - Le `StarletteDeprecationWarning` sur `httpx` est connu et sans conséquence.
+
+**Tests de bout en bout (`e2e/`)** : `uv run task e2e:up` puis `uv run task e2e:api`, ou `uv run pytest e2e` (jamais inclus dans `uv run pytest`) ; les commandes sans `uv` ni `task` sont dans le README.
+- Attendus tirés des **dossiers de CU et des cahiers de recette**, jamais de `docs/CONTRAT_API.md`. Aucun import de `app`.
+- Chaque test : `@pytest.mark.cu("x.y")`, nom `test_tNN_…` (numéro du cahier) ou `test_extra_…`, docstring = intitulé
+  (contrôlé à la collecte). Un projet neuf par test (fixture `projet`).
+- Écart dossier / code : garder l'attendu du dossier et marquer `xfail(reason="Écart dossier/code : …", strict=True)`.
+  Ne jamais modifier le code applicatif pour faire passer un test e2e.
+- `E2E_REQUIRED=1` (CI) : serveur ou base injoignable = échec. Rapport : `e2e/resultats_recette.md`.
 
 ## API : conventions
 

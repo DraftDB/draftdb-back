@@ -30,7 +30,11 @@ dev = [
 [tool.pytest]
 pythonpath = ["."]
 testpaths = ["tests"]
-markers = ["integration: nécessite la base PostgreSQL du docker-compose (docker compose up -d)"]
+markers = [
+    "integration: nécessite la base PostgreSQL du docker-compose (docker compose up -d)",
+    "e2e: test de bout en bout contre un vrai serveur (dossier e2e/, lancé par `uv run pytest e2e`)",
+    "cu(numero): cas d'utilisation couvert par le test e2e, ex. cu(\"2.1\")",
+]
 
 [tool.fastapi]
 entrypoint = "app.main:app"
@@ -54,7 +58,7 @@ disable = [
 
 [tool.ruff]
 src = ["app", "tests"]
-exclude = ["docs","tests"]
+exclude = ["docs","tests","e2e"]
 line-length = 120
 preview = true
 
@@ -105,4 +109,4 @@ select = [
 ]
 
 [tool.ty]
-src.exclude = ["tests"]
+src.exclude = ["tests", "e2e"]
