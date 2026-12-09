@@ -19,6 +19,7 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`POST /api/projets/{id_projet}/tables`](#35-post-apiprojetsid_projettables-cu-21) | CU 2.1 | concepteur |
 | [`PATCH /api/projets/{id_projet}/tables/{id_table}`](#37-patch-apiprojetsid_projettablesid_table-cu-22) | CU 2.2 | concepteur |
 | [`DELETE /api/projets/{id_projet}/tables/{id_table}`](#36-delete-apiprojetsid_projettablesid_table-cu-23) | CU 2.3 | concepteur |
+| [`POST /api/projets/{id_projet}/relations`](#37-post-apiprojetsid_projetrelations-cu-24) | CU 2.4 | concepteur |
 
 ---
 
@@ -64,7 +65,7 @@ suppression d'une table ou d'une colonne, dans la requête). Le serveur impose c
 | 201 | Création faite |
 | 401 | Utilisateur non identifié |
 | 403 | L'utilisateur n'a pas le droit |
-| 404 | Projet, table ou colonne introuvable |
+| 404 | Projet, table ou colonne introuvable (sauf pour une relation : table ou colonne absente = 422) |
 | 409 | Confirmation requise : rien n'est modifié |
 | 413 | Fichier déclaré trop volumineux (import) |
 | 422 | Requête invalide ou règle de gestion violée : rien n'est créé |
@@ -638,6 +639,109 @@ Le 403 passe avant la validation du corps et avant le 404 : un non-concepteur ne
 
 ---
 
+### 3.7 `POST /api/projets/{id_projet}/relations` (CU 2.4)
+
+Relie deux colonnes par une **clé étrangère** (une relation, au format ChartDB `DBRelationship`). Le serveur relit les
+deux tables et les deux colonnes dans la base, sous le verrou du projet (type, clé primaire, unicité : il ne se fie pas à ce
+que dit le navigateur, P2), applique RG-13, attribue le numéro de séquence suivant et inscrit l'opération d'ajout.
+
+**Droits** : **concepteur** du projet.
+
+**Entrée** : `id_projet` (chemin), `X-User-Id` (en-tête), et le corps : un objet `DBRelationship` (voir § 2), **tous les champs obligatoires**.
+
+| Champ | Règle |
+|---|---|
+| `id` | identifiant ChartDB de la relation, 25 caractères au plus, jamais régénéré (P3) |
+| `name` | **obligatoire** ; règles de nommage (RG-10) ; unique dans le projet, sans tenir compte de la casse. ChartDB propose `<table>_<colonne>_fk` : l'éditeur le transmet |
+| `sourceTableId`, `sourceFieldId` | table et colonne qui **portent la clé étrangère** |
+| `targetTableId`, `targetFieldId` | table et colonne **référencées** (clé primaire ou unique) |
+| `sourceCardinality`, `targetCardinality` | `"one"` ou `"many"` |
+
+**Sens de la relation.** Pour le serveur, la **source** est la colonne qui porte la clé étrangère (côté `many`) et la **cible**
+la colonne référencée, clé primaire ou unique (RG-13). ChartDB décide du côté de la clé étrangère par les cardinalités ;
+**c'est l'éditeur qui retourne la relation avant l'envoi** (tables, colonnes et cardinalités changent de côté ensemble) quand la
+clé étrangère est sur la cible. Le serveur n'inverse **rien** : RG-13 s'applique à la cible reçue. `many → many` n'a pas de côté
+(pas de clé étrangère) : elle part telle quelle.
+
+```json
+{
+  "id": "rel_cmd_client_01", "name": "commande_client_id_fk",
+  "sourceTableId": "tbl_cmd_001", "sourceFieldId": "col_cmd_client",
+  "targetTableId": "tbl_client_001", "targetFieldId": "col_client_id",
+  "sourceCardinality": "many", "targetCardinality": "one"
+}
+```
+
+**Réponse 201**
+
+```json
+{
+  "relation": { "id": "rel_cmd_client_01", "name": "commande_client_id_fk",
+                "sourceTableId": "tbl_cmd_001", "targetTableId": "tbl_client_001",
+                "sourceFieldId": "col_cmd_client", "targetFieldId": "col_client_id",
+                "sourceCardinality": "many", "targetCardinality": "one" },
+  "numero_sequence": 3,
+  "avertissements": []
+}
+```
+
+- `relation` : la relation **telle qu'enregistrée** (P1).
+- `numero_sequence` : le numéro de l'opération d'ajout (RG-16).
+- `avertissements` : **toujours présent**, liste vide si rien à signaler. La relation est créée **dans tous les cas** ci-dessous.
+
+| Code | Cas |
+|---|---|
+| `TYPE_INCOMPATIBLE` | types des deux colonnes incompatibles (RG-13) : le message dit que la clé étrangère **ne fonctionnera pas** dans le script SQL |
+| `TYPE_DIFFERENT` | types différents mais compatibles (`integer` et `bigint`) |
+| `RELATION_EN_DOUBLE` | une relation relie déjà les deux mêmes colonnes, dans le même sens |
+| `RELATION_REFLEXIVE` | table source = table cible, avec deux colonnes différentes (hiérarchie) |
+
+```json
+{ "code": "TYPE_INCOMPATIBLE", "id_element": "rel_cmd_ref_02",
+  "message": "Les types de commande.reference ('varchar') et de client.id ('integer') sont incompatibles : la clé étrangère ne fonctionnera pas dans le script SQL (RG-13)." }
+```
+
+**Compatibilité de types (proposition, à valider).** Le dossier ne la définit pas. Deux types sont **compatibles** s'ils sont de
+la même famille : entiers (`int`, `integer`, `smallint`, `bigint`, `tinyint`, `mediumint`, `serial`…), décimaux (`decimal`,
+`numeric`, `money`), flottants (`float`, `double`, `real`…), textes (`char`, `varchar`, `text`…), binaires, dates et heures
+(`timestamp`, `timestamptz`, `datetime`), booléens. Tout autre type (`uuid`, `date`, `json`, type personnalisé…) n'est compatible
+qu'avec lui-même. Les tailles ne sont pas comparées. La table est dans `app/schemas/regles.py` (`FAMILLES_TYPES`).
+
+**Écrit en base** (une seule transaction) : une ligne `relation`, `projet.numero_sequence` incrémenté, une opération `ajout`
+(cible `relation`, `donnees_apres` = la relation au format ChartDB). Aucun événement du journal d'activité.
+
+**Erreurs** (dans cet ordre : 401, 404, 403, 422)
+
+| Code | Cas |
+|---|---|
+| 401 | Utilisateur non identifié |
+| 404 | Projet introuvable |
+| 403 | Ne participe pas au projet, ou n'est pas concepteur (`"Seul un concepteur du projet peut modifier le schéma."`) |
+| 422 | **Corps invalide** (`detail` en liste) : champ obligatoire absent, dont `name` ; cardinalité autre que `one` ou `many` ; identifiant de plus de 25 caractères ; nom contraire aux règles de nommage |
+| 422 | **Table ou colonne introuvable** : inconnue, d'un autre projet ou supprimée (RG-15) : `"Table source introuvable dans ce projet, ou supprimée : 'x' (RG-15)."` |
+| 422 | **Colonne hors de sa table** : `"La colonne source 'c' n'appartient pas à la table indiquée 't'."` |
+| 422 | **Identifiant déjà utilisé** (P3) : `"Identifiant ChartDB déjà utilisé : 'r' (P3)."` L'identifiant est une clé primaire **globale** (tous projets) ; il n'y a pas de restauration pour une relation |
+| 422 | **Source = cible** (RG-13) : `"La relation 'r' relie une colonne à elle-même (RG-13)."` |
+| 422 | **Cible ni clé primaire ni unique** (RG-13) : `"La colonne cible 'nom' n'est ni clé primaire ni unique (RG-13)."` |
+| 422 | **Cible d'une clé primaire composite** (RG-13) : `"La colonne cible 'a' fait partie d'une clé primaire composite : elle n'est pas unique à elle seule (RG-13, cible non unique)."` |
+| 422 | **Nom déjà utilisé** dans le projet, sans tenir compte de la casse (RG-10) |
+| 422 | Valeur refusée par la base (caractère NUL) : la transaction est annulée |
+
+Exemple de 422 : `{ "detail": "La colonne cible 'nom' n'est ni clé primaire ni unique (RG-13)." }`
+
+**Comportement**
+
+- La cible est acceptée si sa colonne est **unique** (`unique: true`) ou **clé primaire simple**. Une colonne d'une clé primaire
+  **composite** est refusée : elle n'est pas unique à elle seule. Un index unique sur une seule colonne n'est **pas** pris en
+  compte (seul l'indicateur `unique` de la colonne compte).
+- Le **nom** d'une relation masquée par la suppression logique de sa table ou de sa colonne reste **réservé** : elle réapparaît
+  si la table est restaurée (RG-09).
+- Le 403 passe **avant** la validation du corps : un non-concepteur reçoit 403 même si sa relation est mal formée.
+- Au rechargement (`GET /api/projets/{id}`), la relation revient **dans le sens du serveur** (clé étrangère en source).
+- Le contrôle de la prise de main (RG-29, CU 2.6) n'existe pas encore.
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -648,6 +752,7 @@ Le 403 passe avant la validation du corps et avant le 404 : un non-concepteur ne
 | `POST …/tables` | 401 → 404 → 403 → 422 (corps) → 422 (nom, types, identifiants) → écriture (ajout ou restauration) |
 | `PATCH …/tables/{id_table}` | 401 → 404 → 403 → 422 (forme du changement) → 404 (table) → 404 (colonne) → 422 (RG-10, RG-11, RG-12, P3) → 409 → écriture |
 | `DELETE …/tables/{id_table}` | 401 → 404 → 403 → 422 (paramètres) → 404 (table) → 409 → écriture |
+| `POST …/relations` | 401 → 404 → 403 → 422 (corps) → 422 (éléments trouvés et actifs, identifiant libre, source ≠ cible, cible unique, nom libre) → avertissements → écriture |
 
 ---
 
@@ -668,7 +773,13 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | RG-11 | Types de colonnes limités aux listes de ChartDB v1.20.1 selon le dialecte du projet (CU 2.1 étape 3) : 422 à l'ajout, avertissement à l'import |
 | RG-09 et P3 | Un identifiant supprimé peut resservir pour **restaurer** sa table dans le même projet (annuler une suppression) ; les autres cas restent refusés |
 | Version à l'import | Aucune (dossier, § 4.2.5) : `import_dump.id_version_produite` reste vide |
-| Prise de main (RG-29) | Non contrôlée (CU 2.6) |
+| Prise de main (RG-29) | Non contrôlée (CU 2.6), pour l'ajout et la suppression de table comme pour la relation |
+| Sens d'une relation (CU 2.4) | Source = colonne qui porte la clé étrangère (côté many), cible = colonne référencée. L'éditeur retourne la relation si besoin, le serveur n'inverse rien |
+| Compatibilité de types (RG-13) | Non définie par le dossier : familles de types (`FAMILLES_TYPES`), avertissement `TYPE_INCOMPATIBLE` ou `TYPE_DIFFERENT`, jamais de refus. Nom `TYPE_DIFFERENT` proposé |
+| Identifiant de relation (P3) | La fiche dit « déjà utilisé dans le projet » ; la clé primaire de `relation` est globale, le refus l'est donc aussi. Pas de restauration |
+| Nom d'une relation (RG-10) | Unique par projet sans tenir compte de la casse ; une relation masquée par la suppression de sa table réserve son nom |
+| Cible d'une relation | `unique` de la colonne ou clé primaire simple ; une clé primaire composite et un index unique mono-colonne ne comptent pas |
+| Modification et suppression d'une relation | Pas de contrat écrit : non réalisées |
 | Relations et index à la suppression d'une table | Non traités, ils disparaissent du schéma avec leur table (dossier, § 4.5.11) |
 | Forme du PATCH (CU 2.2) | Un changement par requête, nature dans `nature`, propriétés d'une colonne dans `champs`, clé primaire dans `ids_colonnes` : **format du front** (`table-changes.ts`), aligné sur lui ; l'alternative (envoyer la table entière et calculer la différence) n'est pas retenue |
 | 404 pour la colonne (CU 2.2) | Comme le 404 de la table en CU 2.3 : une autre personne a pu la supprimer entre-temps. À confirmer |
@@ -688,6 +799,7 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **Annuler une suppression** : renvoyer la table supprimée telle quelle par `POST …/tables` ; la réponse a `restauree: true`.
 - **Proposer les types** de la liste admise pour le dialecte du projet (l'éditeur ChartDB le fait déjà) : un autre type donne un 422.
 - **Gérer le 409** des deux routes de confirmation : afficher, demander, renvoyer avec le paramètre de confirmation.
+- **Relier deux tables** : envoyer la relation **dans le sens du serveur** (source = colonne qui porte la clé étrangère, cible = colonne référencée) ; retourner côté éditeur si besoin. Transmettre `name` (obligatoire, défaut ChartDB `<table>_<colonne>_fk`). Afficher `avertissements` et le motif d'un 422 (`detail`). La relation n'apparaît qu'après le 201.
 - **Un 422 de validation** a un `detail` en **liste** (champ par champ) ; un 422 métier a un `detail` en **texte**.
 - **Le front génère les identifiants ChartDB** : un identifiant déjà utilisé donne un 422, sauf pour restaurer une table supprimée du même projet.
 - **L'ordre des colonnes** dans `fields` devient leur rang ; il est conservé à l'ouverture du projet.

@@ -6,16 +6,23 @@ Ce module ne vérifie que la forme du changement (422) ; ce qui dépend de la ba
 RG-10, RG-11, RG-12, confirmation) est contrôlé par le service.
 """
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.schemas.chartdb import DBField, DBFieldType, IdChartDB, Nom
 from app.schemas.avertissements import Avertissement
+from app.schemas.chartdb import DBField, DBFieldType, IdChartDB, Nom
 
 __all__ = [
-    "AjouterColonne", "ChampsColonne", "ModificationTable", "ModifierClePrimaire", "ModifierColonne",
-    "RenommerColonne", "RenommerTable", "SupprimerColonne", "TableModifiee",
+    "AjouterColonne",
+    "ChampsColonne",
+    "ModificationTable",
+    "ModifierClePrimaire",
+    "ModifierColonne",
+    "RenommerColonne",
+    "RenommerTable",
+    "SupprimerColonne",
+    "TableModifiee",
 ]
 
 
@@ -65,7 +72,7 @@ class ChampsColonne(_Changement):
     comments: str | None = None
 
     @model_validator(mode="after")
-    def verifier_proprietes(self):
+    def verifier_proprietes(self) -> Self:
         proprietes = self.model_fields_set
         if not proprietes:
             raise ValueError("Aucune propriété à modifier : envoyer au moins une propriété de la colonne.")
@@ -105,7 +112,7 @@ class ModifierClePrimaire(_Changement):
     ids_colonnes: list[IdChartDB]
 
     @model_validator(mode="after")
-    def verifier_doublons(self):
+    def verifier_doublons(self) -> Self:
         if len(set(self.ids_colonnes)) != len(self.ids_colonnes):
             raise ValueError("Une colonne figure deux fois dans la clé primaire.")
         return self
@@ -122,7 +129,8 @@ class TableModifiee(BaseModel):
 
     table: dict  # objet DBTable de ChartDB tel que le serveur le calcule après le changement (P1)
     numero_sequence: int
-    # Liste, vide ou non : table sans clé primaire (RG-12), lien devenu incompatible (RG-13). Elle prévient, ne bloque pas.
+    # Liste, vide ou non : table sans clé primaire (RG-12), lien devenu incompatible (RG-13).
+    # Elle prévient, ne bloque pas.
     avertissements: list[Avertissement]
     # Premier avertissement ou null : le front lit `avertissements`, sinon `avertissement`.
     avertissement: Avertissement | None = None

@@ -12,6 +12,8 @@ nom **sans tenir compte de la casse** : « Client » et « client » sont la mê
 (noms non protégés) et pour MySQL sous Windows et macOS.
 """
 
+from app.schemas.types_colonnes import normaliser_type
+
 LONGUEUR_MAX_OCTETS = 63
 _CARACTERE_CONTROLE_UNICODE = 127
 _SEUIL_CARACTERE_UNICODE = 32
@@ -35,3 +37,61 @@ def verifier_nom(nom: str) -> str:
 def cle_nom(nom: str | None) -> str:
     """Clé de comparaison des noms pour RG-10 : sans tenir compte de la casse (même règle que lower() en SQL)."""
     return (nom or "").lower()
+
+
+# --- Relations (CU 2.4) ------------------------------------------------------------------------------
+# RG-13 demande des types « compatibles » entre la colonne source et la colonne cible, mais le dossier ne
+# définit pas la compatibilité (point à valider avec l'équipe). Proposition minimale : deux types sont
+# compatibles s'ils sont de la même famille. Les tailles (varchar(50) / varchar(100)) ne sont pas comparées.
+# C'est le SEUL endroit à modifier si l'équipe choisit une autre définition.
+FAMILLES_TYPES: dict[str, frozenset[str]] = {
+    "entier": frozenset({
+        "int",
+        "integer",
+        "smallint",
+        "bigint",
+        "tinyint",
+        "mediumint",
+        "int2",
+        "int4",
+        "int8",
+        "serial",
+        "smallserial",
+        "bigserial",
+    }),
+    "decimal": frozenset({"decimal", "numeric", "money"}),
+    "flottant": frozenset({"float", "double", "real", "double_precision", "double precision", "float4", "float8"}),
+    "texte": frozenset({
+        "char",
+        "varchar",
+        "text",
+        "tinytext",
+        "mediumtext",
+        "longtext",
+        "character",
+        "character varying",
+    }),
+    "binaire": frozenset({"binary", "varbinary", "blob", "tinyblob", "mediumblob", "longblob", "bytea"}),
+    "date_heure": frozenset({
+        "timestamp",
+        "timestamptz",
+        "datetime",
+        "timestamp with time zone",
+        "timestamp without time zone",
+    }),
+    "booleen": frozenset({"boolean", "bool"}),
+}
+_FAMILLE_DU_TYPE = {type_: famille for famille, types in FAMILLES_TYPES.items() for type_ in types}
+
+
+def compatibilite_types(type_a: str, type_b: str) -> str:
+    """RG-13 : « identique », « compatible » (même famille de types) ou « incompatible ».
+
+    La casse et les espaces en bordure sont ignorés. Un type hors des familles (uuid, date, json, type
+    personnalisé...) n'est compatible qu'avec lui-même.
+    """
+    a, b = normaliser_type(type_a), normaliser_type(type_b)
+    if a == b:
+        return "identique"
+    famille = _FAMILLE_DU_TYPE.get(a)
+    return "compatible" if famille is not None and famille == _FAMILLE_DU_TYPE.get(b) else "incompatible"

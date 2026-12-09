@@ -5,14 +5,13 @@ from fastapi import APIRouter, Depends, Path
 
 from app.database import DBSession
 from app.schemas.avertissements import TableAjoutee
-from app.schemas.projets import ProjetOuvertComplet
 from app.schemas.modification_table import ModificationTable, SupprimerColonne, TableModifiee
+from app.schemas.projets import ProjetOuvertComplet
 from app.schemas.tables import TableAjout, TableSupprimee
 from app.security import CurrentUser
 from app.services.acces import charger_projet, exiger_concepteur
 from app.services.modification_table import modifier_table
 from app.services.tables import ajouter_table, supprimer_table
-
 
 router = APIRouter(tags=["Tables"])
 
@@ -92,25 +91,28 @@ def supprimer(
 
 
 @router.patch(
-    "/projets/{id_projet}/tables/{id_table}",
-    response_model=TableModifiee,
+    "/projets/{id_projet}/tables/{id_table}",  # ruff: ignore[fast-api-unused-path-parameter]
     summary="Modifier une table ou l'une de ses colonnes (CU 2.2)",
     responses={
         401: {"description": "Utilisateur non identifié"},
         403: {"description": "N'est pas concepteur du projet"},
         404: {"description": "Projet, table ou colonne introuvable (ou déjà supprimée)"},
-        409: {"description": "Suppression d'une colonne liée à une clé étrangère ou à un index, sans confirmation : "
-                             "rien n'est modifié. detail = {code: CONFIRMATION_REQUISE, cles_etrangeres: [...], index: [...]}"},
-        422: {"description": "Changement invalide ; nom déjà pris (RG-10) ; type non admis (RG-11) ; clé primaire "
-                             "nullable (RG-12) ; identifiant de colonne déjà utilisé (P3) ; valeur refusée par la base"},
+        409: {
+            "description": "Suppression d'une colonne liée à une clé étrangère ou à un index, sans confirmation : "
+            "rien n'est modifié. detail = {code: CONFIRMATION_REQUISE, cles_etrangeres: [...], index: [...]}",
+        },
+        422: {
+            "description": "Changement invalide ; nom déjà pris (RG-10) ; type non admis (RG-11) ; clé primaire "
+            "nullable (RG-12) ; identifiant de colonne déjà utilisé (P3) ; valeur refusée par la base",
+        },
     },
 )
-def modifier(
+def modifier(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
     changement: ModificationTable,
     db: DBSession,
     id_utilisateur: CurrentUser,
-    id_table: Annotated[str,Path(min_length=1, max_length=25, description="Identifiant ChartDB de la table")],
-    projet:GetProjetModifiable,
+    id_table: Annotated[str, Path(min_length=1, max_length=25, description="Identifiant ChartDB de la table")],
+    projet: GetProjetModifiable,
     confirme_suppression: bool = False,
 ) -> TableModifiee:
     """Applique **un seul changement** (champ `nature`) et inscrit une opération avec l'état avant et après.

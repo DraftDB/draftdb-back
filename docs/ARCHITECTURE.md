@@ -45,6 +45,7 @@ app/
                          PATCH /api/projets/{id_projet}/tables/{id_table}
                          DELETE /api/projets/{id_projet}/tables/{id_table}
                          + la dépendance projet_modifiable
+    relations.py         POST /api/projets/{id_projet}/relations (réutilise projet_modifiable de tables.py)
 
   services/              couche 2 : logique métier et accès à la base (SQL)
     acces.py             charger_projet, exiger_participant, exiger_responsable, exiger_concepteur
@@ -53,6 +54,7 @@ app/
     lecture.py           reconstituer_diagramme
     tables.py            ajouter_table (ajout ou restauration), supprimer_table (+ vérifications privées)
     modification_table.py  modifier_table (CU 2.2) : six changements, un par requête, état avant et après
+    relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles)
 
   schemas/               objets de transfert (DTO) Pydantic
     chartdb.py           objets du format ChartDB : DBTable, DBField, DBIndex, DBRelationship, Diagramme
@@ -60,7 +62,9 @@ app/
     imports.py           ImportRequest, ImportResponse
     tables.py            TableAjout, TableAjoutee, TableSupprimee
     modification_table.py  ModificationTable (union discriminée sur `nature`), TableModifiee
-    regles.py            règles de nommage (RG-10), Avertissement, avertissements de nommage et de clé primaire
+    relations.py         RelationAjout, RelationAjoutee
+    regles.py            règles de nommage (RG-10), Avertissement, avertissements de nommage, de clé primaire et de relation
+                         (compatibilité de types : FAMILLES_TYPES, compatibilite_types)
     mots_reserves.py     mots réservés de MySQL 8.4 et de PostgreSQL 16 (avec leur source)
     types_colonnes.py    types de colonnes admis selon le dialecte du projet (RG-11, listes de ChartDB v1.20.1)
 
@@ -154,7 +158,7 @@ n'auront pas à être modifiées.
 | `charger_projet` | (404 si le projet n'existe pas) | toutes les routes sur un projet |
 | `exiger_participant` | l'utilisateur ne participe pas au projet (le responsable est toujours accepté) | ouverture, import |
 | `exiger_responsable` | l'utilisateur n'est pas le responsable du projet | import |
-| `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) | ajout, modification et suppression de table |
+| `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) ; un non-participant est refusé de la même façon | ajout, modification et suppression de table, ajout de relation |
 
 Le responsable n'est concepteur que s'il a ce rôle : il le reçoit à la création du projet (CU 1.1) et pourra l'ajuster.
 
@@ -164,7 +168,7 @@ Pour chaque route, le dossier impose un ordre : **401, puis 403, puis 404 / 422 
 doit pas apprendre si sa requête était valide ou si une table existe.
 
 FastAPI valide normalement le corps **avant** d'exécuter le code de la route, ce qui donnerait un 422 avant un 403.
-Pour respecter l'ordre, les routes `tables` utilisent une **dépendance** (`projet_modifiable`, dans
+Pour respecter l'ordre, les routes `tables` et `relations` utilisent une **dépendance** (`projet_modifiable`, dans
 `routers/tables.py`) qui charge le projet, le verrouille et exige le rôle de concepteur : les dépendances s'exécutent
 **avant** que les erreurs de validation du corps soient levées.
 
@@ -173,7 +177,8 @@ Pour respecter l'ordre, les routes `tables` utilisent une **dépendance** (`proj
 404  charger_projet            (dépendance projet_modifiable)
 403  exiger_concepteur         (dépendance projet_modifiable)
 422  validation du corps       (Pydantic, après les dépendances)
-422  règles lues en base       (service : nom libre RG-10, types admis RG-11, identifiants P3 / restauration RG-09)
+422  règles lues en base       (service : nom libre RG-10, types admis RG-11, identifiants P3 / restauration RG-09 ;
+                                 pour une relation : éléments actifs, identifiant libre, source ≠ cible, cible unique RG-13, nom libre)
 ```
 
 ---
@@ -356,6 +361,32 @@ requêtes, donc plusieurs opérations (RG-16). L'**état après** est relu en ba
 Tous les contrôles précèdent l'écriture. Un index qui porte une colonne supprimée disparaît avec elle de l'état
 renvoyé et historisé, sans que sa ligne soit modifiée (comme en CU 2.3).
 
+### Relier deux tables par une clé étrangère (CU 2.4)
+
+```mermaid
+sequenceDiagram
+    participant F as Front
+    participant R as route POST …/relations
+    participant S as services/relations.py
+    participant DB as PostgreSQL
+    F->>R: DBRelationship + X-User-Id
+    R->>DB: dépendance projet_modifiable : SELECT projet FOR UPDATE, rôle de concepteur (401, 404, 403)
+    R->>R: validation Pydantic de la relation (422)
+    R->>S: ajouter_relation(db, projet, utilisateur, relation)
+    S->>DB: tables et colonnes actives du projet, relues avec leur type, clé primaire, unicité (422)
+    S->>DB: identifiant libre (P3) ? source ≠ cible ? cible unique ? nom libre (RG-10) ? (422)
+    S->>DB: relation en double ? puis avertissements (types, double, réflexive)
+    S->>DB: INSERT relation
+    S->>DB: UPDATE projet (numero_sequence + 1), INSERT operation (ajout, cible relation)
+    R->>DB: COMMIT
+    R-->>F: 201 {relation, numero_sequence, avertissements}
+```
+
+La source est la colonne qui porte la clé étrangère (côté many), la cible la colonne référencée (RG-13) : l'éditeur
+retourne la relation avant l'envoi si besoin, le serveur n'inverse rien. Types, clé primaire et unicité sont relus dans la
+base sous verrou (P2), pas pris dans le corps. Le contrôle de la prise de main (RG-29, CU 2.6) est marqué par un
+commentaire dans le service : il n'existe pas encore. Les avertissements ne bloquent pas : la relation est créée.
+
 ### Importer un dump (CU 1.5)
 
 Le dump est analysé **dans le navigateur** par le module d'import SQL de ChartDB. Le serveur ne reçoit **jamais** le
@@ -397,8 +428,11 @@ Corps d'erreur : `{"detail": …}`.
 |---|---|
 | Authentification | Provisoire (`X-User-Id`). Argon2, sessions et login : CU 0.1 à 0.3. |
 | Temps réel | Non réalisé. `pycrdt-websocket` pour la synchronisation, la présence et la prise de main. |
-| Prise de main (RG-29) | Non contrôlée : l'ajout, la modification et la suppression de table ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
-| Contrôles de cohérence complets | Non réalisés (CU 2.4 et 2.5). Seul l'avertissement « table sans clé primaire » existe (EX-05). |
+| Prise de main (RG-29) | Non contrôlée : l'ajout, la modification et la suppression de table, et l'ajout de relation, ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
+| Contrôles de cohérence complets | Non réalisés (CU 2.5). Existent : avertissement « table sans clé primaire », avertissements de nommage et de type, et à l'ajout d'une relation `TYPE_INCOMPATIBLE`, `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE`, `RELATION_REFLEXIVE` (EX-05). |
+| Modification et suppression d'une relation | Non réalisées : le contrat de `PATCH` et `DELETE` sur `…/relations/{id_relation}` n'est pas écrit. Une relation ne disparaît qu'avec sa table ou sa colonne. |
+| Compatibilité de types (RG-13) | Le dossier ne la définit pas : familles de types dans `schemas/regles.py` (`FAMILLES_TYPES`), seul endroit à modifier. |
+| Cible d'une relation | Colonne `unique` ou clé primaire simple ; une clé primaire composite ou un index unique mono-colonne ne comptent pas. |
 | Relations et index à la suppression d'une table | Non traités : ils disparaissent du schéma avec leur table (à confirmer avec CU 2.4 et 2.5). |
 | Index d'une colonne supprimée (CU 2.2) | Masqué dans la réponse et l'historique de `PATCH`, mais `GET /api/projets/{id}` et le 409 de CU 2.3 le montrent encore (leurs fonctions n'ont pas été modifiées). |
 | Versions, approbation, scripts de migration, export | Non réalisés (CU 3.x). |
@@ -411,12 +445,13 @@ Corps d'erreur : `{"detail": …}`.
 
 ## Tests
 
-258 tests (au 08/12/2026), en deux familles :
+323 tests (au 09/12/2026), en deux familles :
 
 - **Sans base** : validation des objets ChartDB (`tests/test_import_diagramme.py`, `tests/test_table_ajout.py`),
   traduction en lignes de tables, route de santé avec une session factice.
 - **D'intégration** (marqueur `integration`) : contre la vraie base PostgreSQL du `docker-compose` (`test_import.py`,
-  `test_ouverture.py`, `test_creation_projet.py`, `test_ajout_table.py`, `test_modification_table.py`, `test_suppression_table.py`). Ils sont **sautés**
+  `test_ouverture.py`, `test_creation_projet.py`, `test_ajout_table.py`, `test_modification_table.py`, `test_suppression_table.py`,
+  `test_ajout_relation.py`). Ils sont **sautés**
   si la base n'est pas joignable.
 
 ### Isolation
