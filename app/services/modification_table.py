@@ -136,19 +136,20 @@ def _renommer_colonne(db: Session, projet, id_table: str, avant: dict, ch: Renom
 
 def _modifier_colonne(db: Session, projet, id_table: str, avant: dict, ch: ModifierColonne):
     colonne = _colonne_active(db, id_table, ch.id_colonne)
-    envoyees = ch.model_fields_set & _COLONNES_MODIFIABLES.keys()
+    champs = ch.champs
+    envoyees = champs.model_fields_set & _COLONNES_MODIFIABLES.keys()
     if "type" in envoyees:  # RG-11
-        _verifier_types(projet, SimpleNamespace(fields=[DBField.model_construct(name=colonne["nom"], type=ch.type)]))
-    if colonne["cle_primaire"] and "nullable" in envoyees and ch.nullable:  # RG-12
+        _verifier_types(projet, SimpleNamespace(fields=[DBField.model_construct(name=colonne["nom"], type=champs.type)]))
+    if colonne["cle_primaire"] and "nullable" in envoyees and champs.nullable:  # RG-12
         _refuser_cle_primaire_nullable(colonne["nom"])
     valeurs = {"c": ch.id_colonne}
     affectations = []
     for propriete in sorted(envoyees):
-        valeur = getattr(ch, propriete)
+        valeur = getattr(champs, propriete)
         valeurs[propriete] = valeur.id if propriete == "type" else valeur
         affectations.append(f"{_COLONNES_MODIFIABLES[propriete]} = :{propriete}")  # noms issus de la liste fermée
     db.execute(text(f"UPDATE colonne SET {', '.join(affectations)} WHERE id_element = :c"), valeurs)
-    type_change = "type" in envoyees and normaliser_type(ch.type.id) != normaliser_type(colonne["type_donnee"])
+    type_change = "type" in envoyees and normaliser_type(champs.type.id) != normaliser_type(colonne["type_donnee"])
     return "colonne", ch.id_colonne, [ch.id_colonne] if type_change else []
 
 
@@ -195,10 +196,10 @@ def _supprimer_colonne(db: Session, projet, id_table: str, avant: dict, ch: Supp
 
 def _modifier_cle_primaire(db: Session, projet, id_table: str, avant: dict, ch: ModifierClePrimaire):
     colonnes = {c["id"]: c for c in avant["fields"]}  # colonnes actives de la table
-    inconnues = [i for i in ch.field_ids if i not in colonnes]
+    inconnues = [i for i in ch.ids_colonnes if i not in colonnes]
     if inconnues:
         raise HTTPException(status_code=404, detail=f"Colonne introuvable dans cette table : {inconnues}.")
-    nullables = [colonnes[i]["name"] for i in ch.field_ids if colonnes[i].get("nullable", True)]
+    nullables = [colonnes[i]["name"] for i in ch.ids_colonnes if colonnes[i].get("nullable", True)]
     if nullables:  # RG-12
         raise HTTPException(status_code=422, detail=f"Une colonne de la clé primaire ne peut pas être nullable "
                                                     f"(RG-12) : {nullables}.")
@@ -206,7 +207,7 @@ def _modifier_cle_primaire(db: Session, projet, id_table: str, avant: dict, ch: 
         text("""UPDATE colonne c SET cle_primaire = (c.id_element = ANY(:ids))
                 FROM element_schema e
                 WHERE e.id_element = c.id_element AND e.date_suppression IS NULL AND c.id_table = :t"""),
-        {"ids": list(ch.field_ids), "t": id_table},
+        {"ids": list(ch.ids_colonnes), "t": id_table},
     )
     return "table", id_table, []
 
@@ -255,7 +256,7 @@ def _avertissements(db: Session, apres: dict, colonnes_retypees: list[str]) -> l
 def modifier_table(db: Session, projet, id_utilisateur: UUID, id_table: str, changement: ModificationTable) -> dict:
     """Applique un changement à la table, inscrit l'opération `modification` et renvoie la table modifiée.
 
-    Réponse : `table` (état après), `numero_sequence` de l'opération et `avertissement` (liste d'alertes, RG-12 et RG-13).
+    Réponse : `table` (état après), `numero_sequence` de l'opération et `avertissements` (liste d'alertes, RG-12 et RG-13) et `avertissement` (la première, ou null).
     Les erreurs de contrôle (404, 422, 409) sont levées avant toute écriture.
     """
     id_projet = projet["id_projet"]
@@ -279,7 +280,7 @@ def modifier_table(db: Session, projet, id_utilisateur: UUID, id_table: str, cha
             {"seq": numero_sequence, "cible": cible, "id_entite": id_entite, "avant": avant, "apres": apres,
              "p": id_projet, "u": id_utilisateur},
         )
-        avertissement = _avertissements(db, apres, colonnes_retypees)
+        avertissements = _avertissements(db, apres, colonnes_retypees)
     except (IntegrityError, DataError) as erreur:
         db.rollback()
         if isinstance(erreur, DataError):  # valeur refusée par PostgreSQL, par exemple un caractère NUL
@@ -290,4 +291,7 @@ def modifier_table(db: Session, projet, id_utilisateur: UUID, id_table: str, cha
         db.rollback()
         raise
 
-    return {"table": apres, "numero_sequence": numero_sequence, "avertissement": avertissement}
+    return {
+        "table": apres, "numero_sequence": numero_sequence, "avertissements": avertissements,
+        "avertissement": avertissements[0] if avertissements else None,
+    }

@@ -57,7 +57,7 @@ curl -s http://127.0.0.1:8000/api/projets/<id_projet> -H "X-User-Id: $U"
 
 # Modifier la table : un seul changement par requête (ici, renommer)
 curl -s -X PATCH http://127.0.0.1:8000/api/projets/<id_projet>/tables/tbl_exemple_01 -H "X-User-Id: $U" \
-  -H "Content-Type: application/json" -d '{"action": "renommer_table", "name": "exemple_renomme"}'
+  -H "Content-Type: application/json" -d '{"nature": "renommer_table", "name": "exemple_renomme"}'
 
 # Supprimer la table : 1er appel sans confirmation (409), 2e appel avec confirmation (200)
 curl -s -X DELETE http://127.0.0.1:8000/api/projets/<id_projet>/tables/tbl_exemple_01 -H "X-User-Id: $U"
@@ -81,7 +81,7 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `GET /api/projets/{id_projet}` | CU 1.6 Ouvrir un projet | participant | 200 le projet et son diagramme |
 | `POST /api/projets/{id_projet}/import` | CU 1.5 Importer le dump d'une base existante | responsable | 201 `{id_import, numero_sequence, nb_elements_crees, avertissements}` |
 | `POST /api/projets/{id_projet}/tables` | CU 2.1 Ajouter une table (ou restaurer une table supprimée) | concepteur | 201 `{table, numero_sequence, avertissement, avertissements, restauree}` |
-| `PATCH /api/projets/{id_projet}/tables/{id_table}` | CU 2.2 Modifier une table et ses colonnes (un changement par requête) | concepteur | 200 `{table, numero_sequence, avertissement}` (409 pour une colonne liée sans confirmation) |
+| `PATCH /api/projets/{id_projet}/tables/{id_table}` | CU 2.2 Modifier une table et ses colonnes (un changement par requête) | concepteur | 200 `{table, numero_sequence, avertissements, avertissement}` (409 pour une colonne liée sans confirmation, à confirmer par `?confirme_suppression=true`) |
 | `DELETE /api/projets/{id_projet}/tables/{id_table}` | CU 2.3 Supprimer une table | concepteur | 200 `{id_table, numero_sequence}` (après un 409 de confirmation) |
 
 ### Droits d'accès

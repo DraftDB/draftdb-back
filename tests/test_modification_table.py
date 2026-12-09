@@ -97,11 +97,11 @@ def base(client_db, monde):
 def test_renommer_table(base, monde, db_session):
     """renommer_table : la table garde son identifiant (RG-09), l'opération « modification » conserve le nom avant et après, la séquence passe à 2."""
     # Un seul changement : renommer la table.
-    r = _client(base, monde, {"action": "renommer_table", "name": "clients"})
+    r = _client(base, monde, {"nature": "renommer_table", "name": "clients"})
     assert r.status_code == 200, r.text
     # Réponse : séquence 2, aucune alerte, même identifiant et mêmes colonnes.
     d = r.json()
-    assert d["numero_sequence"] == 2 and d["avertissement"] == []
+    assert d["numero_sequence"] == 2 and d["avertissements"] == []
     assert d["table"]["id"] == i("t_client") and d["table"]["name"] == "clients"  # RG-09 : même identifiant
     assert [f["name"] for f in d["table"]["fields"]] == ["id", "nom", "email"]
     # Base : le compteur du projet a avancé.
@@ -122,11 +122,11 @@ def test_ajouter_colonne(base, monde, db_session):
     # Colonne ChartDB complète à ajouter.
     colonne = {"id": i("c_tel"), "name": "telephone", "type": {"id": "varchar"}, "nullable": True,
                "characterMaximumLength": "20", "default": "'n/a'", "comments": "numéro"}
-    r = _client(base, monde, {"action": "ajouter_colonne", "field": colonne})
+    r = _client(base, monde, {"nature": "ajouter_colonne", "field": colonne})
     assert r.status_code == 200, r.text
     # La colonne arrive en dernier, avec ses propriétés.
     d = r.json()
-    assert d["numero_sequence"] == 2 and d["avertissement"] == []
+    assert d["numero_sequence"] == 2 and d["avertissements"] == []
     assert [f["id"] for f in d["table"]["fields"]] == [i("c_id"), i("c_nom"), i("c_email"), i("c_tel")]
     ajoutee = _champ(d["table"], i("c_tel"))
     assert ajoutee["characterMaximumLength"] == "20" and ajoutee["default"] == "'n/a'" and ajoutee["comments"] == "numéro"
@@ -142,13 +142,13 @@ def test_ajouter_colonne(base, monde, db_session):
 def test_ajouter_colonne_cle_primaire_compose(base, monde):
     """ajouter_colonne : une colonne clé primaire non nullable s'ajoute à la clé existante (clé composée, RG-12)."""
     colonne = {"id": i("c_pk2"), "name": "pays", "type": {"id": "varchar"}, "primaryKey": True, "nullable": False}
-    r = _client(base, monde, {"action": "ajouter_colonne", "field": colonne})
+    r = _client(base, monde, {"nature": "ajouter_colonne", "field": colonne})
     assert r.status_code == 200 and _champ(r.json()["table"], i("c_pk2"))["primaryKey"] is True
 
 
 def test_renommer_colonne_garde_l_identifiant(base, monde, db_session):
     """renommer_colonne : seul le nom change, l'identifiant ChartDB est conservé (RG-09), l'opération a pour cible la colonne."""
-    r = _client(base, monde, {"action": "renommer_colonne", "id_colonne": i("c_nom"), "name": "nom_complet"})
+    r = _client(base, monde, {"nature": "renommer_colonne", "id_colonne": i("c_nom"), "name": "nom_complet"})
     assert r.status_code == 200, r.text
     assert _champ(r.json()["table"], i("c_nom"))["name"] == "nom_complet"  # RG-09
     # Aucune suppression ni recréation : la colonne est toujours active.
@@ -160,27 +160,25 @@ def test_renommer_colonne_garde_l_identifiant(base, monde, db_session):
 
 def test_modifier_colonne_ne_change_que_les_proprietes_envoyees(base, monde, db_session):
     """modifier_colonne : seules les propriétés envoyées changent, null vide une propriété, et type, nullabilité, unicité, interclassement et commentaire sont modifiables."""
-    r = _client(base, monde, {"action": "modifier_colonne", "id_colonne": i("c_nom"),
-                              "characterMaximumLength": "255", "default": "'x'", "precision": 5, "scale": 2})
+    r = _client(base, monde, {"nature": "modifier_colonne", "id_colonne": i("c_nom"), "champs": {"characterMaximumLength": "255", "default": "'x'", "precision": 5, "scale": 2}})
     assert r.status_code == 200, r.text
     # Les propriétés envoyées ont changé ; les autres sont conservées.
     c = _champ(r.json()["table"], i("c_nom"))
     assert (c["characterMaximumLength"], c["default"], c["precision"], c["scale"]) == ("255", "'x'", 5, 2)
     assert c["name"] == "nom" and c["type"]["id"] == "varchar" and c["nullable"] is False  # le reste est conservé
     # une propriété envoyée à null est vidée
-    r = _client(base, monde, {"action": "modifier_colonne", "id_colonne": i("c_nom"), "default": None})
+    r = _client(base, monde, {"nature": "modifier_colonne", "id_colonne": i("c_nom"), "champs": {"default": None}})
     assert r.status_code == 200 and "default" not in _champ(r.json()["table"], i("c_nom"))
     assert _un(db_session, "SELECT valeur_defaut FROM colonne WHERE id_element = :c", c=i("c_nom")) is None
     # type, nullabilité, unicité, auto-incrément, interclassement, commentaire
-    r = _client(base, monde, {"action": "modifier_colonne", "id_colonne": i("c_email"), "type": {"id": "text"},
-                              "nullable": False, "unique": True, "increment": False, "collation": "fr", "comments": "c"})
+    r = _client(base, monde, {"nature": "modifier_colonne", "id_colonne": i("c_email"), "champs": {"type": {"id": "text"}, "nullable": False, "unique": True, "increment": False, "collation": "fr", "comments": "c"}})
     c = _champ(r.json()["table"], i("c_email"))
     assert (c["type"]["id"], c["nullable"], c["unique"], c["collation"], c["comments"]) == ("text", False, True, "fr", "c")
 
 
 def test_supprimer_colonne_sans_lien_est_logique(base, monde, db_session):
     """supprimer_colonne sans lien : suppression logique (RG-15, P4). La ligne reste avec une date, la colonne disparaît de la table et de l'ouverture du projet."""
-    r = _client(base, monde, {"action": "supprimer_colonne", "id_colonne": i("c_email")})
+    r = _client(base, monde, {"nature": "supprimer_colonne", "id_colonne": i("c_email")})
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["numero_sequence"] == 2 and [f["id"] for f in d["table"]["fields"]] == [i("c_id"), i("c_nom")]
@@ -195,35 +193,35 @@ def test_supprimer_colonne_sans_lien_est_logique(base, monde, db_session):
     assert [f["id"] for f in ouverture["diagramme"]["tables"][0]["fields"]] == [i("c_id"), i("c_nom")]
 
 
-def test_modifier_cle_primaire(base, monde, db_session):
-    """modifier_cle_primaire : les colonnes listées deviennent la clé (composée si plusieurs), les autres ne le sont plus ; l'opération a pour cible la table."""
-    r = _client(base, monde, {"action": "modifier_cle_primaire", "fieldIds": [i("c_id"), i("c_nom")]})
+def test_changer_cle_primaire(base, monde, db_session):
+    """changer_cle_primaire : les colonnes listées deviennent la clé (composée si plusieurs), les autres ne le sont plus ; l'opération a pour cible la table."""
+    r = _client(base, monde, {"nature": "changer_cle_primaire", "ids_colonnes": [i("c_id"), i("c_nom")]})
     assert r.status_code == 200, r.text
     d = r.json()
     # Clé composée : id et nom sont clé primaire, pas email.
     assert [f.get("primaryKey", False) for f in d["table"]["fields"]] == [True, True, False]
-    assert d["avertissement"] == []
+    assert d["avertissements"] == []
     # Opération : cible « table » (la clé primaire est une propriété de la table).
     op = _operations(db_session, monde)[-1]
     assert (op["cible"], op["action"], op["id_entite"]) == ("table", "modification", i("t_client"))
     # une autre clé primaire : l'ancienne n'en est plus une
-    r = _client(base, monde, {"action": "modifier_cle_primaire", "fieldIds": [i("c_nom")]})
+    r = _client(base, monde, {"nature": "changer_cle_primaire", "ids_colonnes": [i("c_nom")]})
     assert [f.get("primaryKey", False) for f in r.json()["table"]["fields"]] == [False, True, False]
 
 
 def test_cle_primaire_vide_donne_un_avertissement_pas_un_refus(base, monde):
     """Retirer toute la clé primaire est accepté (200) avec l'avertissement TABLE_SANS_CLE_PRIMAIRE (RG-12, EX-05)."""
-    r = _client(base, monde, {"action": "modifier_cle_primaire", "fieldIds": []})
+    r = _client(base, monde, {"nature": "changer_cle_primaire", "ids_colonnes": []})
     assert r.status_code == 200
-    a = r.json()["avertissement"]
+    a = r.json()["avertissements"]
     assert [x["code"] for x in a] == ["TABLE_SANS_CLE_PRIMAIRE"] and a[0]["id_element"] == i("t_client")
 
 
 def test_supprimer_la_seule_colonne_cle_primaire_avertit(base, monde):
     """Supprimer la seule colonne clé primaire laisse la table sans clé : avertissement, pas de blocage."""
-    r = _client(base, monde, {"action": "supprimer_colonne", "id_colonne": i("c_id"), "confirme_suppression": True})
+    r = _client(base, monde, {"nature": "supprimer_colonne", "id_colonne": i("c_id"), "confirme_suppression": True})
     assert r.status_code == 200
-    assert [x["code"] for x in r.json()["avertissement"]] == ["TABLE_SANS_CLE_PRIMAIRE"]
+    assert [x["code"] for x in r.json()["avertissements"]] == ["TABLE_SANS_CLE_PRIMAIRE"]
 
 
 # --- 2. RG-10, RG-11, RG-12, P3 ----------------------------------------------------------------------------------
@@ -234,7 +232,7 @@ def test_rg10_nom_de_table_pris_a_la_casse_pres(base, monde, db_session):
     _ajouter(base, monde, table_commande())
     avant = _sequence(db_session, monde)
     # « COMMANDE » est le même nom à la casse près : refus.
-    r = _client(base, monde, {"action": "renommer_table", "name": "COMMANDE"})
+    r = _client(base, monde, {"nature": "renommer_table", "name": "COMMANDE"})
     assert r.status_code == 422 and "RG-10" in r.json()["detail"]
     # Rien n'est écrit : séquence et nom inchangés.
     assert _sequence(db_session, monde) == avant
@@ -243,7 +241,7 @@ def test_rg10_nom_de_table_pris_a_la_casse_pres(base, monde, db_session):
 
 def test_rg10_changer_la_casse_de_son_propre_nom_est_permis(base, monde):
     """RG-10 : une table peut changer la casse de son propre nom (elle n'est pas comparée à elle-même)."""
-    assert _client(base, monde, {"action": "renommer_table", "name": "Client"}).status_code == 200
+    assert _client(base, monde, {"nature": "renommer_table", "name": "Client"}).status_code == 200
 
 
 def test_rg10_nom_d_une_table_supprimee_est_reutilisable(base, monde):
@@ -251,26 +249,26 @@ def test_rg10_nom_d_une_table_supprimee_est_reutilisable(base, monde):
     _ajouter(base, monde, table_commande())
     assert base.delete(f"/api/projets/{monde['projet']}/tables/{i('t_cmd')}", params={"confirme_suppression": True},
                        headers=en_tete(monde["responsable"])).status_code == 200
-    assert _client(base, monde, {"action": "renommer_table", "name": "commande"}).status_code == 200
+    assert _client(base, monde, {"nature": "renommer_table", "name": "commande"}).status_code == 200
 
 
 def test_rg10_nom_de_colonne_pris(base, monde):
     """RG-10 : un nom de colonne déjà pris dans la table (à la casse près) est refusé au renommage et à l'ajout ; changer sa propre casse ou reprendre le nom d'une colonne supprimée est permis."""
     # Renommer vers « NOM » : la colonne « nom » existe (casse ignorée).
-    assert _client(base, monde, {"action": "renommer_colonne", "id_colonne": i("c_email"), "name": "NOM"}).status_code == 422
+    assert _client(base, monde, {"nature": "renommer_colonne", "id_colonne": i("c_email"), "name": "NOM"}).status_code == 422
     # Ajouter une colonne « Nom » : même refus.
     colonne = {"id": i("c_x"), "name": "Nom", "type": {"id": "varchar"}}
-    assert _client(base, monde, {"action": "ajouter_colonne", "field": colonne}).status_code == 422
+    assert _client(base, monde, {"nature": "ajouter_colonne", "field": colonne}).status_code == 422
     # sa propre colonne : changer la casse est permis ; le nom d'une colonne supprimée est libre
-    assert _client(base, monde, {"action": "renommer_colonne", "id_colonne": i("c_nom"), "name": "NOM"}).status_code == 200
-    _client(base, monde, {"action": "supprimer_colonne", "id_colonne": i("c_email")})
-    assert _client(base, monde, {"action": "renommer_colonne", "id_colonne": i("c_nom"), "name": "email"}).status_code == 200
+    assert _client(base, monde, {"nature": "renommer_colonne", "id_colonne": i("c_nom"), "name": "NOM"}).status_code == 200
+    _client(base, monde, {"nature": "supprimer_colonne", "id_colonne": i("c_email")})
+    assert _client(base, monde, {"nature": "renommer_colonne", "id_colonne": i("c_nom"), "name": "email"}).status_code == 200
 
 
 def test_rg10_meme_nom_dans_deux_tables_differentes_est_permis(base, monde):
     """RG-10 : l'unicité des colonnes est propre à chaque table ; deux tables peuvent avoir une colonne de même nom."""
     _ajouter(base, monde, table_commande())
-    assert _client(base, monde, {"action": "renommer_colonne", "id_colonne": i("c_cmd_client"), "name": "nom"},
+    assert _client(base, monde, {"nature": "renommer_colonne", "id_colonne": i("c_cmd_client"), "name": "nom"},
                    id_table=i("t_cmd")).status_code == 200
 
 
@@ -280,10 +278,10 @@ def test_rg11_type_non_admis(base, monde, db_session):
     avant = _sequence(db_session, monde)
     # tinyint est un type MySQL : absent de la liste d'un projet generic.
     colonne = {"id": i("c_x"), "name": "x", "type": {"id": "tinyint"}}  # type MySQL, projet « generic »
-    r = _client(base, monde, {"action": "ajouter_colonne", "field": colonne})
+    r = _client(base, monde, {"nature": "ajouter_colonne", "field": colonne})
     assert r.status_code == 422 and "RG-11" in r.json()["detail"]
     # Même refus quand on change le type d'une colonne existante.
-    r = _client(base, monde, {"action": "modifier_colonne", "id_colonne": i("c_nom"), "type": {"id": "tinyint"}})
+    r = _client(base, monde, {"nature": "modifier_colonne", "id_colonne": i("c_nom"), "champs": {"type": {"id": "tinyint"}}})
     assert r.status_code == 422 and "RG-11" in r.json()["detail"]
     assert _sequence(db_session, monde) == avant
 
@@ -293,12 +291,12 @@ def test_rg12_cle_primaire_nullable_refusee(base, monde, db_session):
     avant = _sequence(db_session, monde)
     # Cas 1 : colonne ajoutée à la fois clé primaire et nullable.
     colonne = {"id": i("c_x"), "name": "x", "type": {"id": "int"}, "primaryKey": True, "nullable": True}
-    assert _client(base, monde, {"action": "ajouter_colonne", "field": colonne}).status_code == 422
+    assert _client(base, monde, {"nature": "ajouter_colonne", "field": colonne}).status_code == 422
     # Cas 2 : la colonne id (clé primaire) devient nullable.
-    r = _client(base, monde, {"action": "modifier_colonne", "id_colonne": i("c_id"), "nullable": True})
+    r = _client(base, monde, {"nature": "modifier_colonne", "id_colonne": i("c_id"), "champs": {"nullable": True}})
     assert r.status_code == 422 and "RG-12" in r.json()["detail"]
     # Cas 3 : email (nullable) placée dans la clé primaire.
-    r = _client(base, monde, {"action": "modifier_cle_primaire", "fieldIds": [i("c_id"), i("c_email")]})  # email est nullable
+    r = _client(base, monde, {"nature": "changer_cle_primaire", "ids_colonnes": [i("c_id"), i("c_email")]})  # email est nullable
     assert r.status_code == 422 and "RG-12" in r.json()["detail"]
     # Aucun des trois n'a rien écrit.
     assert _sequence(db_session, monde) == avant
@@ -307,18 +305,18 @@ def test_rg12_cle_primaire_nullable_refusee(base, monde, db_session):
 
 def test_rg12_une_colonne_non_cle_peut_devenir_nullable(base, monde):
     """RG-12 : rendre nullable une colonne qui n'est pas clé primaire est permis."""
-    assert _client(base, monde, {"action": "modifier_colonne", "id_colonne": i("c_nom"), "nullable": True}).status_code == 200
+    assert _client(base, monde, {"nature": "modifier_colonne", "id_colonne": i("c_nom"), "champs": {"nullable": True}}).status_code == 200
 
 
 def test_p3_identifiant_de_colonne_deja_utilise(base, monde):
     """P3 : un identifiant déjà utilisé (colonne active ou supprimée, colonne d'une autre table, table) est refusé à l'ajout d'une colonne ; pas de restauration d'une colonne seule."""
     _ajouter(base, monde, table_commande())
     # Une colonne supprimée garde son identifiant : il ne resservira pas.
-    _client(base, monde, {"action": "supprimer_colonne", "id_colonne": i("c_email")})
+    _client(base, monde, {"nature": "supprimer_colonne", "id_colonne": i("c_email")})
     # Quatre identifiants déjà pris : tous refusés.
     for id_colonne in (i("c_nom"), i("c_email"), i("c_cmd_id"), i("t_client")):  # active, supprimée, autre table, une table
         colonne = {"id": id_colonne, "name": "neuve", "type": {"id": "varchar"}}
-        r = _client(base, monde, {"action": "ajouter_colonne", "field": colonne})
+        r = _client(base, monde, {"nature": "ajouter_colonne", "field": colonne})
         assert r.status_code == 422 and "P3" in r.json()["detail"], id_colonne
 
 
@@ -335,31 +333,31 @@ def relie(base, monde, db_session):
 def test_rg13_type_devenu_incompatible_avertit_sans_bloquer(relie, monde, db_session):
     """RG-13 : changer le type d'une extrémité d'une clé étrangère est enregistré (200) avec RELATION_INCOMPATIBLE ; quand l'autre extrémité prend le même type, l'alerte disparaît."""
     # client_id (integer) passe en varchar alors que client.id reste integer.
-    r = _client(relie, monde, {"action": "modifier_colonne", "id_colonne": i("c_cmd_client"), "type": {"id": "varchar"}},
+    r = _client(relie, monde, {"nature": "modifier_colonne", "id_colonne": i("c_cmd_client"), "champs": {"type": {"id": "varchar"}}},
                 id_table=i("t_cmd"))
     assert r.status_code == 200, r.text
     # 200 avec l'alerte : le changement n'est pas bloqué.
-    a = r.json()["avertissement"]
+    a = r.json()["avertissements"]
     assert [x["code"] for x in a] == ["RELATION_INCOMPATIBLE"] and a[0]["id_element"] == i("r_fk")
     # Et il est bien enregistré en base.
     assert _un(db_session, "SELECT type_donnee FROM colonne WHERE id_element = :c", c=i("c_cmd_client")) == "varchar"  # enregistré
     # l'autre extrémité prend le même type : plus d'alerte
-    r = _client(relie, monde, {"action": "modifier_colonne", "id_colonne": i("c_id"), "type": {"id": "varchar"}})
-    assert r.status_code == 200 and r.json()["avertissement"] == []
+    r = _client(relie, monde, {"nature": "modifier_colonne", "id_colonne": i("c_id"), "champs": {"type": {"id": "varchar"}}})
+    assert r.status_code == 200 and r.json()["avertissements"] == []
 
 
 def test_rg13_changer_la_cible_avertit_aussi(relie, monde):
     """RG-13 : l'alerte vaut aussi quand c'est la colonne cible de la clé étrangère qui change de type."""
-    r = _client(relie, monde, {"action": "modifier_colonne", "id_colonne": i("c_id"), "type": {"id": "bigint"}})
-    assert [x["code"] for x in r.json()["avertissement"]] == ["RELATION_INCOMPATIBLE"]
+    r = _client(relie, monde, {"nature": "modifier_colonne", "id_colonne": i("c_id"), "champs": {"type": {"id": "bigint"}}})
+    assert [x["code"] for x in r.json()["avertissements"]] == ["RELATION_INCOMPATIBLE"]
 
 
 def test_rg13_meme_type_ou_autre_propriete_pas_d_alerte(relie, monde):
     """RG-13 : redonner le même type ou changer une autre propriété (commentaire) ne produit aucune alerte."""
-    r = _client(relie, monde, {"action": "modifier_colonne", "id_colonne": i("c_id"), "type": {"id": "integer"}})
-    assert r.status_code == 200 and r.json()["avertissement"] == []
-    r = _client(relie, monde, {"action": "modifier_colonne", "id_colonne": i("c_id"), "comments": "pk"})
-    assert r.json()["avertissement"] == []
+    r = _client(relie, monde, {"nature": "modifier_colonne", "id_colonne": i("c_id"), "champs": {"type": {"id": "integer"}}})
+    assert r.status_code == 200 and r.json()["avertissements"] == []
+    r = _client(relie, monde, {"nature": "modifier_colonne", "id_colonne": i("c_id"), "champs": {"comments": "pk"}})
+    assert r.json()["avertissements"] == []
 
 
 @pytest.mark.parametrize("id_table,id_colonne", [("t_client", "c_id"), ("t_cmd", "c_cmd_client")])  # cible, puis source
@@ -368,7 +366,7 @@ def test_409_colonne_liee_a_une_cle_etrangere(relie, monde, db_session, id_table
     # Séquence de départ.
     avant = _sequence(db_session, monde)
     # Sans confirmation : refus.
-    r = _client(relie, monde, {"action": "supprimer_colonne", "id_colonne": i(id_colonne)}, id_table=i(id_table))
+    r = _client(relie, monde, {"nature": "supprimer_colonne", "id_colonne": i(id_colonne)}, id_table=i(id_table))
     assert r.status_code == 409
     d = r.json()["detail"]
     assert d["code"] == "CONFIRMATION_REQUISE"
@@ -380,14 +378,14 @@ def test_409_colonne_liee_a_une_cle_etrangere(relie, monde, db_session, id_table
     assert _sequence(db_session, monde) == avant  # rien n'est modifié
     assert _un(db_session, "SELECT date_suppression IS NULL FROM element_schema WHERE id_element = :c", c=i(id_colonne)) is True
     # Confirmation explicitement à false : même 409.
-    r = _client(relie, monde, {"action": "supprimer_colonne", "id_colonne": i(id_colonne), "confirme_suppression": False},
+    r = _client(relie, monde, {"nature": "supprimer_colonne", "id_colonne": i(id_colonne), "confirme_suppression": False},
                 id_table=i(id_table))
     assert r.status_code == 409
 
 
 def test_409_colonne_d_un_index(base, monde, db_session):
     """Supprimer une colonne portée par un index sans confirmation : 409 qui liste l'index, rien n'est modifié."""
-    r = _client(base, monde, {"action": "supprimer_colonne", "id_colonne": i("c_nom")})
+    r = _client(base, monde, {"nature": "supprimer_colonne", "id_colonne": i("c_nom")})
     assert r.status_code == 409
     assert r.json()["detail"] == {"code": "CONFIRMATION_REQUISE", "cles_etrangeres": [],
                                   "index": [{"id": i("i_nom"), "name": "idx_client_nom"}]}
@@ -401,7 +399,7 @@ def test_suppression_confirmee_garde_les_lignes_des_liens(relie, monde, db_sessi
     nb_index = _un(db_session, "SELECT count(*) FROM index_schema WHERE id_table = :t", t=i("t_client"))
     nb_liens = _un(db_session, "SELECT count(*) FROM colonne_index ci JOIN index_schema i ON i.id_index = ci.id_index WHERE i.id_table = :t", t=i("t_client"))
     # Suppression confirmée de la colonne « nom » (portée par un index).
-    r = _client(relie, monde, {"action": "supprimer_colonne", "id_colonne": i("c_nom"), "confirme_suppression": True})
+    r = _client(relie, monde, {"nature": "supprimer_colonne", "id_colonne": i("c_nom"), "confirme_suppression": True})
     assert r.status_code == 200, r.text
     # l'index disparaît avec la colonne : il n'est plus dans la table renvoyée ni dans l'état après, mais reste dans l'avant
     assert [x["id"] for x in r.json()["table"]["indexes"]] == [i("i_pk")]
@@ -420,7 +418,7 @@ def test_la_relation_disparait_avec_sa_colonne(relie, monde):
     # Avant : une relation visible.
     avant = relie.get(f"/api/projets/{monde['projet']}", headers=en_tete(monde["responsable"])).json()["diagramme"]
     assert len(avant["relationships"]) == 1
-    r = _client(relie, monde, {"action": "supprimer_colonne", "id_colonne": i("c_cmd_client"), "confirme_suppression": True},
+    r = _client(relie, monde, {"nature": "supprimer_colonne", "id_colonne": i("c_cmd_client"), "confirme_suppression": True},
                 id_table=i("t_cmd"))
     assert r.status_code == 200
     # Après : la relation a disparu avec sa colonne.
@@ -430,13 +428,13 @@ def test_la_relation_disparait_avec_sa_colonne(relie, monde):
 
 def test_supprimer_deux_fois_la_meme_colonne(base, monde):
     """Supprimer une colonne déjà supprimée donne 404 : elle n'est plus dans le schéma courant."""
-    assert _client(base, monde, {"action": "supprimer_colonne", "id_colonne": i("c_email")}).status_code == 200
-    assert _client(base, monde, {"action": "supprimer_colonne", "id_colonne": i("c_email")}).status_code == 404
+    assert _client(base, monde, {"nature": "supprimer_colonne", "id_colonne": i("c_email")}).status_code == 200
+    assert _client(base, monde, {"nature": "supprimer_colonne", "id_colonne": i("c_email")}).status_code == 404
 
 
 # --- 4. 401, 403, 404, 422 : droits, existence, forme -------------------------------------------------------------
 
-CORPS_VALIDE = {"action": "renommer_table", "name": "autre"}
+CORPS_VALIDE = {"nature": "renommer_table", "name": "autre"}
 
 
 @pytest.mark.parametrize("en_tetes", [{}, {"X-User-Id": "pas-un-uuid"}, {"X-User-Id": str(uuid4())}])
@@ -452,7 +450,7 @@ def test_403_si_pas_concepteur_meme_avec_un_corps_invalide(base, monde, db_sessi
     # Corps valide : 403.
     assert _patch(base, monde, i("t_client"), CORPS_VALIDE, utilisateur=utilisateur).status_code == 403
     # Corps invalide : 403 quand même (les droits passent avant le 422).
-    assert _patch(base, monde, i("t_client"), {"action": "inconnue"}, utilisateur=utilisateur).status_code == 403
+    assert _patch(base, monde, i("t_client"), {"nature": "inconnue"}, utilisateur=utilisateur).status_code == 403
     # Table inconnue : 403 aussi, pour ne pas laisser sonder les identifiants.
     assert _patch(base, monde, "inconnue", CORPS_VALIDE, utilisateur=utilisateur).status_code == 403  # pas de sondage
     assert _sequence(db_session, monde) == 1
@@ -484,10 +482,10 @@ def test_404_table_supprimee(base, monde):
 
 
 @pytest.mark.parametrize("corps", [
-    {"action": "renommer_colonne", "id_colonne": "inconnue", "name": "x"},
-    {"action": "modifier_colonne", "id_colonne": "inconnue", "comments": "x"},
-    {"action": "supprimer_colonne", "id_colonne": "inconnue"},
-    {"action": "modifier_cle_primaire", "fieldIds": ["inconnue"]},
+    {"nature": "renommer_colonne", "id_colonne": "inconnue", "name": "x"},
+    {"nature": "modifier_colonne", "id_colonne": "inconnue", "champs": {"comments": "x"}},
+    {"nature": "supprimer_colonne", "id_colonne": "inconnue"},
+    {"nature": "changer_cle_primaire", "ids_colonnes": ["inconnue"]},
 ])
 def test_404_colonne_inconnue(base, monde, db_session, corps):
     """404 : colonne inconnue pour chacun des quatre changements qui visent une colonne ; la séquence ne bouge pas."""
@@ -499,36 +497,36 @@ def test_404_colonne_supprimee_ou_d_une_autre_table(base, monde):
     """404 : colonne supprimée, colonne d'une autre table ou identifiant d'une table."""
     # Une table commande, pour avoir une colonne d'une autre table.
     _ajouter(base, monde, table_commande())
-    _client(base, monde, {"action": "supprimer_colonne", "id_colonne": i("c_email")})
+    _client(base, monde, {"nature": "supprimer_colonne", "id_colonne": i("c_email")})
     # Colonne supprimée, colonne d'une autre table, identifiant de table : 404.
     for id_colonne in (i("c_email"), i("c_cmd_id"), i("t_client")):  # supprimée, d'une autre table, une table
-        assert _client(base, monde, {"action": "renommer_colonne", "id_colonne": id_colonne, "name": "z"}).status_code == 404
-    assert _client(base, monde, {"action": "modifier_cle_primaire", "fieldIds": [i("c_email")]}).status_code == 404
+        assert _client(base, monde, {"nature": "renommer_colonne", "id_colonne": id_colonne, "name": "z"}).status_code == 404
+    assert _client(base, monde, {"nature": "changer_cle_primaire", "ids_colonnes": [i("c_email")]}).status_code == 404
 
 
 @pytest.mark.parametrize("corps", [
     {},
-    {"action": "inconnue"},
-    {"action": "renommer_table"},
-    {"action": "renommer_table", "name": ""},
-    {"action": "renommer_table", "name": ' espace'},
-    {"action": "renommer_table", "name": 'guil"lemet'},
-    {"action": "renommer_table", "name": "x" * 64},
-    {"action": "renommer_table", "name": "ok", "autre": 1},
-    {"action": "ajouter_colonne"},
-    {"action": "ajouter_colonne", "field": {"id": "c1", "name": "x"}},  # type absent
-    {"action": "renommer_colonne", "name": "x"},
-    {"action": "modifier_colonne", "id_colonne": "c"},  # rien à modifier
-    {"action": "modifier_colonne", "id_colonne": "c", "type": None},
-    {"action": "modifier_colonne", "id_colonne": "c", "nullable": None},
-    {"action": "modifier_colonne", "id_colonne": "c", "precision": -1},
-    {"action": "modifier_colonne", "id_colonne": "c", "inconnue": 1},
-    {"action": "supprimer_colonne", "id_colonne": "c", "confirme_suppression": "peut-etre"},
-    {"action": "modifier_cle_primaire"},
-    {"action": "modifier_cle_primaire", "fieldIds": ["a", "a"]},
+    {"nature": "inconnue"},
+    {"nature": "renommer_table"},
+    {"nature": "renommer_table", "name": ""},
+    {"nature": "renommer_table", "name": ' espace'},
+    {"nature": "renommer_table", "name": 'guil"lemet'},
+    {"nature": "renommer_table", "name": "x" * 64},
+    {"nature": "renommer_table", "name": "ok", "autre": 1},
+    {"nature": "ajouter_colonne"},
+    {"nature": "ajouter_colonne", "field": {"id": "c1", "name": "x"}},  # type absent
+    {"nature": "renommer_colonne", "name": "x"},
+    {"nature": "modifier_colonne", "id_colonne": "c", "champs": {}},  # rien à modifier
+    {"nature": "modifier_colonne", "id_colonne": "c", "champs": {"type": None}},
+    {"nature": "modifier_colonne", "id_colonne": "c", "champs": {"nullable": None}},
+    {"nature": "modifier_colonne", "id_colonne": "c", "champs": {"precision": -1}},
+    {"nature": "modifier_colonne", "id_colonne": "c", "champs": {"inconnue": 1}},
+    {"nature": "supprimer_colonne", "id_colonne": "c", "confirme_suppression": "peut-etre"},
+    {"nature": "changer_cle_primaire"},
+    {"nature": "changer_cle_primaire", "ids_colonnes": ["a", "a"]},
 ])
 def test_422_forme_du_changement(base, monde, db_session, corps):
-    """422 (detail en liste) pour un changement mal formé : action absente ou inconnue, champ manquant ou inconnu, nom invalide, modification vide ou à null, doublon dans la clé primaire, booléen invalide."""
+    """422 (detail en liste) pour un changement mal formé : nature absente ou inconnue, champ manquant ou inconnu, nom invalide, modification vide ou à null, doublon dans la clé primaire, booléen invalide."""
     # Le corps mal formé est refusé avant toute lecture de la base.
     r = _client(base, monde, corps)
     assert r.status_code == 422 and isinstance(r.json()["detail"], list)
@@ -538,16 +536,16 @@ def test_422_forme_du_changement(base, monde, db_session, corps):
 def test_422_forme_passe_avant_le_404_de_la_table(base, monde):
     """Ordre : un changement mal formé donne 422 même si la table n'existe pas ; bien formé, il donne 404."""
     # Corps invalide + table inconnue : 422.
-    assert _patch(base, monde, "inconnue", {"action": "inconnue"}).status_code == 422
+    assert _patch(base, monde, "inconnue", {"nature": "inconnue"}).status_code == 422
     assert _patch(base, monde, "inconnue", CORPS_VALIDE).status_code == 404
 
 
 def test_ordre_404_colonne_avant_422_nom_et_409(base, monde):
     """Ordre : la colonne introuvable (404) passe avant le contrôle du nom (422) et avant la confirmation (409)."""
-    assert _client(base, monde, {"action": "renommer_colonne", "id_colonne": "inconnue", "name": "nom"}).status_code == 404
-    assert _client(base, monde, {"action": "supprimer_colonne", "id_colonne": "inconnue"}).status_code == 404
+    assert _client(base, monde, {"nature": "renommer_colonne", "id_colonne": "inconnue", "name": "nom"}).status_code == 404
+    assert _client(base, monde, {"nature": "supprimer_colonne", "id_colonne": "inconnue"}).status_code == 404
     # Colonne réelle et portée par un index : cette fois c'est le 409.
-    assert _client(base, monde, {"action": "supprimer_colonne", "id_colonne": i("c_nom")}).status_code == 409
+    assert _client(base, monde, {"nature": "supprimer_colonne", "id_colonne": i("c_nom")}).status_code == 409
 
 
 def test_422_identifiant_de_table_trop_long(base, monde):
@@ -562,13 +560,13 @@ def test_nul_dans_l_identifiant_de_table_donne_404(base, monde):
 
 def test_valeur_refusee_par_la_base_donne_422(base, monde):
     """Une valeur que PostgreSQL refuse (NUL dans une valeur par défaut) donne 422 avec un message texte, jamais 500."""
-    r = _client(base, monde, {"action": "modifier_colonne", "id_colonne": i("c_nom"), "default": "a\u0000b"})
+    r = _client(base, monde, {"nature": "modifier_colonne", "id_colonne": i("c_nom"), "champs": {"default": "a\u0000b"}})
     assert r.status_code == 422 and isinstance(r.json()["detail"], str)
 
 
 def test_nul_dans_l_identifiant_de_colonne_donne_422(base, monde):
     """Un caractère NUL dans l'identifiant d'une colonne est refusé par la base : 422, jamais 500."""
-    r = _client(base, monde, {"action": "renommer_colonne", "id_colonne": "a\u0000b", "name": "x"})
+    r = _client(base, monde, {"nature": "renommer_colonne", "id_colonne": "a\u0000b", "name": "x"})
     assert r.status_code == 422
 
 
@@ -583,7 +581,7 @@ def test_atomicite_valeur_refusee_pendant_l_ecriture_de_l_operation(base, monde,
         raise DataError("INSERT", {}, Exception("boom"))
     # L'écriture de l'opération échoue, après le renommage déjà exécuté.
     monkeypatch.setattr(svc, "bindparam", casse)
-    assert _client(base, monde, {"action": "renommer_table", "name": "clients"}).status_code == 422
+    assert _client(base, monde, {"nature": "renommer_table", "name": "clients"}).status_code == 422
     # On retire le faux pour pouvoir relire la base.
     monkeypatch.undo()
     # Le renommage a été annulé avec le reste : nom, séquence et historique inchangés.
@@ -601,7 +599,7 @@ def test_atomicite_erreur_technique_annule_tout_et_remonte(base, monde, db_sessi
     monkeypatch.setattr(svc, "bindparam", casse)
     # L'erreur n'est pas convertie en 422 : elle remonte (500).
     with pytest.raises(SQLAlchemyError):
-        _client(base, monde, {"action": "supprimer_colonne", "id_colonne": i("c_email")})
+        _client(base, monde, {"nature": "supprimer_colonne", "id_colonne": i("c_email")})
     monkeypatch.undo()
     # Mais la suppression déjà écrite est annulée.
     assert _un(db_session, "SELECT date_suppression IS NULL FROM element_schema WHERE id_element = :c", c=i("c_email")) is True
@@ -611,10 +609,10 @@ def test_atomicite_erreur_technique_annule_tout_et_remonte(base, monde, db_sessi
 def test_une_erreur_de_controle_n_ecrit_rien_et_ne_consomme_pas_de_numero(base, monde, db_session):
     """Un refus (422) n'écrit rien et ne consomme pas de numéro : le changement suivant reçoit le numéro 2."""
     # Renommer email en « nom » : refus (RG-10).
-    assert _client(base, monde, {"action": "renommer_colonne", "id_colonne": i("c_email"), "name": "nom"}).status_code == 422
+    assert _client(base, monde, {"nature": "renommer_colonne", "id_colonne": i("c_email"), "name": "nom"}).status_code == 422
     assert _sequence(db_session, monde) == 1 and len(_operations(db_session, monde)) == 1
     # Le changement suivant reçoit le numéro 2 : aucun trou dans la séquence.
-    assert _client(base, monde, {"action": "renommer_table", "name": "clients"}).json()["numero_sequence"] == 2
+    assert _client(base, monde, {"nature": "renommer_table", "name": "clients"}).json()["numero_sequence"] == 2
 
 
 def test_un_seul_commit_par_requete(base, monde, db_session, monkeypatch):
@@ -623,7 +621,7 @@ def test_un_seul_commit_par_requete(base, monde, db_session, monkeypatch):
     appels = []
     reel = db_session.commit
     monkeypatch.setattr(db_session, "commit", lambda: (appels.append(1), reel())[1])
-    assert _client(base, monde, {"action": "renommer_table", "name": "clients"}).status_code == 200
+    assert _client(base, monde, {"nature": "renommer_table", "name": "clients"}).status_code == 200
     # Un seul, à la fin de la route.
     assert len(appels) == 1
 
@@ -635,7 +633,7 @@ def test_le_projet_est_verrouille_pendant_le_calcul(base, monde, monkeypatch):
     appels = []
     reel = routeur.charger_projet
     monkeypatch.setattr(routeur, "charger_projet", lambda *a, **k: (appels.append(k), reel(*a, **k))[1])
-    assert _client(base, monde, {"action": "renommer_table", "name": "clients"}).status_code == 200
+    assert _client(base, monde, {"nature": "renommer_table", "name": "clients"}).status_code == 200
     # Toujours verrouillé (FOR UPDATE).
     assert appels == [{"verrouiller": True}]  # SELECT … FOR UPDATE (RG-16)
 
@@ -643,11 +641,11 @@ def test_le_projet_est_verrouille_pendant_le_calcul(base, monde, monkeypatch):
 def test_changements_en_sequence_sont_tous_conserves_dans_l_ordre_d_arrivee(base, monde, db_session):
     """CDC § 3.3.2, étape 5 : un renommage puis un changement de type de la même colonne sont tous deux pris en compte."""
     # 1er changement : renommer.
-    assert _client(base, monde, {"action": "renommer_colonne", "id_colonne": i("c_email"), "name": "courriel"}).json()["numero_sequence"] == 2
+    assert _client(base, monde, {"nature": "renommer_colonne", "id_colonne": i("c_email"), "name": "courriel"}).json()["numero_sequence"] == 2
     # 2e changement, même colonne : changer le type.
-    assert _client(base, monde, {"action": "modifier_colonne", "id_colonne": i("c_email"), "type": {"id": "text"}}).json()["numero_sequence"] == 3
+    assert _client(base, monde, {"nature": "modifier_colonne", "id_colonne": i("c_email"), "champs": {"type": {"id": "text"}}}).json()["numero_sequence"] == 3
     # 3e changement : une autre propriété.
-    r = _client(base, monde, {"action": "modifier_colonne", "id_colonne": i("c_email"), "comments": "contact"})  # autre propriété
+    r = _client(base, monde, {"nature": "modifier_colonne", "id_colonne": i("c_email"), "champs": {"comments": "contact"}})  # autre propriété
     assert r.json()["numero_sequence"] == 4
     # Les trois changements sont tous là.
     c = _champ(r.json()["table"], i("c_email"))
@@ -663,9 +661,9 @@ def test_changements_en_sequence_sont_tous_conserves_dans_l_ordre_d_arrivee(base
 def test_un_changement_sur_une_propriete_ne_perd_pas_celui_d_une_autre(base, monde):
     """Deux changements de propriétés différentes d'une même colonne sont tous deux conservés : l'état est calculé depuis la base (P2)."""
     # 1er changement : la taille.
-    _client(base, monde, {"action": "modifier_colonne", "id_colonne": i("c_nom"), "characterMaximumLength": "50"})
+    _client(base, monde, {"nature": "modifier_colonne", "id_colonne": i("c_nom"), "champs": {"characterMaximumLength": "50"}})
     # 2e changement : la valeur par défaut.
-    r = _client(base, monde, {"action": "modifier_colonne", "id_colonne": i("c_nom"), "default": "'a'"})
+    r = _client(base, monde, {"nature": "modifier_colonne", "id_colonne": i("c_nom"), "champs": {"default": "'a'"}})
     # Les deux sont conservés.
     c = _champ(r.json()["table"], i("c_nom"))
     assert (c["characterMaximumLength"], c["default"]) == ("50", "'a'")
@@ -673,7 +671,7 @@ def test_un_changement_sur_une_propriete_ne_perd_pas_celui_d_une_autre(base, mon
 
 def test_la_table_renvoyee_est_celle_de_l_ouverture(base, monde):
     """La table renvoyée par PATCH est identique à celle de GET /api/projets/{id}, avec le même numéro de séquence."""
-    r = _client(base, monde, {"action": "renommer_colonne", "id_colonne": i("c_nom"), "name": "libelle"})
+    r = _client(base, monde, {"nature": "renommer_colonne", "id_colonne": i("c_nom"), "name": "libelle"})
     # On relit le projet comme le ferait le front à son ouverture.
     ouverture = base.get(f"/api/projets/{monde['projet']}", headers=en_tete(monde["responsable"])).json()
     assert ouverture["diagramme"]["tables"][0] == r.json()["table"]
@@ -689,17 +687,53 @@ def test_swagger_expose_la_route(client_db):
 # --- 6. Sans base : forme des changements ----------------------------------------------------------------------
 
 def test_union_discriminee_choisit_le_bon_changement():
-    """Sans base : le champ action choisit le bon modèle Pydantic ; une action inconnue est refusée ; confirme_suppression vaut false par défaut."""
+    """Sans base : le champ nature choisit le bon modèle Pydantic ; une nature inconnue est refusée ; confirme_suppression vaut false par défaut."""
     adaptateur = TypeAdapter(ModificationTable)
-    assert type(adaptateur.validate_python({"action": "supprimer_colonne", "id_colonne": "c"})).__name__ == "SupprimerColonne"
-    assert adaptateur.validate_python({"action": "supprimer_colonne", "id_colonne": "c"}).confirme_suppression is False
-    assert adaptateur.validate_python({"action": "modifier_cle_primaire", "fieldIds": ["a", "b"]}).field_ids == ["a", "b"]
+    assert type(adaptateur.validate_python({"nature": "supprimer_colonne", "id_colonne": "c"})).__name__ == "SupprimerColonne"
+    assert adaptateur.validate_python({"nature": "supprimer_colonne", "id_colonne": "c"}).confirme_suppression is False
+    assert adaptateur.validate_python({"nature": "changer_cle_primaire", "ids_colonnes": ["a", "b"]}).ids_colonnes == ["a", "b"]
     with pytest.raises(ValidationError):
-        adaptateur.validate_python({"action": "inconnue"})
+        adaptateur.validate_python({"nature": "inconnue"})
 
 
 def test_modifier_colonne_distingue_absent_et_nul():
     """Sans base : model_fields_set distingue une propriété absente d'une propriété envoyée à null (qui doit être vidée)."""
     adaptateur = TypeAdapter(ModificationTable)
-    ch = adaptateur.validate_python({"action": "modifier_colonne", "id_colonne": "c", "default": None, "characterMaximumLength": "9"})
-    assert ch.model_fields_set == {"action", "id_colonne", "default", "character_maximum_length"}
+    ch = adaptateur.validate_python({"nature": "modifier_colonne", "id_colonne": "c", "champs": {"default": None, "characterMaximumLength": "9"}})
+    assert ch.champs.model_fields_set == {"default", "character_maximum_length"}
+
+
+# --- 7. Format aligné sur le front : confirmation en query, double réponse, ancien format ------------------------
+
+def test_supprimer_colonne_liee_sans_confirmation_409(relie, monde, db_session):
+    """Suppression d'une colonne liée à une clé étrangère sans confirmation : 409 CONFIRMATION_REQUISE, rien n'est modifié."""
+    r = _client(relie, monde, {"nature": "supprimer_colonne", "id_colonne": i("c_id")})
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "CONFIRMATION_REQUISE"
+    assert _un(db_session, "SELECT count(*) FROM element_schema WHERE id_element = :c AND date_suppression IS NULL", c=i("c_id")) == 1
+
+
+def test_supprimer_colonne_liee_confirmee_en_query_200(relie, monde, db_session):
+    """Même requête avec ?confirme_suppression=true dans la query string (format du front) : 200, suppression logique."""
+    r = relie.patch(f"/api/projets/{monde['projet']}/tables/{i('t_client')}", params={"confirme_suppression": "true"},
+                    json={"nature": "supprimer_colonne", "id_colonne": i("c_id")}, headers=en_tete(monde["responsable"]))
+    assert r.status_code == 200, r.text
+    assert i("c_id") not in [f["id"] for f in r.json()["table"]["fields"]]
+    assert _un(db_session, "SELECT count(*) FROM element_schema WHERE id_element = :c AND date_suppression IS NULL", c=i("c_id")) == 0
+
+
+def test_reponse_contient_avertissements_et_avertissement(base, monde):
+    """La réponse porte `avertissements` (liste) et `avertissement` (premier ou null), que lit le front."""
+    r = _client(base, monde, {"nature": "renommer_table", "name": "clients"})
+    assert r.json()["avertissements"] == [] and r.json()["avertissement"] is None
+    r = _client(base, monde, {"nature": "changer_cle_primaire", "ids_colonnes": []})
+    d = r.json()
+    assert [a["code"] for a in d["avertissements"]] == ["TABLE_SANS_CLE_PRIMAIRE"]
+    assert d["avertissement"] == d["avertissements"][0]
+
+
+def test_ancien_format_action_refuse_422(base, monde, db_session):
+    """Un ancien corps avec `action` (au lieu de `nature`) est refusé en 422, rien n'est modifié."""
+    r = _client(base, monde, {"action": "renommer_table", "name": "clients"})
+    assert r.status_code == 422 and isinstance(r.json()["detail"], list)
+    assert _sequence(db_session, monde) == 1

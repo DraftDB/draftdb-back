@@ -59,7 +59,7 @@ app/
     projets.py           ProjetOuvert, ProjetCreation, ProjetCree
     imports.py           ImportRequest, ImportResponse
     tables.py            TableAjout, TableAjoutee, TableSupprimee
-    modification_table.py  ModificationTable (union discriminée sur `action`), TableModifiee
+    modification_table.py  ModificationTable (union discriminée sur `nature`), TableModifiee
     regles.py            règles de nommage (RG-10), Avertissement, avertissements de nommage et de clé primaire
     mots_reserves.py     mots réservés de MySQL 8.4 et de PostgreSQL 16 (avec leur source)
     types_colonnes.py    types de colonnes admis selon le dialecte du projet (RG-11, listes de ChartDB v1.20.1)
@@ -338,7 +338,7 @@ sequenceDiagram
     participant R as route PATCH …/tables/{id_table}
     participant S as services/modification_table.py
     participant DB as PostgreSQL
-    F->>R: PATCH {action, …} (un seul changement)
+    F->>R: PATCH {nature, …} (un seul changement ; ?confirme_suppression pour une colonne liée)
     R->>DB: SELECT projet FOR UPDATE, droits de concepteur (403)
     R->>R: forme du changement (422)
     R->>S: modifier_table(…)
@@ -347,10 +347,10 @@ sequenceDiagram
     S->>DB: UPDATE table_schema / colonne / element_schema (une seule écriture métier)
     S->>DB: UPDATE projet (séquence + 1), INSERT operation (modification, état avant et après)
     R->>DB: COMMIT
-    R-->>F: 200 {table, numero_sequence, avertissement}
+    R-->>F: 200 {table, numero_sequence, avertissements, avertissement}
 ```
 
-Le champ `action` choisit l'un des six changements ; une modification de plusieurs propriétés est donc plusieurs
+Le champ `nature` choisit l'un des six changements ; une modification de plusieurs propriétés est donc plusieurs
 requêtes, donc plusieurs opérations (RG-16). L'**état après** est relu en base sous verrou, pas pris dans la requête
 (P2) : deux concepteurs qui changent des propriétés différentes d'une même colonne gardent chacun leur changement.
 Tous les contrôles précèdent l'écriture. Un index qui porte une colonne supprimée disparaît avec elle de l'état

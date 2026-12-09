@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Path
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.schemas.modification_table import ModificationTable, TableModifiee
+from app.schemas.modification_table import ModificationTable, SupprimerColonne, TableModifiee
 from app.schemas.tables import TableAjout, TableAjoutee, TableSupprimee
 from app.security import get_current_user
 from app.services.acces import charger_projet, exiger_concepteur
@@ -97,11 +97,17 @@ def supprimer(
 def modifier(
     changement: ModificationTable,
     id_table: str = Path(min_length=1, max_length=25, description="Identifiant ChartDB de la table"),
+    confirme_suppression: bool = False,
     db: Session = Depends(get_db),
     id_utilisateur: UUID = Depends(get_current_user),
     projet=Depends(projet_modifiable),
 ):
-    """Applique **un seul changement** (champ `action`) et inscrit une opération avec l'état avant et après."""
+    """Applique **un seul changement** (champ `nature`) et inscrit une opération avec l'état avant et après.
+
+    `confirme_suppression=true` (query string) confirme la suppression d'une colonne liée (`supprimer_colonne`).
+    """
+    if isinstance(changement, SupprimerColonne) and confirme_suppression:
+        changement = changement.model_copy(update={"confirme_suppression": True})
     resultat = modifier_table(db, projet, id_utilisateur, id_table, changement)
     db.commit()
     return resultat
