@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+
+vars:
+  SEPARATOR: ----------------------------------------------------------------------------------------------------------------------------------------------------------\n
+
+tasks:
+  check:
+    desc: Runs every code check
+    cmds:
+      - echo $'1. Ruff format\n' && uv run ruff format && echo $'{{.SEPARATOR}}'
+      - echo $'2. Ruff check\n' && uv run ruff check --fix && echo $'{{.SEPARATOR}}'
+      - echo $'3. Pylint\n' && uv run pylint src/ && echo $'{{.SEPARATOR}}'
+      - echo $'4. MyPy\n' && uv run mypy src/ && echo $'{{.SEPARATOR}}'
+      - echo $'5. Bandit\n' && uv run bandit -r src/ && echo $'{{.SEPARATOR}}'
+      - echo $'6. Ty\n' && uv run ty check/ && echo $'{{.SEPARATOR}}'
+    silent: true

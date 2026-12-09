@@ -8,8 +8,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 
+from app.schemas.projets import ProjetCree
 
-def creer_projet(db: Session, id_utilisateur: UUID, nom: str, description: str | None):
+
+def creer_projet(db: Session, id_utilisateur: UUID, nom: str, description: str | None) -> ProjetCree:
     """Crée un projet vide dont l'utilisateur est le responsable et le concepteur.
 
     Trois écritures forment un bloc indivisible : le projet, la participation du créateur
@@ -26,15 +28,20 @@ def creer_projet(db: Session, id_utilisateur: UUID, nom: str, description: str |
         if db.execute(text("SELECT nom FROM projet WHERE nom=:n;"), {"n": nom}).first():
             raise HTTPException(
                 status_code=422,
-                detail="Projet refusé : une valeur n'est pas acceptée par la base (caractère NUL ou nom déjà existant, par exemple).",
+                detail="Projet refusé : une valeur n'est pas acceptée par la base (caractère NUL ou nom déjà existant)",
             )
-   
-        projet = db.execute(
-            text("""INSERT INTO projet (nom, description, id_responsable)
+
+        projet = (
+            db
+            .execute(
+                text("""INSERT INTO projet (nom, description, id_responsable)
                     VALUES (:nom, :description, :u)
                     RETURNING id_projet, nom, description, type_base, numero_sequence"""),
-            {"nom": nom, "description": description, "u": id_utilisateur},
-        ).mappings().one()
+                {"nom": nom, "description": description, "u": id_utilisateur},
+            )
+            .mappings()
+            .one()
+        )
 
         # RG-05 : le responsable participe à son projet. RG-06 : au moins un rôle -> concepteur,
         # pour pouvoir modifier le schéma (CU 2.1) dès la création.
@@ -49,10 +56,16 @@ def creer_projet(db: Session, id_utilisateur: UUID, nom: str, description: str |
                     VALUES ('CREATION_PROJET', :details, :u, :p)""").bindparams(bindparam("details", type_=JSONB)),
             {"details": {"nom": nom}, "u": id_utilisateur, "p": projet["id_projet"]},
         )
-    except DataError:  # valeur refusée par PostgreSQL : tout est annulé, rien n'est créé
+    except DataError as err:  # valeur refusée par PostgreSQL : tout est annulé, rien n'est créé
         db.rollback()
         raise HTTPException(
             status_code=422,
-            detail="Projet refusé : une valeur n'est pas acceptée par la base (caractère NUL ou nom déjà existant, par exemple).",
-        )
-    return dict(projet)
+            detail="Projet refusé : une valeur n'est pas acceptée par la base (caractère NUL ou nom déjà existant).",
+        ) from err
+    return ProjetCree(
+        id_projet=projet["id_projet"],
+        nom=projet["nom"],
+        description=projet["description"],
+        type_base=projet["type_base"],
+        numero_sequence=projet["numero_sequence"],
+    )

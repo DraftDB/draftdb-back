@@ -1,7 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -19,16 +18,15 @@ class HealthResponse(BaseModel):
 
 @router.get(
     "/health",
-    response_model=HealthResponse,
     responses={503: {"model": HealthResponse, "description": "Base de données injoignable"}},
     summary="Vérifier que l'API et la base répondent",
 )
-def health(db: Annotated[Session, Depends(get_db)]):
+def health(db: Annotated[Session, Depends(get_db)]) -> HealthResponse:
     try:
         db.execute(text("SELECT 1"))
-    except SQLAlchemyError:
-        return JSONResponse(
+    except SQLAlchemyError as err:
+        raise HTTPException(
             status_code=503,
-            content={"status": "error", "database": "indisponible"},
-        )
+            detail="database indisponible",
+        ) from err
     return HealthResponse(status="ok", database="ok")

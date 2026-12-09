@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.chartdb import DBField, DBFieldType, IdChartDB, Nom
-from app.schemas.regles import Avertissement
+from app.schemas.avertissements import Avertissement
 
 __all__ = [
     "AjouterColonne", "ChampsColonne", "ModificationTable", "ModifierClePrimaire", "ModifierColonne",

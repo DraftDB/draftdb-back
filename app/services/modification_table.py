@@ -24,7 +24,7 @@ from app.schemas.modification_table import (
     AjouterColonne, ModificationTable, ModifierClePrimaire, ModifierColonne, RenommerColonne, RenommerTable,
     SupprimerColonne,
 )
-from app.schemas.regles import Avertissement, avertissement_cle_primaire, cle_nom
+from app.schemas.avertissements import Avertissement, avertissement_cle_primaire
 from app.schemas.types_colonnes import normaliser_type
 from app.services.lecture import reconstituer_diagramme
 from app.services.tables import _INSERER_COLONNE, _INSERER_ELEMENT, _table_active, _verifier_types
@@ -101,7 +101,7 @@ def _refuser_cle_primaire_nullable(nom: str) -> None:
 # --- colonnes dont le type a changé), pour l'opération et pour l'alerte RG-13.
 
 def _renommer_table(db: Session, projet, id_table: str, avant: dict, ch: RenommerTable):
-    _verifier_nom_table_libre(db, projet["id_projet"], id_table, avant.get("schema"), ch.name)
+    _verifier_nom_table_libre(db, projet.id_projet, id_table, avant.get("schema"), ch.name)
     db.execute(text("UPDATE table_schema SET nom = :nom WHERE id_element = :t"), {"nom": ch.name, "t": id_table})
     return "table", id_table, []
 
@@ -116,7 +116,7 @@ def _ajouter_colonne(db: Session, projet, id_table: str, avant: dict, ch: Ajoute
     if db.execute(text("SELECT 1 FROM element_schema WHERE id_element = :i"), {"i": champ.id}).first() is not None:
         raise HTTPException(status_code=422, detail=f"Identifiant ChartDB déjà utilisé : {champ.id!r} (P3).")
     rang = db.execute(text("SELECT COALESCE(max(rang), 0) + 1 FROM colonne WHERE id_table = :t"), {"t": id_table}).scalar()
-    db.execute(text(_INSERER_ELEMENT), {"id": champ.id, "nature": "COLONNE", "projet": projet["id_projet"]})
+    db.execute(text(_INSERER_ELEMENT), {"id": champ.id, "nature": "COLONNE", "projet": projet.id_projet})
     db.execute(text(_INSERER_COLONNE), {
         "id": champ.id, "nom": champ.name, "rang": rang, "type_donnee": champ.type.id,
         "taille": champ.character_maximum_length, "precision_num": champ.precision, "echelle": champ.scale,
@@ -259,10 +259,10 @@ def modifier_table(db: Session, projet, id_utilisateur: UUID, id_table: str, cha
     Réponse : `table` (état après), `numero_sequence` de l'opération et `avertissements` (liste d'alertes, RG-12 et RG-13) et `avertissement` (la première, ou null).
     Les erreurs de contrôle (404, 422, 409) sont levées avant toute écriture.
     """
-    id_projet = projet["id_projet"]
+    id_projet = projet.id_projet
     if not _table_active(db, id_projet, id_table):
         raise HTTPException(status_code=404, detail="Table introuvable dans ce projet.")
-    numero_sequence = projet["numero_sequence"] + 1  # le projet est verrouillé : personne d'autre ne le prend (RG-16)
+    numero_sequence = projet.numero_sequence + 1  # le projet est verrouillé : personne d'autre ne le prend (RG-16)
 
     try:
         avant = _etat_table(db, projet, id_table)  # lu sous verrou : le serveur fait foi, pas la copie du navigateur (P2)

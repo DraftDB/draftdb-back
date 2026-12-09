@@ -20,7 +20,7 @@ def test_health_base_indisponible(client):
     response = client.get("/api/health")
 
     assert response.status_code == 503
-    assert response.json() == {"status": "error", "database": "indisponible"}
+    assert response.json() == {"detail": "database indisponible"}
 
 
 def test_swagger_sous_le_prefixe_api(client):
