@@ -1,9 +1,14 @@
 import re
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
 from app.schemas.chartdb import DBTable
 from app.schemas.mots_reserves import MOTS_RESERVES_MYSQL, MOTS_RESERVES_POSTGRESQL
+from app.schemas.regles import compatibilite_types
+
+if TYPE_CHECKING:
+    from app.schemas.relations import RelationAjout
 from app.schemas.tables import TableAjout
 
 _IDENTIFIANT_SIMPLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -70,3 +75,59 @@ def avertissements_table(table: TableAjout) -> list[Avertissement]:
     """Avertissements à l'ajout d'une table (CU 2.1) : clé primaire (RG-12), puis noms (RG-10)."""
     cle_primaire = avertissement_cle_primaire(table)
     return ([cle_primaire] if cle_primaire else []) + avertissements_noms(table)
+
+
+def avertissements_relation(  # ruff: ignore[too-many-arguments]  # pylint: disable=too-many-arguments
+    relation: "RelationAjout",
+    type_source: str,
+    type_cible: str,
+    *,
+    nom_source: str,
+    nom_cible: str,
+    en_double: bool,
+) -> list[Avertissement]:
+    """EX-05, RG-13 : avertissements non bloquants d'une relation (objet DBRelationship),
+    la relation est créée quand même.
+
+    Fonction pure : le service lui donne les types relus en base, les noms « table.colonne » de la source et de la
+    cible, et le résultat de la recherche d'une relation en double. Ordre : type, relation en double, réflexive.
+    """
+    avertissements = []
+    compatibilite = compatibilite_types(type_source, type_cible)
+    if compatibilite == "incompatible":
+        avertissements.append(
+            Avertissement(
+                code="TYPE_INCOMPATIBLE",
+                id_element=relation.id,
+                message=f"Les types de {nom_source} ({type_source!r}) et de "
+                f"{nom_cible} ({type_cible!r}) sont incompatibles : la clé étrangère "
+                "ne fonctionnera pas dans le script SQL (RG-13).",
+            ),
+        )
+    elif compatibilite == "compatible":
+        avertissements.append(
+            Avertissement(
+                code="TYPE_DIFFERENT",
+                id_element=relation.id,
+                message=f"Les types de {nom_source} ({type_source!r}) et de "
+                f"{nom_cible} ({type_cible!r}) sont différents mais compatibles (RG-13).",
+            ),
+        )
+    if en_double:
+        avertissements.append(
+            Avertissement(
+                code="RELATION_EN_DOUBLE",
+                id_element=relation.id,
+                message="Une relation relie déjà ces deux colonnes dans le même sens.",
+            ),
+        )
+    if relation.source_table_id == relation.target_table_id:
+        avertissements.append(
+            Avertissement(
+                code="RELATION_REFLEXIVE",
+                id_element=relation.id,
+                message=f"La relation {nom_source} vers {nom_cible} relie une table à elle-même (hiérarchie) : "
+                "elle est créée, vérifiez que c'est voulu.",
+            ),
+        )
+    return avertissements

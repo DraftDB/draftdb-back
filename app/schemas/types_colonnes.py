@@ -13,7 +13,10 @@ propose et que son analyseur de dump produit.
 La comparaison ignore la casse et les espaces en bordure ; le type est enregistré tel que reçu (P1).
 """
 
-from app.schemas.chartdb import DBField
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from app.schemas.chartdb import DBField
 
 TYPES_GENERIQUES = frozenset(
     [
@@ -197,6 +200,6 @@ def noms_types_personnalises(custom_types: list[dict] | None) -> set[str] | None
     return {t["name"] for t in custom_types or [] if isinstance(t, dict) and isinstance(t.get("name"), str)}
 
 
-def types_inconnus(champs: list[DBField], admis: frozenset[str]) -> list:
+def types_inconnus(champs: list["DBField"], admis: frozenset[str]) -> list:
     """Colonnes dont le type n'est pas dans la liste admise, dans l'ordre de la table."""
     return [champ for champ in champs if normaliser_type(champ.type.id) not in admis]

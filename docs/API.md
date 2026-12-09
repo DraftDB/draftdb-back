@@ -4,7 +4,7 @@ Ce document répond à trois questions : **comment on utilise l'API**, **quelles
 du client elles répondent**. Le détail de chaque route (entrées, sorties, erreurs, exemples) est dans
 [`CONTRAT_API.md`](CONTRAT_API.md) ; la construction du code est dans [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
-État au 22/11/2026 (fin du sprint 1) : **5 cas d'utilisation sur 27** sont réalisés côté serveur.
+État au 22/11/2026 (fin du sprint 1) : **6 cas d'utilisation sur 27** sont réalisés côté serveur.
 
 ---
 
@@ -52,6 +52,11 @@ curl -s -X POST http://127.0.0.1:8000/api/projets/<id_projet>/tables \
   -H "X-User-Id: $U" -H "Content-Type: application/json" \
   -d '{"id": "tbl_exemple_01", "name": "exemple", "fields": [{"id": "col_exemple_id", "name": "id", "type": {"id": "integer"}, "primaryKey": true, "nullable": false}]}'
 
+# Relier deux tables (source = colonne qui porte la clé étrangère, cible = colonne référencée)
+curl -s -X POST http://127.0.0.1:8000/api/projets/<id_projet>/relations \
+  -H "X-User-Id: $U" -H "Content-Type: application/json" \
+  -d '{"id": "rel_exemple_01", "name": "commande_client_id_fk", "sourceTableId": "<table_fille>", "sourceFieldId": "<colonne_fk>", "targetTableId": "<table_mere>", "targetFieldId": "<colonne_pk>", "sourceCardinality": "many", "targetCardinality": "one"}'
+
 # Ouvrir le projet
 curl -s http://127.0.0.1:8000/api/projets/<id_projet> -H "X-User-Id: $U"
 
@@ -78,6 +83,7 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `POST /api/projets/{id_projet}/import` | CU 1.5 Importer le dump d'une base existante | responsable | 201 `{id_import, numero_sequence, nb_elements_crees, avertissements}` |
 | `POST /api/projets/{id_projet}/tables` | CU 2.1 Ajouter une table (ou restaurer une table supprimée) | concepteur | 201 `{table, numero_sequence, avertissement, avertissements, restauree}` |
 | `DELETE /api/projets/{id_projet}/tables/{id_table}` | CU 2.3 Supprimer une table | concepteur | 200 `{id_table, numero_sequence}` (après un 409 de confirmation) |
+| `POST /api/projets/{id_projet}/relations` | CU 2.4 Relier deux tables par une clé étrangère | concepteur | 201 `{relation, numero_sequence, avertissements}` |
 
 ### Droits d'accès
 
@@ -89,6 +95,7 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `POST /api/projets/{id}/import` | 401 | 403 | 403 | 403 | **oui** |
 | `POST /api/projets/{id}/tables` | 401 | 403 | 403 | **oui** | oui si concepteur |
 | `DELETE /api/projets/{id}/tables/{id_table}` | 401 | 403 | 403 | **oui** | oui si concepteur |
+| `POST /api/projets/{id}/relations` | 401 | 403 | 403 | **oui** | oui si concepteur |
 
 Le « visiteur » est une requête sans `X-User-Id` valide. Un utilisateur qui n'est pas dans le projet reçoit 403. Le
 responsable reçoit le rôle de concepteur à la création du projet ; seul ce rôle autorise la modification du schéma.
@@ -102,7 +109,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 
 | Exigence | Résumé | Prio. | Cas d'utilisation | État | Ce qui existe |
 |---|---|---|---|---|---|
-| EX-01 | Travail simultané sans perte, même après coupure | Must | CU 2.1 à 2.4 | 🟡 | Ajout et suppression de table côté serveur, numérotées sous verrou ; pas de temps réel |
+| EX-01 | Travail simultané sans perte, même après coupure | Must | CU 2.1 à 2.4 | 🟡 | Ajout et suppression de table, ajout de relation côté serveur, numérotés sous verrou ; pas de temps réel |
 | EX-03 | Script de migration exécutable sans retouche | Must | CU 3.6 | ⬜ | |
 | EX-04 | Voir avant migration ce qui sera supprimé ou perdu | Must | CU 3.6 | ⬜ | |
 | EX-06 | Modifications visibles chez les autres sans attente | Must | CU 2.1, 2.2 | ⬜ | Temps réel à venir |
@@ -111,7 +118,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 | EX-14 | Démarrer un projet depuis le dump d'une base existante | Must | CU 1.5 | ✅ | `POST …/import` |
 | EX-15 | Migration produite uniquement depuis une version approuvée | Must | CU 3.4 à 3.6 | ⬜ | |
 | EX-02 | Voir qui travaille et sur quelle partie | Should | CU 2.1, 2.2 | ⬜ | |
-| EX-05 | Être prévenu quand une modification pose problème | Should | CU 2.1 à 2.5 | 🟡 | Avertissements « table sans clé primaire » (ajout), mots réservés et noms à protéger (ajout et import), types inconnus (import) ; vérification complète à faire |
+| EX-05 | Être prévenu quand une modification pose problème | Should | CU 2.1 à 2.5 | 🟡 | Avertissements « table sans clé primaire » (ajout), types incompatibles ou différents, relation en double et relation réflexive (ajout d'une relation), mots réservés et noms à protéger (ajout et import), types inconnus (import) ; vérification complète à faire |
 | EX-07 | Retrouver l'état du schéma à une date antérieure | Should | CU 1.6, 3.1 à 3.3 | 🟡 | Ouverture du dernier état ; versions à faire |
 | EX-10 | Commenter une table ou une colonne | Should | CU 2.8, 2.9 | ⬜ | |
 | EX-16 | Prendre la main | Should | CU 2.6, 2.7 | ⬜ | |
@@ -130,7 +137,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 |---|---|---|
 | **P0** Accéder à l'application | 0.1 Créer un compte · 0.2 S'authentifier · 0.3 Modifier son mot de passe | ⬜ |
 | **P1** Mettre en place un projet | **1.1 Créer un projet** ✅ · 1.2 Inviter un participant ⬜ · 1.3 Modifier les rôles ⬜ · 1.4 Retirer un participant ⬜ · **1.5 Importer le dump** ✅ · **1.6 Ouvrir un projet** ✅ | 3 sur 6 |
-| **P2** Concevoir le schéma en atelier | **2.1 Ajouter une table** ✅ · 2.2 Modifier une table et ses colonnes ⬜ · **2.3 Supprimer une table** ✅ · 2.4 Relier deux tables ⬜ · 2.5 Vérifier la cohérence ⬜ · 2.6 Demander la main ⬜ · 2.7 Rendre la main ⬜ · 2.8 à 2.11 Discussions ⬜ | 2 sur 11 |
+| **P2** Concevoir le schéma en atelier | **2.1 Ajouter une table** ✅ · 2.2 Modifier une table et ses colonnes ⬜ · **2.3 Supprimer une table** ✅ · **2.4 Relier deux tables** ✅ (création seule ; modification et suppression d'une relation à faire) · 2.5 Vérifier la cohérence ⬜ · 2.6 Demander la main ⬜ · 2.7 Rendre la main ⬜ · 2.8 à 2.11 Discussions ⬜ | 3 sur 11 |
 | **P3** Valider et livrer une évolution | 3.1 Créer une version nommée · 3.2 Consulter une version antérieure · 3.3 Comparer · 3.4 Soumettre · 3.5 Approuver ou refuser · 3.6 Générer le script de migration · 3.7 Exporter en SQL | ⬜ |
 
 ---
@@ -152,6 +159,6 @@ participants : le front recharge le projet avec `GET /api/projets/{id_projet}`. 
 ## 6. Ce qui reste à faire côté API
 
 Dans l'ordre où le dossier les place : comptes et connexion (CU 0.1 à 0.3), invitations et rôles (CU 1.2 à 1.4),
-modification d'une table et de ses colonnes (CU 2.2), clés étrangères et vérification de cohérence (CU 2.4 et 2.5), prise
+modification d'une table et de ses colonnes (CU 2.2), modification et suppression d'une relation (suite du CU 2.4, `PATCH` et `DELETE` sur `…/relations/{id_relation}` : contrat à écrire), vérification de cohérence (CU 2.5), prise
 de main et temps réel (CU 2.6 et 2.7), discussions (CU 2.8 à 2.11), versions, comparaison et approbation (CU 3.1 à 3.5),
 génération des scripts de migration et export SQL (CU 3.6 et 3.7).
