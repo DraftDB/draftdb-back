@@ -1,11 +1,12 @@
-from typing import TYPE_CHECKING
 import re
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
 from app.schemas.chartdb import DBTable
 from app.schemas.mots_reserves import MOTS_RESERVES_MYSQL, MOTS_RESERVES_POSTGRESQL
 from app.schemas.regles import compatibilite_types
+
 if TYPE_CHECKING:
     from app.schemas.relations import RelationAjout
 from app.schemas.tables import TableAjout
@@ -76,8 +77,8 @@ def avertissements_table(table: TableAjout) -> list[Avertissement]:
     return ([cle_primaire] if cle_primaire else []) + avertissements_noms(table)
 
 
-def avertissements_relation(   # ruff: ignore[too-many-arguments]
-        relation: "RelationAjout",
+def avertissements_relation(  # ruff: ignore[too-many-arguments]  # pylint: disable=too-many-arguments
+    relation: "RelationAjout",
     type_source: str,
     type_cible: str,
     *,

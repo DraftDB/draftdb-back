@@ -1,9 +1,10 @@
 """Ajout d'une relation, c'est-à-dire d'une clé étrangère entre deux colonnes (CU 2.4, DRAFTDB-17)."""
+
 from typing import NoReturn
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import bindparam, text
+from sqlalchemy import RowMapping, bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.schemas.avertissements import avertissements_relation
 from app.schemas.chartdb import Diagramme
 from app.schemas.projets import ProjetOuvertComplet
-from app.schemas.relations import RelationAjout
+from app.schemas.relations import RelationAjout, RelationAjoutee
 from app.services.importer import construire_lignes
 
 # Même requête que l'import (importer.py) : la ligne vient de construire_lignes.
@@ -25,7 +26,7 @@ def _refuser(detail: str) -> NoReturn:
     raise HTTPException(status_code=422, detail=detail)
 
 
-def _charger_colonnes(db: Session, id_projet: UUID, relation: RelationAjout):
+def _charger_colonnes(db: Session, id_projet: UUID, relation: RelationAjout) -> tuple[RowMapping, RowMapping]:
     """Relit les deux colonnes dans la base, sous verrou (P2, EX-05) : type, clé primaire, unicité, nom de la table.
 
     Une table ou une colonne est « introuvable » si elle est inconnue, d'un autre projet ou supprimée logiquement
@@ -76,7 +77,7 @@ def _charger_colonnes(db: Session, id_projet: UUID, relation: RelationAjout):
     return colonnes[relation.source_field_id], colonnes[relation.target_field_id]
 
 
-def _verifier_regles(db: Session, id_projet: UUID, relation: RelationAjout, cible) -> None:
+def _verifier_regles(db: Session, id_projet: UUID, relation: RelationAjout, cible: RowMapping) -> None:
     """Contrôles de la fiche CU 2.4, dans son ordre ; chaque refus est un 422 avec son message.
 
     - P3 : l'identifiant ChartDB est une clé primaire globale, il ne peut pas être réutilisé (pas de restauration).
@@ -113,7 +114,12 @@ def _verifier_regles(db: Session, id_projet: UUID, relation: RelationAjout, cibl
         _refuser(f"Une relation du projet porte déjà le nom {relation.name!r} (sans tenir compte de la casse, RG-10).")
 
 
-def ajouter_relation(db: Session, projet: ProjetOuvertComplet, id_utilisateur: UUID, relation: RelationAjout) -> dict:
+def ajouter_relation(
+    db: Session,
+    projet: ProjetOuvertComplet,
+    id_utilisateur: UUID,
+    relation: RelationAjout,
+) -> RelationAjoutee:
     """Ajoute la relation au schéma du projet et inscrit l'opération d'ajout (cible « relation »).
 
     `projet` est la ligne du projet, chargée avec verrou et dont le rôle de concepteur de l'utilisateur
@@ -182,4 +188,4 @@ def ajouter_relation(db: Session, projet: ProjetOuvertComplet, id_utilisateur: U
             )
         raise HTTPException(status_code=422, detail=f"Relation refusée : {cause}.") from erreur
 
-    return {"relation": enregistree, "numero_sequence": numero_sequence, "avertissements": avertissements}
+    return RelationAjoutee(relation=enregistree, numero_sequence=numero_sequence, avertissements=avertissements)

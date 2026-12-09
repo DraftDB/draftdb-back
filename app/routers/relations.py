@@ -1,4 +1,3 @@
-
 from fastapi import APIRouter
 
 from app.database import DBSession
@@ -11,7 +10,7 @@ router = APIRouter(tags=["Relations"])
 
 
 @router.post(
-        "/projets/{id_projet}/relations",   # ruff: ignore[fast-api-unused-path-parameter]
+    "/projets/{id_projet}/relations",  # ruff: ignore[fast-api-unused-path-parameter]
     status_code=201,
     summary="Relier deux tables par une clé étrangère (CU 2.4)",
     responses={

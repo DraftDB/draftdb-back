@@ -1,7 +1,10 @@
 """Ajout d'une relation (CU 2.4, DRAFTDB-17) : requête et réponse de POST /api/projets/{id_projet}/relations."""
+
 from pydantic import BaseModel
+
 from app.schemas.avertissements import Avertissement
 from app.schemas.chartdb import DBRelationship
+
 
 class RelationAjout(DBRelationship):
     """Une relation (clé étrangère) au format ChartDB (P1), dont la forme est contrôlée avant toute écriture.
