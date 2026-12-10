@@ -1,19 +1,22 @@
-# Matrice de recette : cahiers du sprint 1 et tests automatisés
+# Matrice de recette : cahiers des sprints 1 et 2, et tests automatisés
 
-Ce document relie, pour chaque cas d'utilisation (CU) du sprint 1, **chaque test du cahier de recette** au test qui
+Ce document relie, pour chaque cas d'utilisation (CU) traité, **chaque test du cahier de recette** au test qui
 l'automatise. Il sert de référence pour la recette : on y voit ce qui est rejoué automatiquement, ce qui reste à jouer
 à la main, et les cas ajoutés en plus du cahier.
 
-- **Sources des attendus** : les cahiers de recette du sprint 1 (CU 1.1, 1.5, 1.6, 2.1, 2.3) et le dossier de
-  conception V1.5 (chapitre 4 et § 5.1). Les attendus ne viennent **pas** de `docs/CONTRAT_API.md`, qui décrit le code.
-- **Périmètre** : les CU livrés au sprint 1. Les CU 2.2 et 2.4 (branches non fusionnées) et 2.5, 3.1, 3.2, 3.3 (rien côté
-  serveur) ne sont pas traités ici ; leur catalogue est dans `CATALOGUE_TESTS_REVISE.md`.
+- **Sources des attendus** : les cahiers de recette du sprint 1 (CU 1.1, 1.5, 1.6, 2.1, 2.3) et du sprint 2 (CU 2.4),
+  et le dossier de conception V1.5 (chapitre 4 et § 5.1). Les attendus ne viennent **pas** de `docs/CONTRAT_API.md`,
+  qui décrit le code.
+- **Périmètre** : les CU dont la route est dans `develop`, soit les CU 1.1, 1.5, 1.6, 2.1 et 2.3 (sprint 1) et le
+  CU 2.4 (sprint 2). Les CU **2.2** (branche `feature/DRAFTDB-15-Modifier_table`) et **3.1** (branche
+  `feature/DRAFTDB-20-Creer-une-version-nommee`) ont une route écrite mais **non fusionnée** : leurs tests e2e
+  attendent le merge, sinon le job `e2e-api` de la CI échouerait. Les CU 2.5, 3.2 et 3.3 n'ont rien côté serveur.
 
 ## Lire ce document
 
 | Colonne | Sens |
 |---|---|
-| **Cahier** | Numéro et intitulé du test dans le cahier de recette, et son statut au 25/11/2026 (OK, Reporté) |
+| **Cahier** | Numéro et intitulé du test dans le cahier de recette ; pour le sprint 1, son statut au 25/11/2026 (OK, Reporté). Les cahiers du sprint 2 n'ont pas encore de résultat relevé à la main. |
 | **Test API** | Test de bout en bout du back (`e2e/`, pytest) : vrai serveur, vraie base, requêtes HTTP |
 | **Test navigateur** | Test Playwright du dépôt front (`e2e/` du front, avec `E2E_BACK=1`), s'il existe déjà |
 | **Règles** | Règles de gestion (RG), exigences (EX) et principes (P) vérifiés |
@@ -178,6 +181,52 @@ après une erreur 403.
 
 ---
 
+## CU 2.4 · Relier deux tables par une clé étrangère
+
+Fichier : `e2e/test_cu_2_4_relier_tables.py` · Route : `POST /api/projets/{id_projet}/relations` ·
+Dossier : § 4.7 (le contrat est au § 4.7.12 : le § 5.1 ne décrit pas cette route). Ticket : DRAFTDB-17.
+
+Le jeu de données **P1** des cahiers du sprint 2 (`clients`, `commandes`, `produits`, `lignes_commande`,
+`categories`, la relation `fk_commandes_clients` et l'index `idx_commandes_date`) est monté par la route d'import
+(CU 1.5), seule route capable de créer plusieurs tables et une relation d'un coup. Il est dans `e2e/donnees.py`
+(`diagramme_p1`) et servira aussi aux CU 2.2 et 3.1.
+
+| Cahier | Test API | Test navigateur | Règles | Statut |
+|---|---|---|---|---|
+| T1 Création nominale d'une relation | `test_t01_creation_nominale_d_une_relation` | | RG-13, RG-16, P1, P4 | auto (l'affichage dans l'éditeur reste à voir) |
+| T2 Utilisateur non identifié ou inconnu | `test_t02_utilisateur_non_identifie_ou_inconnu` | | tableau des erreurs (401) | auto |
+| T3 Utilisateur non autorisé | `test_t03_utilisateur_non_autorise` | | RG-05, RG-06, EX-08 | auto |
+| T4 Relation mal formée | `test_t04_relation_mal_formee` (champ absent, cardinalité « plusieurs », identifiant de 26 caractères) | | § 4.7.7 (422 de forme) | auto |
+| T5 Table ou colonne introuvable | `test_t05_table_ou_colonne_introuvable` (table, colonne, colonne d'une autre table, table supprimée) | | RG-15 | auto |
+| T6 Identifiant de relation déjà utilisé | `test_t06_identifiant_de_relation_deja_utilise` | | P3 | auto |
+| T7 Colonne source identique à la colonne cible | `test_t07_colonne_source_identique_a_la_colonne_cible` | | RG-13 | auto |
+| T8 Cible ni clé primaire ni unique | `test_t08_cible_ni_cle_primaire_ni_unique` (colonne ordinaire, colonne d'une clé primaire composite) | | RG-13 | auto |
+| T9 Nom de relation déjà utilisé | `test_t09_nom_de_relation_deja_utilise` | | RG-10, § 4.7.4 | auto |
+| T10 Types incompatibles : relation créée avec avertissement | `test_t10_types_incompatibles_relation_creee_avec_avertissement` | | RG-13, EX-05 | auto |
+| T11 Relation en double et relation vers la même table | `test_t11_relation_en_double_et_relation_vers_la_meme_table` | | EX-05 | auto |
+| T12 Sens du lien tracé dans l'éditeur **[éditeur]** | `test_t12_sens_du_lien_trace_dans_l_editeur` (sauté : « Manuel ») | | § 4.7.4 (sens de la relation) | manuel ; la partie serveur est couverte par `test_extra_le_serveur_n_inverse_pas_la_relation_recue` |
+| T13 Refus affiché et nom par défaut trop long **[éditeur]** | `test_t13_refus_affiche_et_nom_par_defaut_trop_long` (sauté : « Manuel ») | | § 4.7.10 (côté éditeur) | manuel ; le refus 422 est couvert par le test 8 |
+
+Cas ajoutés (réserves du cahier et § 4.7.7) :
+
+| Test API | Ce qu'il vérifie | Règles |
+|---|---|---|
+| `test_extra_concepteur_non_responsable` | Un concepteur non responsable (U2) crée la relation ; l'opération porte son identifiant | RG-06, § 4.7.8 |
+| `test_extra_ordre_403_avant_422` | Relation mal formée envoyée par un relecteur : 403, pas 422 | § 4.7.7 (ordre 401, 403, 422) |
+| `test_extra_le_serveur_n_inverse_pas_la_relation_recue` | `clients.id_client` (one) vers `commandes.id_client` (many) envoyée telle quelle : 422, le serveur n'inverse rien | § 4.7.4, § 4.7.10 |
+| `test_extra_types_differents_mais_compatibles` | `int` vers `bigint` : 201 avec un avertissement, qui n'est pas `TYPE_INCOMPATIBLE` | § 4.7.7 |
+| `test_extra_valeur_refusee_par_la_base` | Caractère NUL dans le nom : 422, rien n'est enregistré | § 4.7.7 (transaction annulée) |
+| `test_extra_projet_inexistant` | Projet inexistant : 404 | ordre des contrôles, cohérence avec les CU 1.5 et 1.6 |
+| `test_extra_relation_masquee_par_la_suppression_de_sa_table` | La relation disparaît du schéma courant avec sa table, sa ligne reste en base | RG-15, P4 |
+| `test_extra_relation_apres_restauration_de_la_table` | La relation réapparaît quand la table est restaurée | RG-15, § 4.4.10 |
+
+Non couvert : la modification et la suppression d'une relation (contrat non écrit dans le dossier), la prise de main
+(RG-29, CU 2.6), la définition exacte de la compatibilité des types (non définie, seul le traitement l'est), la
+diffusion en temps réel, et la suppression de la table cible par un autre concepteur **pendant** la création (course
+réelle sous verrou, non reproductible de façon fiable depuis l'API).
+
+---
+
 ## Points à faire confirmer par l'équipe
 
 1. **Nom de projet unique : le dossier V1.5 est à corriger** (`test_extra_nom_de_projet_deja_pris`). L'équipe a confirmé
@@ -189,3 +238,20 @@ après une erreur 403.
    automatisables ne soient pas comptés comme reportés. Un écart connu entre le dossier et le code serait marqué
    `xfail` (compté KO dans le bilan) ; il n'y en a aucun aujourd'hui.
 4. **Les tests « Reporté » du sprint 1** peuvent être rejoués côté API ; côté éditeur, ils attendent le login.
+5. **CU 2.4 : le 404 n'est pas au contrat** (`test_extra_projet_inexistant`). Le § 4.7.12 ne liste que 201, 401, 403 et
+   422 ; le code répond 404 pour un projet inexistant, comme les CU 1.5 et 1.6. Le test suit le code : à ajouter au
+   dossier, § 4.7.7 et § 4.7.12.
+6. **CU 2.4 : le code de l'avertissement « types différents mais compatibles » n'est pas nommé** par le dossier
+   (§ 4.7.7 dit seulement « 201, avec un avertissement »). Le code renvoie `TYPE_DIFFERENT`, qui ne figure pas dans la
+   liste du § 4.7.12 (`TYPE_INCOMPATIBLE`, `RELATION_EN_DOUBLE`, `RELATION_REFLEXIVE`…). Le test
+   `test_extra_types_differents_mais_compatibles` ne contrôle donc que la présence d'un avertissement : à nommer dans
+   le dossier.
+7. **CU 2.4 : le § 5.1 ne contient pas le contrat de la route des relations** (il s'arrête au § 5.1.7, DELETE d'une
+   table). Le contrat utilisé est celui du § 4.7.12, marqué « proposé ». À intégrer au § 5.1 du dossier.
+8. **CU 2.4 : une relation masquée par la suppression logique de sa table compte-t-elle pour l'unicité du nom ?**
+   Le code les compte (choix signalé dans `app/services/relations.py`), parce qu'elles réapparaissent si la table est
+   restaurée (RG-09, RG-15). Le dossier ne tranche pas. Non testé en e2e, en attente de la décision.
+9. **CU 2.2 et CU 3.1 : tests écrits dès le merge.** Leurs routes existent (branches `feature/DRAFTDB-15-Modifier_table`
+   et `feature/DRAFTDB-20-Creer-une-version-nommee`) mais ne sont pas dans `develop` : écrire leurs tests maintenant
+   rendrait le job CI `e2e-api` rouge. Le catalogue de leurs tests est dans `CONTEXTE_RECETTE_SPRINT2.md` (CU 2.2 :
+   12 tests, dont un de concurrence réelle à deux concepteurs ; CU 3.1 : 11 tests, dont un de concurrence).
