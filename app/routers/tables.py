@@ -27,7 +27,6 @@ def projet_modifiable(
     des réponses est 401, 403, puis 422 (dossier, § 4.4.2 et 4.4.11). Le verrou dure jusqu'à la fin
     de la transaction, c'est-à-dire jusqu'au commit() de la route ou à la fermeture de la session.
     """
-    print(id_projet)
     projet = charger_projet(db, id_projet, verrouiller=True)
     exiger_concepteur(db, projet, id_utilisateur)
     return projet

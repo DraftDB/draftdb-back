@@ -1,7 +1,7 @@
 from fastapi import APIRouter, FastAPI
 
 from app.config import API_PREFIX
-from app.routers import health, imports, ouverture, projets, relations, tables
+from app.routers import health, imports, ouverture, projets, relations, tables, versions
 
 
 def create_app() -> FastAPI:
@@ -23,6 +23,7 @@ def create_app() -> FastAPI:
     api.include_router(projets.router)
     api.include_router(relations.router)
     api.include_router(tables.router)
+    api.include_router(versions.router)
     application.include_router(api)
     return application
 
