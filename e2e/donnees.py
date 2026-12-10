@@ -6,6 +6,7 @@ de conception. Les identifiants ChartDB viennent de la fixture ``i`` (25 caract�
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from typing import Any
 from uuid import UUID
@@ -300,6 +301,29 @@ def ouvrir(api: httpx.Client, id_projet: UUID, utilisateur: UUID) -> dict:
     r = api.get(f"/api/projets/{id_projet}", headers=en_tete(utilisateur))
     assert r.status_code == 200, f"Ouverture du projet refusée ({r.status_code}) : {r.text}"
     return r.json()
+
+
+def en_meme_temps(url_serveur: str, appels: list[Callable[[httpx.Client], httpx.Response]]) -> list[httpx.Response]:
+    """Lance les appels au même instant : un fil et un client HTTP par appel, démarrés par une barrière.
+
+    Sert aux tests de concurrence réelle (verrou du projet, RG-16, P2). Chaque appel reçoit son client.
+    Les réponses sont rendues dans l'ordre des appels.
+    """
+    barriere = threading.Barrier(len(appels))
+    resultats: list[httpx.Response | None] = [None] * len(appels)
+
+    def travailler(rang: int, appel: Callable[[httpx.Client], httpx.Response]) -> None:
+        with httpx.Client(base_url=url_serveur, timeout=30) as client:
+            barriere.wait(timeout=10)
+            resultats[rang] = appel(client)
+
+    fils = [threading.Thread(target=travailler, args=(rang, appel)) for rang, appel in enumerate(appels)]
+    for fil in fils:
+        fil.start()
+    for fil in fils:
+        fil.join(timeout=60)
+    assert all(r is not None for r in resultats), "Un des appels n'a pas répondu"
+    return resultats  # type: ignore[return-value]
 
 
 def ids_de(liste: list) -> set[str]:
