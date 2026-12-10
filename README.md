@@ -47,6 +47,7 @@ Les cas d'utilisation suivants sont réalisés côté serveur.
 | CU 1.6 Ouvrir un projet | `GET /api/projets/{id_projet}` | participant du projet |
 | CU 1.5 Importer le dump d'une base existante | `POST /api/projets/{id_projet}/import` | responsable du projet |
 | CU 2.1 Ajouter une table | `POST /api/projets/{id_projet}/tables` | concepteur du projet |
+| CU 2.2 Modifier une table et ses colonnes | `PATCH /api/projets/{id_projet}/tables/{id_table}` | concepteur du projet |
 | CU 2.3 Supprimer une table | `DELETE /api/projets/{id_projet}/tables/{id_table}` | concepteur du projet |
 | CU 2.4 Relier deux tables par une clé étrangère (création) | `POST /api/projets/{id_projet}/relations` | concepteur du projet |
 
@@ -394,7 +395,7 @@ app/
   database.py      connexion PostgreSQL, une session par requête (aucun commit automatique)
   security.py      identification de l'utilisateur (provisoire : en-tête X-User-Id)
   routers/         une route par sujet : health, imports, ouverture, projets, relations, tables
-  services/        logique métier : acces, importer, lecture, projets, relations, tables
+  services/        logique métier : acces, importer, lecture, modification_table, projets, relations, tables
   schemas/         objets Pydantic : format ChartDB, requêtes et réponses
 db/
   01_schema.sql    schéma de la base (19 tables), source de vérité
