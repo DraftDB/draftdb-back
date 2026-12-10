@@ -69,6 +69,8 @@ db/
   01_schema.sql          schéma de la base : SOURCE DE VÉRITÉ (traduction du MLD du dossier)
   02_seed.sql            données de test, développement uniquement
 tests/                   tests unitaires (sans base) et d'intégration (avec base)
+e2e/                     tests de bout en bout : vrai serveur, vraie base, reliés aux cahiers de recette
+docker-compose.e2e.yml   base PostgreSQL jetable des tests e2e (port 5434)
 ```
 
 Pour ajouter une fonctionnalité : créer un fichier dans `app/routers/` (avec le service correspondant dans
@@ -444,6 +446,36 @@ et concepteur, relecteur, étranger ; plus un projet), `en_tete(id)` (en-tête `
   les identifiants du test.
 - Chaque test d'une règle « rien n'est écrit en cas d'erreur » doit pouvoir **échouer** : vérifier en cassant volontairement
   le code (par exemple un `commit()` en trop au milieu des écritures).
+
+### Tests de bout en bout (`e2e/`)
+
+Troisième niveau, au-dessus des deux familles précédentes : l'API est testée **de l'extérieur**.
+
+| | Tests `tests/` | Tests `e2e/` |
+|---|---|---|
+| Serveur | en mémoire (`TestClient`) | vrai `uvicorn`, appelé en HTTP (`httpx`) |
+| Base | transaction annulée | base jetable (`docker-compose.e2e.yml`), écritures réellement validées |
+| Attendus | contrat du code (`docs/CONTRAT_API.md`) | **dossiers de CU et cahiers de recette** |
+| Code de l'app | importé | **jamais importé** |
+| Lancement | `uv run pytest` | `uv run pytest e2e` (ou `uv run task e2e:api`), jamais inclus dans `uv run pytest` |
+
+- **Socle** (`e2e/conftest.py`) : démarre le serveur (port 8001) si `E2E_BASE_URL` n'est pas fourni ; fixture `projet` (un
+  projet neuf par test, avec `responsable`, `concepteur2`, `relecteur`, `etranger` et un identifiant `inconnu`) ; fixture
+  `base` (SQL direct, pour préparer ce qu'aucune route ne crée encore et pour vérifier les écritures) ; fixture `i`
+  (identifiants ChartDB de 25 caractères propres au test). Les objets ChartDB et les appels de préparation sont dans
+  `e2e/donnees.py`.
+- **Isolation** : pas de rollback ; chaque test travaille sur son propre projet et ses propres identifiants.
+- **Conventions vérifiées à la collecte** : marqueur `@pytest.mark.cu("x.y")`, nom `test_tNN_…` (numéro du test dans le
+  cahier de recette) ou `test_extra_…` (cas absent du cahier), docstring dont la première ligne est l'intitulé.
+- **Écart dossier / code** : le test garde l'attendu du dossier et porte
+  `@pytest.mark.xfail(reason="Écart dossier/code : …", strict=True)`. Si le code est corrigé, le test passe en XPASS, ce
+  qui fait échouer la session : retirer alors le marqueur.
+- **Pas de faux vert** : avec `E2E_REQUIRED=1` (job CI `e2e-api`), un serveur ou une base injoignable fait échouer la
+  session ; en local, les tests sont sautés.
+- **Rapport** : `e2e/resultats_recette.md` (un tableau par CU puis le bilan général au format des cahiers : xfail compté
+  KO, tests non automatisables en « Manuel ») et `e2e/junit.xml` (`--junitxml`), publiés en artefacts par la CI.
+- **Ajouter un CU** : un fichier `e2e/test_cu_x_y_<sujet>.py` dont la docstring commence par « CU x.y · Titre » ; rien à
+  changer dans le socle.
 
 ---
 

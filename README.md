@@ -26,6 +26,7 @@ L'éditeur de schémas est **ChartDB** (projet open source, voir [Licence](#lice
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Organisation du code, règles entre les couches, transactions, base de données, tests, décisions |
 | [`docs/CONTRAT_API.md`](docs/CONTRAT_API.md) | Contrat détaillé de chaque route : entrées, sorties, erreurs, exemples réels |
 | [`docs/API.md`](docs/API.md) | Vue d'ensemble : routes, droits, correspondance avec les exigences du client, ce qui reste à faire |
+| [`docs/RECETTE.md`](docs/RECETTE.md) | Matrice de recette : chaque test des cahiers du sprint 1 relié au test automatisé qui le rejoue |
 | [`CLAUDE.md`](CLAUDE.md) | Consignes de travail pour Claude Code (règles, conventions, commandes) |
 | [`db/01_schema.sql`](db/01_schema.sql) | Schéma de la base : **source de vérité** |
 | [`.env.example`](.env.example) | Variables de configuration |
@@ -284,6 +285,36 @@ uv run pytest --cov
 
 La stratégie de test est détaillée dans [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#tests).
 
+### Tests de bout en bout (e2e)
+
+Ils testent l'API **de l'extérieur** : un vrai serveur, appelé en HTTP, sur une base PostgreSQL jetable. Leurs attendus
+viennent des **dossiers de CU et des cahiers de recette**, et chaque test porte le numéro du test du cahier.
+
+```powershell
+uv run task e2e:up      # base neuve sur le port 5434 (docker-compose.e2e.yml) ; la base de développement n'est pas touchée
+uv run task e2e:api     # lance uv run pytest e2e : démarre le serveur sur le port 8001, écrit e2e/resultats_recette.md
+uv run task e2e:down    # supprime la pile e2e et ses données
+```
+
+`task` est installé dans le venv par `uv sync --all-groups` : il faut donc le lancer avec `uv run`. Sans `uv` ni `task`
+(venv activé avec `.venv\Scripts\Activate.ps1`), les commandes équivalentes sont :
+
+```powershell
+docker compose -f docker-compose.e2e.yml up -d --wait --force-recreate --renew-anon-volumes   # e2e:up
+python -m pytest e2e -v -rs --junitxml=e2e/junit.xml                                           # e2e:api
+docker compose -f docker-compose.e2e.yml down -v                                               # e2e:down
+```
+
+- Un seul CU : `python -m pytest e2e/test_cu_2_1_ajouter_table.py` (ou `uv run pytest ...`) ; un seul test : ajouter `-k t01`.
+- `uv run pytest` (sans argument) ne lance **pas** les tests e2e.
+- Variables : `E2E_BASE_URL` (viser un serveur déjà démarré), `E2E_PORT` (8001), `E2E_PG_HOST`, `E2E_PG_PORT` (5434),
+  `E2E_PG_USER`, `E2E_PG_PASSWORD`, `E2E_PG_DB`, et `E2E_REQUIRED=1` pour qu'un serveur ou une base injoignable fasse
+  **échouer** la session au lieu de la sauter (utilisé par la CI).
+- Statuts du rapport : OK, KO, Reporté, Manuel (à jouer dans l'éditeur), xfail (écart connu entre le dossier et le code,
+  compté KO dans le bilan).
+- Le journal du serveur démarré par les tests est dans `e2e/serveur.log`.
+- Conventions pour écrire un test : [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#tests-de-bout-en-bout-e2e).
+
 ---
 
 ## Qualité du code
@@ -320,7 +351,7 @@ Deux workflows GitHub Actions sont dans [`.github/workflows/`](.github/workflows
 
 | Workflow | Quand | Ce qu'il fait |
 |---|---|---|
-| `ci.yml` | À chaque push et pull request sur `develop` et `main` | Démarre un PostgreSQL 16, joue `db/01_schema.sql` et `db/02_seed.sql`, puis lance toute la suite `pytest` (tests d'intégration compris) avec Python 3.14. Lance également les tests de qualité du code. |
+| `ci.yml` | À chaque push et pull request sur `develop` et `main` | Démarre un PostgreSQL 16, joue `db/01_schema.sql` et `db/02_seed.sql`, puis lance toute la suite `pytest` (tests d'intégration compris) avec Python 3.14. Lance également les tests de qualité du code, et les tests e2e (job `e2e-api`, avec `E2E_REQUIRED=1`), dont le rapport de recette est publié en artefact (`recette-e2e-api`). |
 | `release.yml` | À chaque tag `v*` poussé | Crée la release GitHub avec des notes générées à partir des PR, sauf si elle existe déjà |
 
 Le résultat s'affiche dans l'onglet **Actions** du dépôt et en bas de chaque pull request. Dans le journal du job
@@ -369,7 +400,9 @@ db/
   01_schema.sql    schéma de la base (19 tables), source de vérité
   02_seed.sql      données de test, développement uniquement
 tests/             tests unitaires (sans base) et d'intégration (avec base)
+e2e/               tests de bout en bout (vrai serveur, base jetable), reliés aux cahiers de recette
 docs/              documentation du projet (Markdown) et documents de référence (PDF)
+docker-compose.e2e.yml   base PostgreSQL jetable des tests e2e (port 5434)
 ```
 
 Les règles entre les couches sont dans [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
