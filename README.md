@@ -26,6 +26,7 @@ L'éditeur de schémas est **ChartDB** (projet open source, voir [Licence](#lice
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Organisation du code, règles entre les couches, transactions, base de données, tests, décisions |
 | [`docs/CONTRAT_API.md`](docs/CONTRAT_API.md) | Contrat détaillé de chaque route : entrées, sorties, erreurs, exemples réels |
 | [`docs/API.md`](docs/API.md) | Vue d'ensemble : routes, droits, correspondance avec les exigences du client, ce qui reste à faire |
+| [`docs/RECETTE.md`](docs/RECETTE.md) | Matrice de recette : chaque test des cahiers du sprint 1 relié au test automatisé qui le rejoue |
 | [`CLAUDE.md`](CLAUDE.md) | Consignes de travail pour Claude Code (règles, conventions, commandes) |
 | [`db/01_schema.sql`](db/01_schema.sql) | Schéma de la base : **source de vérité** |
 | [`.env.example`](.env.example) | Variables de configuration |

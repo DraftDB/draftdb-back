@@ -1,6 +1,6 @@
 """CU 2.3 · Supprimer une table
 
-Attendus : cahier de recette du sprint 1 (CU 2.3) et dossier de conception V1.3, § 4.5 et § 5.1.7.
+Attendus : cahier de recette du sprint 1 (CU 2.3) et dossier de conception V1.5, § 4.6 et § 5.1.7.
 Route : DELETE /api/projets/{id_projet}/tables/{id_table}.
 """
 
@@ -163,7 +163,7 @@ def test_extra_etat_apres_suppression(api, p1, i):
 def test_extra_confirmation_meme_sans_lien(api, base, projet, i):
     """Table sans aucun lien : le premier appel demande quand même la confirmation (409, listes vides)
 
-    Référence : CU 2.3, § 4.5.4 (« le premier appel ne supprime jamais rien »). Réserve du cahier.
+    Référence : CU 2.3, § 4.6.4 (« le premier appel ne supprime jamais rien »). Réserve du cahier.
     """
     ajouter_table(api, projet.id, projet.responsable, table(i("t_seule"), "seule", []))
 

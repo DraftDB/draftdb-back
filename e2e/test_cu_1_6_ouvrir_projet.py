@@ -1,6 +1,6 @@
 """CU 1.6 · Ouvrir un projet
 
-Attendus : cahier de recette du sprint 1 (CU 1.6) et dossier de conception V1.3, § 4.3 et § 5.1.5.
+Attendus : cahier de recette du sprint 1 (CU 1.6) et dossier de conception V1.5, § 4.3 et § 5.1.5.
 Route : GET /api/projets/{id_projet}.
 """
 

@@ -1,6 +1,6 @@
 """CU 2.1 · Ajouter une table
 
-Attendus : cahier de recette du sprint 1 (CU 2.1) et dossier de conception V1.3, § 4.4 et § 5.1.6.
+Attendus : cahier de recette du sprint 1 (CU 2.1) et dossier de conception V1.5, § 4.4 et § 5.1.6.
 Route : POST /api/projets/{id_projet}/tables.
 """
 

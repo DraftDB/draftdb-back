@@ -1,6 +1,6 @@
 """CU 1.5 · Importer le dump d'une base existante
 
-Attendus : cahier de recette du sprint 1 (CU 1.5) et dossier de conception V1.3, § 4.2 et § 5.1.4.
+Attendus : cahier de recette du sprint 1 (CU 1.5) et dossier de conception V1.5, § 4.2 et § 5.1.4.
 Route : POST /api/projets/{id_projet}/import. Le serveur ne reçoit jamais le dump, seulement le
 diagramme que l'éditeur en a tiré : les tests envoient donc directement le diagramme D1.
 """
