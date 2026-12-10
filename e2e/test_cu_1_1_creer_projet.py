@@ -129,23 +129,21 @@ def test_extra_donnees_ecrites_a_la_creation(api, base, projet, i):
     assert base.valeur("SELECT count(*) FROM element_schema WHERE id_projet = :p", p=id_projet) == 0
 
 
-@pytest.mark.xfail(
-    reason="Écart dossier/code : le serveur refuse (422) un nom de projet déjà existant ; le dossier V1.5 l'accepte "
-    "(§ 4.1.7 « deux projets de même nom : 201 », § 4.1.10 « nom non unique »)",
-    strict=True,
-)
-def test_extra_deux_projets_de_meme_nom(api, projet, i):
-    """Deux projets de même nom sont acceptés
+def test_extra_nom_de_projet_deja_pris(api, base, projet, i):
+    """Nom de projet déjà pris : le second projet est refusé (422), rien n'est créé
 
-    Référence : CU 1.1, § 4.1.7 (201 : aucune règle n'impose un nom unique), § 4.1.10. Réserve du cahier.
+    Référence : CU 1.1, réserve du cahier (« deux projets de même nom »). Décision de l'équipe : un nom de projet est
+    unique. Le dossier V1.5 dit l'inverse (§ 4.1.7 « 201 », § 4.1.10 « nom non unique ») : c'est une erreur du dossier,
+    à corriger.
     """
     nom = f"Doublon {i('p')}"
     premier = api.post("/api/projets", json={"nom": nom}, headers=en_tete(projet.etranger))
     second = api.post("/api/projets", json={"nom": nom}, headers=en_tete(projet.etranger))
 
     assert premier.status_code == 201, premier.text
-    assert second.status_code == 201, second.text
-    assert premier.json()["id_projet"] != second.json()["id_projet"]
+    assert second.status_code == 422, second.text
+    assert second.json().get("detail"), "Le 422 doit porter un message"
+    assert base.valeur("SELECT count(*) FROM projet WHERE nom = :n", n=nom) == 1
 
 
 def test_extra_valeur_refusee_par_la_base(api, base, projet, i):

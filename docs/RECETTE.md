@@ -58,7 +58,7 @@ Cas ajoutés (réserves du cahier) :
 | Test API | Ce qu'il vérifie | Règles |
 |---|---|---|
 | `test_extra_donnees_ecrites_a_la_creation` | Projet generic à la séquence 0, créateur concepteur non relecteur, un événement `CREATION_PROJET`, aucune opération, aucun élément de schéma | RG-04, RG-05, RG-06, P4 |
-| `test_extra_deux_projets_de_meme_nom` | Deux projets de même nom sont acceptés (201) ; **xfail** : le code refuse le second (422), écart connu, voir ci-dessous | § 4.1.7, § 4.1.10 |
+| `test_extra_nom_de_projet_deja_pris` | Un second projet de même nom est refusé (422), rien n'est créé ; décision de l'équipe, le dossier V1.5 est à corriger (voir ci-dessous) | décision de l'équipe |
 | `test_extra_valeur_refusee_par_la_base` | Caractère NUL dans le nom : 422, rien n'est créé | § 4.1.7 |
 
 ---
@@ -180,12 +180,12 @@ après une erreur 403.
 
 ## Points à faire confirmer par l'équipe
 
-1. **Nom de projet unique : écart entre le dossier et le code** (`test_extra_deux_projets_de_meme_nom`). Le dossier V1.5
-   accepte deux projets de même nom (§ 4.1.7 « 201 », § 4.1.10 « nom non unique ») ; le code refuse le second (422), pour
-   tout le serveur. Le test suit le dossier et porte un `xfail` strict (compté KO dans le bilan). À trancher par l'équipe :
-   corriger le code, ou faire corriger le dossier ; dans les deux cas, retirer ensuite le `xfail` (ou inverser l'attendu).
+1. **Nom de projet unique : le dossier V1.5 est à corriger** (`test_extra_nom_de_projet_deja_pris`). L'équipe a confirmé
+   qu'un second projet de même nom est refusé (422), pour tout le serveur. Le dossier V1.5 dit l'inverse (§ 4.1.7
+   « deux projets de même nom : 201 », § 4.1.10 « nom non unique ») : c'est une erreur du dossier. Le test suit la
+   décision de l'équipe.
 2. **Les cas `test_extra_…`** sont à ajouter aux cahiers de recette (colonne « Cas ajoutés » de chaque CU).
 3. **Le bilan** compte une colonne « Manuel » en plus de Total, OK, KO et Reporté, pour que les tests non
    automatisables ne soient pas comptés comme reportés. Un écart connu entre le dossier et le code serait marqué
-   `xfail` (compté KO dans le bilan) ; il y en a un aujourd'hui (point 1).
+   `xfail` (compté KO dans le bilan) ; il n'y en a aucun aujourd'hui.
 4. **Les tests « Reporté » du sprint 1** peuvent être rejoués côté API ; côté éditeur, ils attendent le login.
