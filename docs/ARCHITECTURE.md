@@ -42,6 +42,7 @@ app/
     ouverture.py         GET  /api/projets/{id_projet}
     imports.py           POST /api/projets/{id_projet}/import
     tables.py            POST /api/projets/{id_projet}/tables
+                         PATCH /api/projets/{id_projet}/tables/{id_table}
                          DELETE /api/projets/{id_projet}/tables/{id_table}
                          + la dépendance projet_modifiable
     relations.py         POST /api/projets/{id_projet}/relations (réutilise projet_modifiable de tables.py)
@@ -52,6 +53,7 @@ app/
     importer.py          construire_lignes, annexes_depuis, importer_diagramme
     lecture.py           reconstituer_diagramme
     tables.py            ajouter_table (ajout ou restauration), supprimer_table (+ vérifications privées)
+    modification_table.py  modifier_table (CU 2.2) : six changements, un par requête, état avant et après
     relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles)
 
   schemas/               objets de transfert (DTO) Pydantic
@@ -59,6 +61,7 @@ app/
     projets.py           ProjetOuvert, ProjetCreation, ProjetCree
     imports.py           ImportRequest, ImportResponse
     tables.py            TableAjout, TableAjoutee, TableSupprimee
+    modification_table.py  ModificationTable (union discriminée sur `nature`), TableModifiee
     relations.py         RelationAjout, RelationAjoutee
     regles.py            règles de nommage (RG-10), Avertissement, avertissements de nommage, de clé primaire et de relation
                          (compatibilité de types : FAMILLES_TYPES, compatibilite_types)
@@ -157,7 +160,7 @@ n'auront pas à être modifiées.
 | `charger_projet` | (404 si le projet n'existe pas) | toutes les routes sur un projet |
 | `exiger_participant` | l'utilisateur ne participe pas au projet (le responsable est toujours accepté) | ouverture, import |
 | `exiger_responsable` | l'utilisateur n'est pas le responsable du projet | import |
-| `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) ; un non-participant est refusé de la même façon | ajout et suppression de table, ajout de relation |
+| `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) ; un non-participant est refusé de la même façon | ajout, modification et suppression de table, ajout de relation |
 
 Le responsable n'est concepteur que s'il a ce rôle : il le reçoit à la création du projet (CU 1.1) et pourra l'ajuster.
 
@@ -334,6 +337,32 @@ Le premier appel n'écrit rien et prévient le concepteur de ce que la suppressi
 chaque suppression, même sans lien (diagramme du dossier, fig. 34). L'**état avant** de la table, au format ChartDB,
 est conservé dans `operation.donnees_avant` : il permet de la restituer dans l'historique.
 
+### Modifier une table (CU 2.2)
+
+```mermaid
+sequenceDiagram
+    participant F as Front
+    participant R as route PATCH …/tables/{id_table}
+    participant S as services/modification_table.py
+    participant DB as PostgreSQL
+    F->>R: PATCH {nature, …} (un seul changement ; ?confirme_suppression pour une colonne liée)
+    R->>DB: SELECT projet FOR UPDATE, droits de concepteur (403)
+    R->>R: forme du changement (422)
+    R->>S: modifier_table(…)
+    S->>DB: table active ? colonne active ? (404)
+    S->>DB: état avant, noms (RG-10), types (RG-11), clé primaire (RG-12), liens (409)
+    S->>DB: UPDATE table_schema / colonne / element_schema (une seule écriture métier)
+    S->>DB: UPDATE projet (séquence + 1), INSERT operation (modification, état avant et après)
+    R->>DB: COMMIT
+    R-->>F: 200 {table, numero_sequence, avertissements, avertissement}
+```
+
+Le champ `nature` choisit l'un des six changements ; une modification de plusieurs propriétés est donc plusieurs
+requêtes, donc plusieurs opérations (RG-16). L'**état après** est relu en base sous verrou, pas pris dans la requête
+(P2) : deux concepteurs qui changent des propriétés différentes d'une même colonne gardent chacun leur changement.
+Tous les contrôles précèdent l'écriture. Un index qui porte une colonne supprimée disparaît avec elle de l'état
+renvoyé et historisé, sans que sa ligne soit modifiée (comme en CU 2.3).
+
 ### Relier deux tables par une clé étrangère (CU 2.4)
 
 ```mermaid
@@ -401,12 +430,13 @@ Corps d'erreur : `{"detail": …}`.
 |---|---|
 | Authentification | Provisoire (`X-User-Id`). Argon2, sessions et login : CU 0.1 à 0.3. |
 | Temps réel | Non réalisé. `pycrdt-websocket` pour la synchronisation, la présence et la prise de main. |
-| Prise de main (RG-29) | Non contrôlée : l'ajout et la suppression de table, et l'ajout de relation, ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
+| Prise de main (RG-29) | Non contrôlée : l'ajout, la modification et la suppression de table, et l'ajout de relation, ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
 | Contrôles de cohérence complets | Non réalisés (CU 2.5). Existent : avertissement « table sans clé primaire », avertissements de nommage et de type, et à l'ajout d'une relation `TYPE_INCOMPATIBLE`, `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE`, `RELATION_REFLEXIVE` (EX-05). |
 | Modification et suppression d'une relation | Non réalisées : le contrat de `PATCH` et `DELETE` sur `…/relations/{id_relation}` n'est pas écrit. Une relation ne disparaît qu'avec sa table ou sa colonne. |
 | Compatibilité de types (RG-13) | Le dossier ne la définit pas : familles de types dans `schemas/regles.py` (`FAMILLES_TYPES`), seul endroit à modifier. |
 | Cible d'une relation | Colonne `unique` ou clé primaire simple ; une clé primaire composite ou un index unique mono-colonne ne comptent pas. |
 | Relations et index à la suppression d'une table | Non traités : ils disparaissent du schéma avec leur table (à confirmer avec CU 2.4 et 2.5). |
+| Index d'une colonne supprimée (CU 2.2) | Masqué dans la réponse et l'historique de `PATCH`, mais `GET /api/projets/{id}` et le 409 de CU 2.3 le montrent encore (leurs fonctions n'ont pas été modifiées). |
 | Versions, approbation, scripts de migration, export | Non réalisés (CU 3.x). |
 | Doublon de SQL | Les `INSERT` de `services/tables.py` sont recopiés de `importer.py` : à factoriser dans un commit `[REFACTOR]`. |
 | Coût de l'état avant | `supprimer_table` relit tout le diagramme du projet pour en extraire une table : simple, mais à optimiser si les schémas grossissent. |
@@ -417,12 +447,13 @@ Corps d'erreur : `{"detail": …}`.
 
 ## Tests
 
-243 tests, en deux familles :
+323 tests (au 09/12/2026), en deux familles :
 
 - **Sans base** : validation des objets ChartDB (`tests/test_import_diagramme.py`, `tests/test_table_ajout.py`),
   traduction en lignes de tables, route de santé avec une session factice.
 - **D'intégration** (marqueur `integration`) : contre la vraie base PostgreSQL du `docker-compose` (`test_import.py`,
-  `test_ouverture.py`, `test_creation_projet.py`, `test_ajout_table.py`, `test_suppression_table.py`, `test_ajout_relation.py`). Ils sont **sautés**
+  `test_ouverture.py`, `test_creation_projet.py`, `test_ajout_table.py`, `test_modification_table.py`, `test_suppression_table.py`,
+  `test_ajout_relation.py`). Ils sont **sautés**
   si la base n'est pas joignable.
 
 ### Isolation

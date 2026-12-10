@@ -60,6 +60,10 @@ curl -s -X POST http://127.0.0.1:8000/api/projets/<id_projet>/relations \
 # Ouvrir le projet
 curl -s http://127.0.0.1:8000/api/projets/<id_projet> -H "X-User-Id: $U"
 
+# Modifier la table : un seul changement par requête (ici, renommer)
+curl -s -X PATCH http://127.0.0.1:8000/api/projets/<id_projet>/tables/tbl_exemple_01 -H "X-User-Id: $U" \
+  -H "Content-Type: application/json" -d '{"nature": "renommer_table", "name": "exemple_renomme"}'
+
 # Supprimer la table : 1er appel sans confirmation (409), 2e appel avec confirmation (200)
 curl -s -X DELETE http://127.0.0.1:8000/api/projets/<id_projet>/tables/tbl_exemple_01 -H "X-User-Id: $U"
 curl -s -X DELETE "http://127.0.0.1:8000/api/projets/<id_projet>/tables/tbl_exemple_01?confirme_suppression=true" -H "X-User-Id: $U"
@@ -82,6 +86,7 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `GET /api/projets/{id_projet}` | CU 1.6 Ouvrir un projet | participant | 200 le projet et son diagramme |
 | `POST /api/projets/{id_projet}/import` | CU 1.5 Importer le dump d'une base existante | responsable | 201 `{id_import, numero_sequence, nb_elements_crees, avertissements}` |
 | `POST /api/projets/{id_projet}/tables` | CU 2.1 Ajouter une table (ou restaurer une table supprimée) | concepteur | 201 `{table, numero_sequence, avertissement, avertissements, restauree}` |
+| `PATCH /api/projets/{id_projet}/tables/{id_table}` | CU 2.2 Modifier une table et ses colonnes (un changement par requête) | concepteur | 200 `{table, numero_sequence, avertissements, avertissement}` (409 pour une colonne liée sans confirmation, à confirmer par `?confirme_suppression=true`) |
 | `DELETE /api/projets/{id_projet}/tables/{id_table}` | CU 2.3 Supprimer une table | concepteur | 200 `{id_table, numero_sequence}` (après un 409 de confirmation) |
 | `POST /api/projets/{id_projet}/relations` | CU 2.4 Relier deux tables par une clé étrangère | concepteur | 201 `{relation, numero_sequence, avertissements}` |
 
@@ -94,6 +99,7 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `GET /api/projets/{id}` | 401 | 403 | oui | oui | oui |
 | `POST /api/projets/{id}/import` | 401 | 403 | 403 | 403 | **oui** |
 | `POST /api/projets/{id}/tables` | 401 | 403 | 403 | **oui** | oui si concepteur |
+| `PATCH /api/projets/{id}/tables/{id_table}` | 401 | 403 | 403 | **oui** | oui si concepteur |
 | `DELETE /api/projets/{id}/tables/{id_table}` | 401 | 403 | 403 | **oui** | oui si concepteur |
 | `POST /api/projets/{id}/relations` | 401 | 403 | 403 | **oui** | oui si concepteur |
 
@@ -109,7 +115,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 
 | Exigence | Résumé | Prio. | Cas d'utilisation | État | Ce qui existe |
 |---|---|---|---|---|---|
-| EX-01 | Travail simultané sans perte, même après coupure | Must | CU 2.1 à 2.4 | 🟡 | Ajout et suppression de table, ajout de relation côté serveur, numérotés sous verrou ; pas de temps réel |
+| EX-01 | Travail simultané sans perte, même après coupure | Must | CU 2.1 à 2.4 | 🟡 | Ajout, modification et suppression de table, ajout de relation côté serveur, numérotés sous verrou ; pas de temps réel |
 | EX-03 | Script de migration exécutable sans retouche | Must | CU 3.6 | ⬜ | |
 | EX-04 | Voir avant migration ce qui sera supprimé ou perdu | Must | CU 3.6 | ⬜ | |
 | EX-06 | Modifications visibles chez les autres sans attente | Must | CU 2.1, 2.2 | ⬜ | Temps réel à venir |
@@ -118,7 +124,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 | EX-14 | Démarrer un projet depuis le dump d'une base existante | Must | CU 1.5 | ✅ | `POST …/import` |
 | EX-15 | Migration produite uniquement depuis une version approuvée | Must | CU 3.4 à 3.6 | ⬜ | |
 | EX-02 | Voir qui travaille et sur quelle partie | Should | CU 2.1, 2.2 | ⬜ | |
-| EX-05 | Être prévenu quand une modification pose problème | Should | CU 2.1 à 2.5 | 🟡 | Avertissements « table sans clé primaire » (ajout), types incompatibles ou différents, relation en double et relation réflexive (ajout d'une relation), mots réservés et noms à protéger (ajout et import), types inconnus (import) ; vérification complète à faire |
+| EX-05 | Être prévenu quand une modification pose problème | Should | CU 2.1 à 2.5 | 🟡 | Avertissements « table sans clé primaire » (ajout et modification), « relation incompatible » (modification), types incompatibles ou différents, relation en double et relation réflexive (ajout d'une relation), mots réservés et noms à protéger (ajout et import), types inconnus (import) ; vérification complète à faire |
 | EX-07 | Retrouver l'état du schéma à une date antérieure | Should | CU 1.6, 3.1 à 3.3 | 🟡 | Ouverture du dernier état ; versions à faire |
 | EX-10 | Commenter une table ou une colonne | Should | CU 2.8, 2.9 | ⬜ | |
 | EX-16 | Prendre la main | Should | CU 2.6, 2.7 | ⬜ | |
@@ -137,7 +143,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 |---|---|---|
 | **P0** Accéder à l'application | 0.1 Créer un compte · 0.2 S'authentifier · 0.3 Modifier son mot de passe | ⬜ |
 | **P1** Mettre en place un projet | **1.1 Créer un projet** ✅ · 1.2 Inviter un participant ⬜ · 1.3 Modifier les rôles ⬜ · 1.4 Retirer un participant ⬜ · **1.5 Importer le dump** ✅ · **1.6 Ouvrir un projet** ✅ | 3 sur 6 |
-| **P2** Concevoir le schéma en atelier | **2.1 Ajouter une table** ✅ · 2.2 Modifier une table et ses colonnes ⬜ · **2.3 Supprimer une table** ✅ · **2.4 Relier deux tables** ✅ (création seule ; modification et suppression d'une relation à faire) · 2.5 Vérifier la cohérence ⬜ · 2.6 Demander la main ⬜ · 2.7 Rendre la main ⬜ · 2.8 à 2.11 Discussions ⬜ | 3 sur 11 |
+| **P2** Concevoir le schéma en atelier | **2.1 Ajouter une table** ✅ · **2.2 Modifier une table et ses colonnes** ✅ · **2.3 Supprimer une table** ✅ · **2.4 Relier deux tables** ✅ (création seule ; modification et suppression d'une relation à faire) · 2.5 Vérifier la cohérence ⬜ · 2.6 Demander la main ⬜ · 2.7 Rendre la main ⬜ · 2.8 à 2.11 Discussions ⬜ | 4 sur 11 |
 | **P3** Valider et livrer une évolution | 3.1 Créer une version nommée · 3.2 Consulter une version antérieure · 3.3 Comparer · 3.4 Soumettre · 3.5 Approuver ou refuser · 3.6 Générer le script de migration · 3.7 Exporter en SQL | ⬜ |
 
 ---
@@ -150,7 +156,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 - la présence (qui est connecté, sur quel élément) ;
 - la prise de main et sa libération automatique.
 
-Aujourd'hui, un ajout ou une suppression de table est enregistré côté serveur mais n'est **pas poussé** aux autres
+Aujourd'hui, un ajout, une modification ou une suppression de table est enregistré côté serveur mais n'est **pas poussé** aux autres
 participants : le front recharge le projet avec `GET /api/projets/{id_projet}`. Le numéro de séquence
 (`numero_sequence`) est déjà attribué à chaque modification, pour servir de repère quand le temps réel arrivera.
 
