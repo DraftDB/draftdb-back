@@ -1,15 +1,19 @@
-"""Création d'une version nommée (CU 3.1)."""
+"""Versions du schéma : création d'une version nommée (CU 3.1), liste et consultation (CU 3.2)."""
 
 from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.exc import DataError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.schemas.projets import ProjetOuvertComplet
-from app.schemas.versions import VersionCreation, VersionCreee
+from app.schemas.versions import VersionConsultee, VersionCreation, VersionCreee, VersionResume
+
+# Colonnes lues pour la liste et la consultation : jamais l'instantané dans la liste (§ 4.10.10).
+_COLONNES_RESUME = """id_version, id_projet, nature, numero, nom, description, statut, numero_sequence,
+                      date_creation, id_auteur"""
 
 
 def _verifier_nom_libre(db: Session, id_projet: UUID, nom: str) -> None:
@@ -103,3 +107,66 @@ def creer_version(
         date_creation=version["date_creation"],
         id_auteur=id_utilisateur,
     )
+
+
+def lister_versions(db: Session, id_projet: UUID) -> list[VersionResume]:
+    """Liste toutes les versions du projet, nommées et automatiques, sans leur instantané (CU 3.2).
+
+    Triées de la plus récente à la plus ancienne : numéro de séquence, puis date (§ 4.10.10). Liste vide si le
+    projet n'a aucune version. La participation est contrôlée par l'appelant (EX-08). Ne lit pas la colonne
+    instantane (environ 1 Mo par version) et n'écrit rien : la liste n'est pas inscrite au journal.
+    """
+    lignes = (
+        db
+        .execute(
+            text(f"""SELECT {_COLONNES_RESUME} FROM version WHERE id_projet = :p
+                     ORDER BY numero_sequence DESC, date_creation DESC"""),
+            {"p": id_projet},
+        )
+        .mappings()
+        .all()
+    )
+    return [VersionResume(**ligne) for ligne in lignes]
+
+
+def consulter_version(db: Session, id_projet: UUID, id_version: UUID, id_utilisateur: UUID) -> VersionConsultee:
+    """Lit une version et son instantané, et inscrit la consultation au journal d'activité (CU 3.2).
+
+    La version est cherchée par son identifiant ET son projet : celle d'un autre projet répond 404, comme une
+    version inexistante, sans révéler son existence (§ 4.10.10). La participation est contrôlée par l'appelant.
+    L'instantané est lu tel quel (RG-17) ; le schéma courant, version, operation et projet ne sont pas écrits.
+    Une seule écriture : un événement CONSULTATION dans evenement_journal. Cette fonction n'appelle pas commit() :
+    c'est la route qui valide la transaction, une seule fois (§ 5.1.1). Si l'inscription échoue, tout est annulé.
+    """
+    version = (
+        db
+        .execute(
+            text(f"""SELECT {_COLONNES_RESUME}, instantane FROM version
+                     WHERE id_version = :v AND id_projet = :p"""),
+            {"v": id_version, "p": id_projet},
+        )
+        .mappings()
+        .first()
+    )
+    if version is None:
+        raise HTTPException(status_code=404, detail="Version introuvable.")
+    try:
+        db.execute(
+            text("""INSERT INTO evenement_journal (nature, details, id_utilisateur, id_projet)
+                    VALUES ('CONSULTATION', :details, :u, :p)""").bindparams(bindparam("details", type_=JSONB)),
+            {
+                "details": {
+                    "id_version": str(id_version),
+                    "numero": version["numero"],
+                    "nom": version["nom"],
+                },
+                "u": id_utilisateur,
+                "p": id_projet,
+            },
+        )
+    except SQLAlchemyError:
+        db.rollback()  # la lecture et sa trace forment une seule transaction : rien ne reste
+        raise
+    donnees = dict(version)
+    diagramme = donnees.pop("instantane")  # l'instantané devient le diagramme de la réponse (P1)
+    return VersionConsultee(**donnees, diagramme=diagramme)
