@@ -1,4 +1,8 @@
-"""Création d'une version nommée (CU 3.1) : requête et réponse de POST /api/projets/{id_projet}/versions."""
+"""Versions du schéma : requêtes et réponses des routes /api/projets/{id_projet}/versions.
+
+CU 3.1 (créer une version nommée) : VersionCreation, VersionCreee.
+CU 3.2 (consulter une version antérieure) : VersionResume (liste), VersionConsultee (consultation).
+"""
 
 from datetime import datetime
 from typing import Annotated
@@ -6,7 +10,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, StringConstraints
 
-__all__ = ["DescriptionVersion", "NomVersion", "VersionCreation", "VersionCreee"]
+__all__ = [
+    "DescriptionVersion",
+    "NomVersion",
+    "VersionConsultee",
+    "VersionCreation",
+    "VersionCreee",
+    "VersionResume",
+]
 
 # Longueurs de db/01_schema.sql (version.nom VARCHAR(100), version.description VARCHAR(500)) : le dossier V1.5
 # ne les précise pas (§ 4.9.12, point à valider).
@@ -37,3 +48,32 @@ class VersionCreee(BaseModel):
     numero_sequence: int  # numéro de séquence du projet à cet instant (RG-16, RG-17)
     date_creation: datetime
     id_auteur: UUID
+
+
+class VersionResume(BaseModel):
+    """Élément de la liste des versions (CU 3.2, § 4.10.4 « Liste légère ») : jamais l'instantané.
+
+    Une version AUTOMATIQUE n'a ni numéro, ni nom, ni description, ni statut (RG-18, contrainte
+    ck_version_selon_nature) et peut ne pas avoir d'auteur : ces champs sont donc facultatifs.
+    """
+
+    id_version: UUID
+    id_projet: UUID
+    nature: str  # « NOMMEE » ou « AUTOMATIQUE »
+    numero: int | None  # 1, 2, 3… pour une version nommée (RG-18) ; nul pour une version automatique
+    nom: str | None
+    description: str | None
+    statut: str | None  # BROUILLON, EN_ATTENTE, APPROUVEE ou REFUSEE (RG-19) ; nul pour une version automatique
+    numero_sequence: int  # dernière opération incluse dans la version (RG-16, RG-17)
+    date_creation: datetime
+    id_auteur: UUID | None
+
+
+class VersionConsultee(VersionResume):
+    """Réponse 200 de la consultation (CU 3.2) : les informations de la version et son diagramme figé.
+
+    diagramme est l'instantané enregistré, au format ChartDB (P1), lu tel quel sans rejouer le journal des
+    opérations (RG-17). Les discussions de l'époque (EX-13) ne sont pas encore jointes (CU 2.8 à 2.11).
+    """
+
+    diagramme: dict  # objet Diagram de ChartDB (P1)
