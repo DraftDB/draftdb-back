@@ -6,8 +6,21 @@ texte affiché ni de la structure visuelle.
 
 - **Source de la liste** : `origin/develop` du front au commit `07f4003` (11/12/2026), composants lus un par un. Les
   chemins sont ceux de ce commit.
-- **Statut** : proposition. Les identifiants des éléments que je n'ai pas pu lire en détail sont signalés « à placer »
-  (voir la fin du document).
+- **Statut** : l'équipe front a posé la plupart des identifiants sur la branche `feat/data-testid-recette` (commits
+  `9e4ca53` et `cf725e4`), relue côté back : voir « État de la branche du front » ci-dessous. Les éléments que je n'avais
+  pas pu lire en détail sont signalés « à placer » (voir la fin du document).
+
+## État de la branche du front (`feat/data-testid-recette`)
+
+| Point | État |
+|---|---|
+| Identifiants de ce document posés | **116 sur 121.** Les 8 identifiants `coherence-*` existaient déjà. |
+| Changements hors `data-testid` | Aucun. Les seuls changements de code sont la transmission des props (`testId` sur `SelectBox`, `inputTestId` sur `FileUploader`, `...props` sur `EmptyState`). |
+| `role="alert"` sur `relationship-error` | **Fait** (commit `cf725e4`). |
+| `compare-side-base`, `compare-side-target` et leurs titres | **Posés**, avec une condition `index === 0 ? … : …`. |
+| `add-field-button-{tableId}` | Posé, plus la variante `add-field-button-{tableId}-icon` pour le bouton-icône. |
+| `access-denied-message` | **Absent** : c'est un toast, voir « À placer par l'équipe front ». |
+| Lint, build, Vitest, Playwright sur la branche | **Non vérifiés côté back** : à lancer par le front avant le merge. |
 
 ## Pourquoi
 
@@ -119,8 +132,8 @@ Fichier : `src/dialogs/create-relationship-dialog/create-relationship-dialog.tsx
 | Bouton Annuler / Créer | `relationship-cancel`, `relationship-submit` |
 | Arête sur le canevas (`canvas/relationship-edge/relationship-edge.tsx`) | `relationship-edge-{relationId}` |
 
-**À demander à l'équipe front** : le message d'erreur de cette boîte n'a pas `role="alert"`, contrairement aux autres
-formulaires. Ce serait cohérent (et accessible) de l'ajouter en même temps.
+Le message d'erreur de cette boîte n'avait pas `role="alert"`, contrairement aux autres formulaires : l'équipe front l'a
+ajouté (commit `cf725e4`).
 
 ## Menu (CU 1.5, 3.1, 3.2, 3.3) · P1 pour l'import, P2 pour les versions
 
@@ -220,19 +233,35 @@ Fichier : `src/dialogs/compare-versions-dialog/compare-versions-dialog.tsx`
 
 ## À placer par l'équipe front (non localisé ou non lu)
 
-- **Message « Vous ne participez pas à ce projet. »** : la chaîne existe (`fr.ts`, clé `forbidden`, l. 942) mais je n'ai pas
-  relevé le composant qui l'affiche. Proposé : `access-denied-message`.
+- **Message « Vous ne participez pas à ce projet. »** : ce n'est **pas un élément de page** mais un **toast** destructif
+  (`src/pages/editor-page/use-diagram-loader.tsx`, l. 119 à 138), suivi d'une redirection vers `/`. Il n'y a donc pas de
+  composant où poser l'attribut. Proposé : `access-denied-message`, avec le `testId` du `Toaster` décrit ci-dessous. Sans
+  cette modification, le test navigateur vérifie la **redirection vers `/`** et le texte du toast, comme le fait déjà
+  `full-stack.spec.ts`.
 - **État vide de la liste des tables** (« Aucune table ») : proposé `tables-empty-message`, à placer sur son conteneur.
 - **Fenêtre de modification d'une colonne** (`table-field-modal.tsx`, `TableFieldPopover`) : le bouton de suppression de la
   colonne et la confirmation (409 `CONFIRMATION_REQUISE`) de la suppression d'une colonne liée n'ont pas été lus. Les
   identifiants `field-delete-{id}` sont proposés ; la boîte de confirmation de suppression d'une **colonne** passe peut-être
   par la boîte générique `alert-dialog`.
-- **Avertissements non bloquants d'une relation ou d'une table** (`TYPE_INCOMPATIBLE`, `RELATION_EN_DOUBLE`,
-  `NOM_RESERVE`…, EX-05) : je n'ai trouvé **aucun affichage** de ces avertissements dans le code lu (relation, création
-  de table). Si l'éditeur les affiche (toast, badge), il faut un `data-testid` ; sinon c'est un écart à signaler (CU 2.1,
-  2.2, 2.4 : « l'éditeur affiche l'avertissement »).
-- **Toasts** (succès d'une création de version, etc.) : ils sont créés par `toast({...})` ; leur conteneur Radix n'a pas
-  d'identifiant propre. Proposé : le texte reste la vérification de repli, ou un `data-testid` sur le composant de toast.
+- **Avertissements non bloquants** (`TYPE_INCOMPATIBLE`, `RELATION_EN_DOUBLE`, `NOM_RESERVE`…, EX-05) : **le front les
+  affiche déjà**, sous forme de toasts (`chartdb-provider.tsx` : `notifyWarnings`, pour l'ajout d'une table l. 442, la
+  modification l. 660 et la relation l. 1718). Titres : « Table ajoutée avec un avertissement », « Modification
+  enregistrée avec un avertissement », « Relation ajoutée avec un avertissement ». Il manque seulement un `data-testid`
+  sur ces toasts.
+- **Toasts** (accès refusé, avertissements, succès d'une création de version…) : ils sont créés par `toast({...})` et le
+  conteneur n'a pas d'identifiant propre. Proposition **facultative** : ajouter un champ `testId` au type `ToasterToast`
+  (`src/components/toast/use-toast.ts`), le lire dans `Toaster` (`toaster.tsx`) et le poser en `data-testid` sur
+  `<Toast>`. Un `'data-testid'` passé directement dans `toast({...})` ferait échouer TypeScript (propriété inconnue).
+  Identifiants proposés (les trois derniers sont de nouveaux noms) :
+
+  | Toast | `data-testid` |
+  |---|---|
+  | Accès refusé à l'ouverture d'un projet (`use-diagram-loader.tsx`) | `access-denied-message` |
+  | Table ajoutée avec avertissement | `toast-warning-table` |
+  | Modification enregistrée avec avertissement | `toast-warning-update` |
+  | Relation ajoutée avec avertissement | `toast-warning-relation` |
+
+  Sans cette modification, le texte du toast reste la vérification de repli.
 
 ## Vérifier après coup
 
