@@ -8,7 +8,11 @@ on:
 
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    name: "Installe Python, les dépendances et lance les tests."
+    runs-on: 'ubuntu-26.04'
+    timeout-minutes: 15
+    permissions:
+      contents: read
 
     services:
       postgres:
@@ -39,11 +43,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-          cache: pip
-          cache-dependency-path: requirements*.txt
 
-      - name: Installer les dépendances
-        run: pip install -r requirements-dev.txt
+      - name: Restore cached venv
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: restore-venv
+        with:
+          key: venv-ubuntu-26.04-${{ hashFiles('**/uv.lock') }}
+          restore-keys: |
+            venv-ubuntu-26.04-
+          path: .venv
+
+      - name: Install dependencies
+        # if: steps.restore-venv.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install --upgrade pip uv
+          uv sync --all-groups
+
+      - name: Cache venv
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: venv-ubuntu-26.04-${{ hashFiles('**/uv.lock') }}
+          path: .venv
 
       - name: Initialiser la base (schéma + seed)
         run: |
@@ -52,4 +72,122 @@ jobs:
           done
 
       - name: Lancer les tests
-        run: pytest -v -rs
+        run: uv run pytest -v -rs
+
+  e2e-api:
+    name: "Tests de bout en bout de l'API (vrai serveur, vraie base)."
+    runs-on: 'ubuntu-26.04'
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: draftdb
+          POSTGRES_PASSWORD: draftdb
+          POSTGRES_DB: draftdb
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U draftdb"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # Pas de faux vert : si le serveur ou la base ne répond pas, la session échoue au lieu d'être sautée.
+      E2E_REQUIRED: "1"
+      E2E_PG_HOST: localhost
+      E2E_PG_PORT: 5433
+      E2E_PG_USER: draftdb
+      E2E_PG_PASSWORD: draftdb
+      E2E_PG_DB: draftdb
+      PGPASSWORD: draftdb
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Restore cached venv
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: venv-ubuntu-26.04-${{ hashFiles('**/uv.lock') }}
+          restore-keys: |
+            venv-ubuntu-26.04-
+          path: .venv
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip uv
+          uv sync --all-groups
+
+      - name: Initialiser la base (schéma + seed)
+        run: |
+          for f in db/*.sql; do
+            psql -h localhost -p 5433 -U draftdb -d draftdb -v ON_ERROR_STOP=1 -f "$f"
+          done
+
+      - name: Lancer les tests e2e (le serveur est démarré par les tests)
+        run: uv run pytest e2e -v -rs --junitxml=e2e/junit.xml
+
+      - name: Rapport de recette et journal du serveur
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: recette-e2e-api
+          path: |
+            e2e/resultats_recette.md
+            e2e/junit.xml
+            e2e/serveur.log
+          retention-days: 14
+          if-no-files-found: ignore
+
+  lint:
+    name: "Installe Python, les dépendances et lance les outils de lint."
+    runs-on: 'ubuntu-26.04'
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        command: [uv run ruff format --check, uv run ruff check, uv run pylint app, uv run mypy app, uv run ty check, uv run bandit -r app]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      
+      - name: Setup Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14'
+      
+      - name: Restore cached venv
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: restore-venv
+        with:
+          key: venv-ubuntu-26.04-${{ hashFiles('**/uv.lock') }}
+          restore-keys: |
+            venv-ubuntu-26.04-
+          path: .venv
+
+      - name: Install dependencies
+        # if: steps.restore-venv.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install --upgrade pip uv
+          uv sync --all-groups
+
+      - name: Cache venv
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: venv-ubuntu-26.04-${{ hashFiles('**/uv.lock') }}
+          path: .venv
+      
+      - name: Excecute linting
+        run: |
+          ${{ matrix.command }}

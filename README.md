@@ -26,6 +26,7 @@ L'éditeur de schémas est **ChartDB** (projet open source, voir [Licence](#lice
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Organisation du code, règles entre les couches, transactions, base de données, tests, décisions |
 | [`docs/CONTRAT_API.md`](docs/CONTRAT_API.md) | Contrat détaillé de chaque route : entrées, sorties, erreurs, exemples réels |
 | [`docs/API.md`](docs/API.md) | Vue d'ensemble : routes, droits, correspondance avec les exigences du client, ce qui reste à faire |
+| [`docs/RECETTE.md`](docs/RECETTE.md) | Matrice de recette : chaque test des cahiers du sprint 1 relié au test automatisé qui le rejoue |
 | [`CLAUDE.md`](CLAUDE.md) | Consignes de travail pour Claude Code (règles, conventions, commandes) |
 | [`db/01_schema.sql`](db/01_schema.sql) | Schéma de la base : **source de vérité** |
 | [`.env.example`](.env.example) | Variables de configuration |
@@ -37,7 +38,7 @@ L'éditeur de schémas est **ChartDB** (projet open source, voir [Licence](#lice
 
 ## Où en est le projet
 
-Sprint 1 (du 04/11 au 26/11/2026) : les cas d'utilisation suivants sont réalisés côté serveur.
+Les cas d'utilisation suivants sont réalisés côté serveur.
 
 | Cas d'utilisation | Route | Droits |
 |---|---|---|
@@ -46,7 +47,9 @@ Sprint 1 (du 04/11 au 26/11/2026) : les cas d'utilisation suivants sont réalis�
 | CU 1.6 Ouvrir un projet | `GET /api/projets/{id_projet}` | participant du projet |
 | CU 1.5 Importer le dump d'une base existante | `POST /api/projets/{id_projet}/import` | responsable du projet |
 | CU 2.1 Ajouter une table | `POST /api/projets/{id_projet}/tables` | concepteur du projet |
+| CU 2.2 Modifier une table et ses colonnes | `PATCH /api/projets/{id_projet}/tables/{id_table}` | concepteur du projet |
 | CU 2.3 Supprimer une table | `DELETE /api/projets/{id_projet}/tables/{id_table}` | concepteur du projet |
+| CU 2.4 Relier deux tables par une clé étrangère (création) | `POST /api/projets/{id_projet}/relations` | concepteur du projet |
 
 L'identification est **provisoire** (en-tête `X-User-Id`) : les comptes et la connexion (CU 0.1 à 0.3) arrivent plus tard.
 Le détail des routes est dans [`docs/CONTRAT_API.md`](docs/CONTRAT_API.md), la liste de ce qui reste à faire dans
@@ -65,13 +68,21 @@ sans doute, mais elles n'ont pas été vérifiées.
 | WSL 2 (Windows seulement) | avec une distribution Ubuntu | Moteur de Docker Desktop |
 | Python | **3.13** ou plus récent (testé en 3.13 et 3.14 ; la CI utilise 3.14) | API |
 | PostgreSQL | **16** | Base de données (image `postgres:16`) |
-| FastAPI / Uvicorn | 0.162.7 / 0.54.0 | API et serveur |
-| SQLAlchemy / psycopg | 2.1.8 / 3.3.9 | Accès à la base (SQL direct) |
-| Pydantic / pydantic-settings | 2.x / 2.16.3 | Validation et configuration |
-| pytest / httpx | 9.2.0 / 0.28.1 | Tests |
+| FastAPI / Uvicorn | >=0.165.1 / >=0.55.0 | API et serveur |
+| SQLAlchemy / psycopg | >=2.1.9 / >=3.3.9 | Accès à la base (SQL direct) |
+| Pydantic / pydantic-settings | >=2.14.4 / >=2.16.4 | Validation et configuration |
+| pytest / httpx2 | >=9.2.0 / >=2.17.1 | Tests |
+| pytest-cov | >=7.1.0 | Couverture des tests |
 | Git | récent | Clonage |
+| uv | >=0.13.7 | Gestionnaire de paquet et configuration des dépendances de dev |
+| ruff | >=0.17.6 | Qualité de code et formatage |
+| ty | >=1.1.0 | Qualité de code |
+| pylint | >=4.1.5 | Qualité de code |
+| mypy | >=2.4.1 | Qualité de code |
+| task | >=3.55.0 | Exécution de script YAML (lancer tous les outils de qualité de code en même temps) |
+| bandit | >=1.9.4 | Qualité de code |
 
-Les dépendances sont dans `requirements.txt` (exécution) et `requirements-dev.txt` (tests).
+Le détail des dépendances est dans `pyproject.toml`.
 
 ---
 
@@ -95,12 +106,14 @@ sur **WSL 2**. Sans eux, la commande `docker compose` n'existe pas ou ne trouve 
    *Applications*, *Paramètres avancés des applications*, *Alias d'exécution d'application*, puis désactiver
    `python.exe` et `python3.exe`.
 5. **Installer Git pour Windows** (https://git-scm.com/download/win).
+6. **Installer uv**. Exécutez cette commande dans PowerShell pour installer uv : `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`. Vous devrez ensuite redémarrer votre PowerShell une fois.
 
 Vérifier dans un **nouveau** PowerShell :
 
 ```powershell
 python --version             # doit afficher 3.13 ou plus
 git --version
+uv --version
 docker --version
 docker compose version
 docker run --rm hello-world
@@ -121,6 +134,7 @@ La dernière commande doit afficher « Hello from Docker! ».
     `python3.13 -m venv .venv`.
   - macOS : l'installateur de https://www.python.org/downloads/ ou `brew install python@3.13`.
 - **Git** : `sudo apt install git` (Ubuntu) ; sur macOS, il est proposé au premier appel de `git`.
+- **uv** : `curl -LsSf https://astral.sh/uv/install.sh | sh` ou avec wget si vous n'avez pas curl `wget -qO- https://astral.sh/uv/install.sh | sh` à exécuter dans le terminal.
 
 Sous Linux et macOS, la commande s'appelle `python3` **tant que l'environnement virtuel n'est pas activé** ; une fois
 activé, `python` suffit.
@@ -142,9 +156,9 @@ docker compose up -d                 # PostgreSQL 16 : crée la base, joue db/01
 
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements-dev.txt
+uv sync                              # avec l'option --all-groups pour installer les dépendances de développement
 
-python -m uvicorn app.main:app --reload
+uv run fastapi dev
 ```
 
 **Linux et macOS** :
@@ -158,9 +172,9 @@ docker compose up -d
 
 python3 -m venv .venv                # ou python3.13 -m venv .venv (voir plus haut)
 source .venv/bin/activate
-python -m pip install -r requirements-dev.txt
+uv sync                              # avec l'option --all-groups si besoin (voir plus haut)
 
-python -m uvicorn app.main:app --reload
+uv run fastapi dev
 ```
 
 Au **tout premier** `docker compose up -d`, PostgreSQL met quelques secondes à créer la base et à jouer les scripts de
@@ -178,9 +192,6 @@ est prête quand `docker compose logs db` affiche « database system is ready to
 | http://127.0.0.1:8000/api/health | État de l'API et de la base : `{"status": "ok", "database": "ok"}` |
 
 Vérifier que la base tourne : `docker compose ps` (le service `db` doit être « running »).
-
-> Toujours `python -m pip` plutôt que `pip`, et `python -m uvicorn` plutôt que `uvicorn` : voir le
-> [dépannage](#dépannage).
 
 ### Essayer l'API dans Swagger
 
@@ -264,19 +275,76 @@ cela **efface la base locale**.
 ## Tests
 
 ```powershell
-python -m pytest
+uv run pytest --cov
 ```
 
 - Les tests marqués `integration` ont besoin de la base démarrée (`docker compose up -d`) et d'un `.env`. Sinon, ils
   sont **sautés** (`skipped`), pas en échec.
 - Chaque test d'intégration s'exécute dans une **transaction annulée** à la fin : aucune donnée ne reste en base.
 - Les tests unitaires (validation des objets ChartDB, traduction en lignes de tables) tournent **sans base**.
-- Un test précis : `python -m pytest tests/test_table_ajout.py -v`.
-- L'avertissement `StarletteDeprecationWarning` (`httpx`) est connu et sans conséquence.
+- Un test précis : `uv run pytest tests/test_table_ajout.py -v --cov`.
 
 La stratégie de test est détaillée dans [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#tests).
 
+### Tests de bout en bout (e2e)
+
+Ils testent l'API **de l'extérieur** : un vrai serveur, appelé en HTTP, sur une base PostgreSQL jetable. Leurs attendus
+viennent des **dossiers de CU et des cahiers de recette**, et chaque test porte le numéro du test du cahier.
+
+```powershell
+uv run task e2e:up      # base neuve sur le port 5434 (docker-compose.e2e.yml) ; la base de développement n'est pas touchée
+uv run task e2e:api     # lance uv run pytest e2e : démarre le serveur sur le port 8001, écrit e2e/resultats_recette.md
+uv run task e2e:down    # supprime la pile e2e et ses données
+```
+
+`task` est installé dans le venv par `uv sync --all-groups` : il faut donc le lancer avec `uv run`. Sans `uv` ni `task`
+(venv activé avec `.venv\Scripts\Activate.ps1`), les commandes équivalentes sont :
+
+```powershell
+docker compose -f docker-compose.e2e.yml up -d --wait --force-recreate --renew-anon-volumes   # e2e:up
+python -m pytest e2e -v -rs --junitxml=e2e/junit.xml                                           # e2e:api
+docker compose -f docker-compose.e2e.yml down -v                                               # e2e:down
+```
+
+- Un seul CU : `python -m pytest e2e/test_cu_2_1_ajouter_table.py` (ou `uv run pytest ...`) ; un seul test : ajouter `-k t01`.
+- `uv run pytest` (sans argument) ne lance **pas** les tests e2e.
+- Variables : `E2E_BASE_URL` (viser un serveur déjà démarré), `E2E_PORT` (8001), `E2E_PG_HOST`, `E2E_PG_PORT` (5434),
+  `E2E_PG_USER`, `E2E_PG_PASSWORD`, `E2E_PG_DB`, et `E2E_REQUIRED=1` pour qu'un serveur ou une base injoignable fasse
+  **échouer** la session au lieu de la sauter (utilisé par la CI).
+- Statuts du rapport : OK, KO, Reporté, Manuel (à jouer dans l'éditeur), xfail (écart connu entre le dossier et le code,
+  compté KO dans le bilan).
+- Le journal du serveur démarré par les tests est dans `e2e/serveur.log`.
+- Conventions pour écrire un test : [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#tests-de-bout-en-bout-e2e).
+
 ---
+
+## Qualité du code
+### Usage
+```bash
+uv run task check
+```
+Cette commande permet de lancer l'**entièreté** des outils d'évaluation de la qualité de code et de formatage. Vous pouvez également les lancer séparemment :
+- Formatage : `uv run ruff format`
+- Ruff : `uv run ruff check --fix` (`--fix` permet d'appliquer les fix safe)
+- Pylint : `uv run pylint app/`
+- MyPy : `uv run mypy app/`
+- Bandit : `uv run bandit -r app/`
+- Ty : `uv run ty check`
+
+À noter que dans le Taskfile, les outils s'exécutent dans l'ordre listé ci-dessus.
+L'échec de validation de n'importe quel outil stop le Taskfile, vous invitant à régler les problèmes au fur et à mesure.
+Les outils se basant sur des règles, il est possible que ces dernières soient parfois impertinente auquel cas il est possible de les désactiver.
+Si une règles vous pose un doute, contactez Lino (Zar0102).
+Pour la procédure de désactivation, il s'agit de mettre un commentaire dans le code sur la ligne qui pose problème.
+Je vous renvoie à la documentation de chaque outil pour la marche à suivre précise.
+Notez que chaques règles y est expliqué clairement avec des exemples donc en première instance, n'hésitez pas.
+
+Par ailleurs, la pipeline CI demande à ce que chaques outils valident le code.
+### Des conseils
+Si vous exécutez les outils un à un, nous vous conseillons de rendre le code conforme à Ruff en premier lieu.
+Il s'agit d'un agrégateur de règles, par conséquent il en valide beaucoup plus que les autres outils.
+Vous aurez donc plus de chance de valider les règles d'autres outils ainsi.
+N'oubliez pas le formatage avant un push.
 
 ## Intégration continue et releases
 
@@ -284,7 +352,7 @@ Deux workflows GitHub Actions sont dans [`.github/workflows/`](.github/workflows
 
 | Workflow | Quand | Ce qu'il fait |
 |---|---|---|
-| `ci.yml` | À chaque push et pull request sur `develop` et `main` | Démarre un PostgreSQL 16, joue `db/01_schema.sql` et `db/02_seed.sql`, puis lance toute la suite `pytest` (tests d'intégration compris) avec Python 3.14 |
+| `ci.yml` | À chaque push et pull request sur `develop` et `main` | Démarre un PostgreSQL 16, joue `db/01_schema.sql` et `db/02_seed.sql`, puis lance toute la suite `pytest` (tests d'intégration compris) avec Python 3.14. Lance également les tests de qualité du code, et les tests e2e (job `e2e-api`, avec `E2E_REQUIRED=1`), dont le rapport de recette est publié en artefact (`recette-e2e-api`). |
 | `release.yml` | À chaque tag `v*` poussé | Crée la release GitHub avec des notes générées à partir des PR, sauf si elle existe déjà |
 
 Le résultat s'affiche dans l'onglet **Actions** du dépôt et en bas de chaque pull request. Dans le journal du job
@@ -326,14 +394,16 @@ app/
   config.py        configuration lue dans .env
   database.py      connexion PostgreSQL, une session par requête (aucun commit automatique)
   security.py      identification de l'utilisateur (provisoire : en-tête X-User-Id)
-  routers/         une route par sujet : health, imports, ouverture, projets, tables
-  services/        logique métier : acces, importer, lecture, projets, tables
+  routers/         une route par sujet : health, imports, ouverture, projets, relations, tables
+  services/        logique métier : acces, ecritures, importer, lecture, modification_table, projets, relations, tables
   schemas/         objets Pydantic : format ChartDB, requêtes et réponses
 db/
   01_schema.sql    schéma de la base (19 tables), source de vérité
   02_seed.sql      données de test, développement uniquement
 tests/             tests unitaires (sans base) et d'intégration (avec base)
+e2e/               tests de bout en bout (vrai serveur, base jetable), reliés aux cahiers de recette
 docs/              documentation du projet (Markdown) et documents de référence (PDF)
+docker-compose.e2e.yml   base PostgreSQL jetable des tests e2e (port 5434)
 ```
 
 Les règles entre les couches sont dans [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
@@ -407,6 +477,7 @@ lancé, ou le terminal a été ouvert avant l'installation (en ouvrir un nouveau
 - Avant une PR : `python -m pytest`, et mettre à jour la documentation (`docs/CONTRAT_API.md`, `docs/API.md`) si une
   route change.
 - Sur la PR, le job `tests` de l'intégration continue doit être **vert** avant le merge.
+- Chaque PR doit obligatoirement valider les tests de qualité de code.
 
 Les conventions de code sont dans [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#conventions-de-code).
 

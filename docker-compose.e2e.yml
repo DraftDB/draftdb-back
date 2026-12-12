@@ -1,0 +1,24 @@
+# Pile jetable des tests de bout en bout (e2e) : base PostgreSQL neuve à chaque lancement.
+#   uv run task e2e:up     (ou : docker compose -f docker-compose.e2e.yml up -d --wait --force-recreate --renew-anon-volumes)
+#   uv run task e2e:api    lance les tests (le serveur est démarré par les tests eux-mêmes)
+#   uv run task e2e:down   supprime la pile et ses données (ou : docker compose -f docker-compose.e2e.yml down -v)
+# Port hôte 5434 : la base de développement (docker-compose.yml, port 5433) n'est jamais touchée.
+# Pas de volume nommé : les données disparaissent avec le conteneur.
+name: draftdb-e2e
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: draftdb
+      POSTGRES_PASSWORD: draftdb
+      POSTGRES_DB: draftdb
+    ports:
+      - "5434:5432"
+    volumes:
+      - ./db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U draftdb -d draftdb"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

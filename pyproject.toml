@@ -1,0 +1,112 @@
+[project]
+name = "DraftDB"
+version = "1.0.0"
+description = "Application Backend du projet DraftDB."
+readme = "README.md"
+requires-python = ">=3.13"
+audit.malware-check = true
+dependencies = [
+    "fastapi[standard-no-fastapi-cloud-cli]>=0.165.1",
+    "psycopg[binary]>=3.3.9",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "sqlalchemy>=2.1.9",
+    "uv>=0.13.13",
+]
+
+[dependency-groups]
+dev = [
+    "bandit>=1.9.4",
+    "go-task-bin>=3.55.0",
+    "httpx2>=2.17.1",
+    "mypy>=2.4.1",
+    "pylint>=4.1.5",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+    "ty>=1.1.0",
+]
+
+[tool.pytest]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = [
+    "integration: nécessite la base PostgreSQL du docker-compose (docker compose up -d)",
+    "e2e: test de bout en bout contre un vrai serveur (dossier e2e/, lancé par `uv run pytest e2e`)",
+    "cu(numero): cas d'utilisation couvert par le test e2e, ex. cu(\"2.1\")",
+]
+
+[tool.fastapi]
+entrypoint = "app.main:app"
+
+[tool.coverage.run]
+source = ["app"]
+omit = [
+	"*/tests/*",
+    "*/.venv/*"
+]
+
+[tool.pylint]
+max-line-length = 120
+disable = [
+    "C0112",
+    "C0114",
+    "C0115",
+    "C0116",
+    "W0613"
+]
+
+[tool.ruff]
+src = ["app", "tests"]
+exclude = ["docs","tests","e2e"]
+line-length = 120
+preview = true
+
+[tool.ruff.lint]
+ignore = ["T20","T10","D","DOC", "ERA", "RUF201", "TRY003"]
+select = [
+    "A",
+    "ANN",
+    "ARG",
+    "ASYNC",
+    "B",
+    "BLE",
+    "C4",
+    "C90",
+    "COM",
+    "E",
+    "EXE",
+    "F",
+    "FAST",
+    "FLY",
+    "FIX",
+    "FURB",
+    "G",
+    "I",
+    "ICN",
+    "INP",
+    "ISC",
+    "LOG",
+    "N",
+    "PERF",
+    "PL",
+    "PIE",
+    "PGH",
+    "PTH",
+    "PYI",
+    "Q",
+    "RSE",
+    "RET",
+    "RUF",
+    "SLF",
+    "SIM",
+    "SLOT",
+    "TID",
+    "TRY",
+    "UP",
+    "YTT",
+    "W"
+]
+
+[tool.ty]
+src.exclude = ["tests", "e2e"]

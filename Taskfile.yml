@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+
+vars:
+  SEPARATOR: ----------------------------------------------------------------------------------------------------------------------------------------------------------\n
+
+tasks:
+  check:
+    desc: Runs every code check
+    cmds:
+      - echo $'1. Ruff format\n' && uv run ruff format && echo $'{{.SEPARATOR}}'
+      - echo $'2. Ruff check\n' && uv run ruff check --fix && echo $'{{.SEPARATOR}}'
+      - echo $'3. Pylint\n' && uv run pylint src/ && echo $'{{.SEPARATOR}}'
+      - echo $'4. MyPy\n' && uv run mypy src/ && echo $'{{.SEPARATOR}}'
+      - echo $'5. Bandit\n' && uv run bandit -r src/ && echo $'{{.SEPARATOR}}'
+      - echo $'6. Ty\n' && uv run ty check/ && echo $'{{.SEPARATOR}}'
+    silent: true
+
+  # Tests de bout en bout (e2e) : pile jetable docker-compose.e2e.yml (base sur le port 5434).
+  e2e:up:
+    desc: Démarre une base PostgreSQL neuve pour les tests e2e
+    cmds:
+      # --renew-anon-volumes : sinon un conteneur recréé garde le volume anonyme de l'image postgres (base non neuve)
+      - docker compose -f docker-compose.e2e.yml up -d --wait --force-recreate --renew-anon-volumes
+
+  e2e:api:
+    desc: Lance les tests e2e de l'API (démarre le serveur sur le port 8001), écrit e2e/resultats_recette.md
+    cmds:
+      - uv run pytest e2e -v -rs --junitxml=e2e/junit.xml {{.CLI_ARGS}}
+
+  e2e:down:
+    desc: Supprime la pile e2e et ses données (la base de développement n'est pas touchée)
+    cmds:
+      - docker compose -f docker-compose.e2e.yml down -v

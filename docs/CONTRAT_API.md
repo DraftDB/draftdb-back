@@ -17,7 +17,10 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`GET /api/projets/{id_projet}`](#33-get-apiprojetsid_projet-cu-16) | CU 1.6 | participant |
 | [`POST /api/projets/{id_projet}/import`](#34-post-apiprojetsid_projetimport-cu-15) | CU 1.5 | responsable |
 | [`POST /api/projets/{id_projet}/tables`](#35-post-apiprojetsid_projettables-cu-21) | CU 2.1 | concepteur |
+| [`PATCH /api/projets/{id_projet}/tables/{id_table}`](#37-patch-apiprojetsid_projettablesid_table-cu-22) | CU 2.2 | concepteur |
 | [`DELETE /api/projets/{id_projet}/tables/{id_table}`](#36-delete-apiprojetsid_projettablesid_table-cu-23) | CU 2.3 | concepteur |
+| [`POST /api/projets/{id_projet}/relations`](#37-post-apiprojetsid_projetrelations-cu-24) | CU 2.4 | concepteur |
+| [`DELETE /api/projets/{id_projet}/relations/{id_relation}`](#38-delete-apiprojetsid_projetrelationsid_relation-suite-du-cu-24) | suite du CU 2.4 | concepteur |
 
 ---
 
@@ -53,17 +56,17 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 Quand une action destructrice demande une confirmation, la route répond **409** sans rien modifier, avec
 `{"detail": {"code": "CONFIRMATION_REQUISE", …}}`. Le front demande confirmation à l'utilisateur, puis **renvoie la même
 requête** avec le paramètre de confirmation (`confirme_remplacement` pour l'import, `confirme_suppression` pour la
-suppression d'une table). Le serveur impose cette confirmation : elle ne dépend pas du comportement du front.
+suppression d'une table ou d'une colonne, dans la requête). Le serveur impose cette confirmation : elle ne dépend pas du comportement du front.
 
 ### Codes de retour
 
 | Code | Signification |
 |---|---|
-| 200 | Succès (lecture, suppression) |
+| 200 | Succès (lecture, modification, suppression) |
 | 201 | Création faite |
 | 401 | Utilisateur non identifié |
 | 403 | L'utilisateur n'a pas le droit |
-| 404 | Projet ou table introuvable |
+| 404 | Projet, table ou colonne introuvable (sauf pour une relation : table ou colonne absente = 422) |
 | 409 | Confirmation requise : rien n'est modifié |
 | 413 | Fichier déclaré trop volumineux (import) |
 | 422 | Requête invalide ou règle de gestion violée : rien n'est créé |
@@ -535,6 +538,261 @@ Le front affiche ces liens, demande la confirmation, puis renvoie la requête av
 
 Le 403 passe avant le 404 de la table : un non-concepteur ne peut pas sonder les identifiants.
 
+### 3.7 `PATCH /api/projets/{id_projet}/tables/{id_table}` (CU 2.2)
+
+Modifie une table déjà présente dans le schéma : la renommer, ajouter, renommer, modifier ou supprimer une colonne,
+changer sa clé primaire. **Un seul changement par requête** : le serveur l'applique comme **une opération** numérotée
+(RG-16). Renommer une colonne puis changer son type sont donc deux requêtes, appliquées l'une après l'autre dans l'ordre
+d'arrivée (le projet est verrouillé pendant le calcul).
+
+**Droits** : **concepteur** du projet.
+
+**Entrée** : `id_projet` et `id_table` (chemin, 1 à 25 caractères), `X-User-Id` (en-tête), et le corps : un objet dont
+le champ **`nature`** choisit le changement. Le paramètre de requête `confirme_suppression` (booléen, `false` par
+défaut) confirme la suppression d'une colonne liée.
+
+| `nature` | Champs | Effet |
+|---|---|---|
+| `renommer_table` | `name` | Renomme la table ; son identifiant ne change pas (RG-09) |
+| `ajouter_colonne` | `field` : une colonne `DBField` complète (§ 2) | Ajoute la colonne, en dernier rang |
+| `renommer_colonne` | `id_colonne`, `name` | Renomme la colonne ; son identifiant ne change pas (RG-09) |
+| `modifier_colonne` | `id_colonne` et `champs` : un objet avec **au moins une** propriété parmi `type`, `characterMaximumLength`, `precision`, `scale`, `nullable`, `unique`, `increment`, `default`, `collation`, `comments` | Seules les propriétés envoyées changent. `type`, `nullable`, `unique`, `increment` ne peuvent pas être `null` ; les autres peuvent l'être pour être vidées |
+| `supprimer_colonne` | `id_colonne` ; la confirmation se donne par `?confirme_suppression=true` (le champ `confirme_suppression` du corps reste accepté) | Suppression logique (RG-15, P4) ; confirmation requise si la colonne est liée |
+| `changer_cle_primaire` | `ids_colonnes` : liste complète d'identifiants de colonnes, sans doublon | Ces colonnes deviennent la clé primaire, les autres ne le sont plus ; liste vide : plus de clé primaire |
+
+Un champ inconnu est refusé (422). Exemples :
+
+```json
+{ "nature": "renommer_table", "name": "clients" }
+{ "nature": "ajouter_colonne", "field": { "id": "col_tel_001", "name": "telephone", "type": { "id": "varchar" }, "characterMaximumLength": "20" } }
+{ "nature": "renommer_colonne", "id_colonne": "col_client_nom", "name": "nom_complet" }
+{ "nature": "modifier_colonne", "id_colonne": "col_client_nom", "champs": { "characterMaximumLength": "255", "default": null } }
+{ "nature": "supprimer_colonne", "id_colonne": "col_client_nom" }   // PATCH …?confirme_suppression=true pour confirmer
+{ "nature": "changer_cle_primaire", "ids_colonnes": ["col_client_id", "col_client_pays"] }
+```
+
+**Réponse 200** (vraie réponse à `renommer_table`)
+
+```json
+{
+  "table": { "id": "man_t1", "name": "demo2", "x": 0.0, "y": 0.0, "isView": false,
+             "fields": [ "…" ], "indexes": [ "…" ], "createdAt": 1796744100462 },
+  "numero_sequence": 2,
+  "avertissements": [],
+  "avertissement": null
+}
+```
+
+- `table` : la table **après** le changement, au format ChartDB, **calculée par le serveur** à partir de la base (pas de la
+  copie du navigateur). C'est la même que celle de `GET /api/projets/{id_projet}`.
+- `numero_sequence` : le numéro de l'opération inscrite (cible `table` ou `colonne`, action `modification`, état avant et
+  après).
+- `avertissements` : **liste**, vide ou non ; elle prévient, elle ne bloque pas (EX-05). `avertissement` : le **premier**
+  avertissement, ou `null` (même double forme que l'ajout, § 3.5, que lit le front). Deux alertes existent :
+
+| `code` | Quand | `id_element` |
+|---|---|---|
+| `TABLE_SANS_CLE_PRIMAIRE` | la table n'a plus de colonne clé primaire après le changement (RG-12) | la table |
+| `RELATION_INCOMPATIBLE` | le **type** d'une colonne a changé et ne correspond plus à celui de l'autre extrémité d'une clé étrangère (RG-13) | la relation |
+
+Le contrôle est **incrémental** : il ne porte que sur l'élément modifié et ses voisins directs. Les mots réservés relèvent
+de la vérification complète du schéma (CU 2.5).
+
+**Suppression d'une colonne liée : 409**, rien n'est modifié. Si la colonne est reliée à une clé étrangère (dans un sens ou
+dans l'autre) ou fait partie d'un index, et que `confirme_suppression` (paramètre de requête) n'est pas `true` :
+
+```json
+{ "detail": { "code": "CONFIRMATION_REQUISE", "cles_etrangeres": [], "index": [ { "id": "man_i1", "name": "ix" } ] } }
+```
+
+Même format que le 409 de la suppression d'une table (§ 3.6). Le front demande confirmation, puis renvoie le **même
+changement** avec `?confirme_suppression=true` dans la requête. Une colonne sans lien se supprime sans confirmation.
+
+**Comportement**
+
+- La colonne supprimée reçoit une date de suppression ; **rien n'est effacé**. Ses relations et ses index ne sont pas
+  modifiés : ils disparaissent du schéma avec elle. Un index qui porte une colonne supprimée n'est donc plus dans la
+  `table` renvoyée ni dans l'état après de l'opération (limite : `GET /api/projets/{id_projet}` le renvoie encore, § 5).
+- Le nom d'une colonne ou d'une table supprimée redevient libre ; l'identifiant d'une colonne supprimée **ne peut pas**
+  resservir (P3).
+- Renommer une table ou une colonne vers son propre nom, à la casse près, est permis.
+- Une colonne ajoutée prend le rang suivant le dernier de la table.
+- Tout est « tout ou rien » : une erreur annule le changement, le numéro de séquence et l'opération.
+
+**Erreurs** (dans cet ordre : 401, 404 projet, 403, 422 forme, 404 table ou colonne, 422 règles, 409)
+
+| Code | Cas |
+|---|---|
+| 401 | Utilisateur non identifié |
+| 404 | Projet introuvable |
+| 403 | N'est pas concepteur du projet (même avec un corps invalide) |
+| 422 | Forme du changement : `nature` absente ou inconnue (un ancien corps avec `action` est donc refusé), champ obligatoire absent ou inconnu, nom invalide (RG-10), `modifier_colonne` sans `champs`, avec `champs` vide ou avec `type`, `nullable`, `unique` ou `increment` à `null`, doublon dans `ids_colonnes`, `confirme_suppression` qui n'est pas un booléen, `id_table` de plus de 25 caractères. `detail` est une **liste** |
+| 404 | Table introuvable dans ce projet (inconnue, **supprimée**, d'un autre projet, ou identifiant d'une colonne) : `"Table introuvable dans ce projet."` |
+| 404 | Colonne introuvable dans cette table (inconnue, **supprimée**, d'une autre table) : `"Colonne introuvable dans cette table."` |
+| 422 | **Nom déjà pris** par une autre table active du projet (schéma SQL compris) ou une autre colonne active de la table, sans tenir compte de la casse (RG-10) |
+| 422 | **Type non admis** pour le dialecte du projet, à l'ajout ou à la modification d'une colonne (RG-11) |
+| 422 | **Clé primaire nullable** (RG-12) : colonne ajoutée `primaryKey` et `nullable`, colonne de la clé primaire rendue nullable, ou colonne nullable placée dans `ids_colonnes` |
+| 422 | **Identifiant de colonne déjà utilisé** à l'ajout (P3) |
+| 422 | Valeur refusée par la base (caractère NUL) : tout est annulé |
+| 409 | Suppression d'une colonne liée, sans confirmation |
+
+Le 403 passe avant la validation du corps et avant le 404 : un non-concepteur ne peut pas sonder les identifiants.
+
+---
+
+### 3.7 `POST /api/projets/{id_projet}/relations` (CU 2.4)
+
+Relie deux colonnes par une **clé étrangère** (une relation, au format ChartDB `DBRelationship`). Le serveur relit les
+deux tables et les deux colonnes dans la base, sous le verrou du projet (type, clé primaire, unicité : il ne se fie pas à ce
+que dit le navigateur, P2), applique RG-13, attribue le numéro de séquence suivant et inscrit l'opération d'ajout.
+
+**Droits** : **concepteur** du projet.
+
+**Entrée** : `id_projet` (chemin), `X-User-Id` (en-tête), et le corps : un objet `DBRelationship` (voir § 2), **tous les champs obligatoires**.
+
+| Champ | Règle |
+|---|---|
+| `id` | identifiant ChartDB de la relation, 25 caractères au plus, jamais régénéré (P3) |
+| `name` | **obligatoire** ; règles de nommage (RG-10) ; unique dans le projet, sans tenir compte de la casse. ChartDB propose `<table>_<colonne>_fk` : l'éditeur le transmet |
+| `sourceTableId`, `sourceFieldId` | table et colonne qui **portent la clé étrangère** |
+| `targetTableId`, `targetFieldId` | table et colonne **référencées** (clé primaire ou unique) |
+| `sourceCardinality`, `targetCardinality` | `"one"` ou `"many"` |
+
+**Sens de la relation.** Pour le serveur, la **source** est la colonne qui porte la clé étrangère (côté `many`) et la **cible**
+la colonne référencée, clé primaire ou unique (RG-13). ChartDB décide du côté de la clé étrangère par les cardinalités ;
+**c'est l'éditeur qui retourne la relation avant l'envoi** (tables, colonnes et cardinalités changent de côté ensemble) quand la
+clé étrangère est sur la cible. Le serveur n'inverse **rien** : RG-13 s'applique à la cible reçue. `many → many` n'a pas de côté
+(pas de clé étrangère) : elle part telle quelle.
+
+```json
+{
+  "id": "rel_cmd_client_01", "name": "commande_client_id_fk",
+  "sourceTableId": "tbl_cmd_001", "sourceFieldId": "col_cmd_client",
+  "targetTableId": "tbl_client_001", "targetFieldId": "col_client_id",
+  "sourceCardinality": "many", "targetCardinality": "one"
+}
+```
+
+**Réponse 201**
+
+```json
+{
+  "relation": { "id": "rel_cmd_client_01", "name": "commande_client_id_fk",
+                "sourceTableId": "tbl_cmd_001", "targetTableId": "tbl_client_001",
+                "sourceFieldId": "col_cmd_client", "targetFieldId": "col_client_id",
+                "sourceCardinality": "many", "targetCardinality": "one" },
+  "numero_sequence": 3,
+  "avertissements": []
+}
+```
+
+- `relation` : la relation **telle qu'enregistrée** (P1).
+- `numero_sequence` : le numéro de l'opération d'ajout (RG-16).
+- `avertissements` : **toujours présent**, liste vide si rien à signaler. La relation est créée **dans tous les cas** ci-dessous.
+
+| Code | Cas |
+|---|---|
+| `TYPE_INCOMPATIBLE` | types des deux colonnes incompatibles (RG-13) : le message dit que la clé étrangère **ne fonctionnera pas** dans le script SQL |
+| `TYPE_DIFFERENT` | types différents mais compatibles (`integer` et `bigint`) |
+| `RELATION_EN_DOUBLE` | une relation relie déjà les deux mêmes colonnes, dans le même sens |
+| `RELATION_REFLEXIVE` | table source = table cible, avec deux colonnes différentes (hiérarchie) |
+
+```json
+{ "code": "TYPE_INCOMPATIBLE", "id_element": "rel_cmd_ref_02",
+  "message": "Les types de commande.reference ('varchar') et de client.id ('integer') sont incompatibles : la clé étrangère ne fonctionnera pas dans le script SQL (RG-13)." }
+```
+
+**Compatibilité de types (proposition, à valider).** Le dossier ne la définit pas. Deux types sont **compatibles** s'ils sont de
+la même famille : entiers (`int`, `integer`, `smallint`, `bigint`, `tinyint`, `mediumint`, `serial`…), décimaux (`decimal`,
+`numeric`, `money`), flottants (`float`, `double`, `real`…), textes (`char`, `varchar`, `text`…), binaires, dates et heures
+(`timestamp`, `timestamptz`, `datetime`), booléens. Tout autre type (`uuid`, `date`, `json`, type personnalisé…) n'est compatible
+qu'avec lui-même. Les tailles ne sont pas comparées. La table est dans `app/schemas/regles.py` (`FAMILLES_TYPES`).
+
+**Écrit en base** (une seule transaction) : une ligne `relation`, `projet.numero_sequence` incrémenté, une opération `ajout`
+(cible `relation`, `donnees_apres` = la relation au format ChartDB). Aucun événement du journal d'activité.
+
+**Erreurs** (dans cet ordre : 401, 404, 403, 422)
+
+| Code | Cas |
+|---|---|
+| 401 | Utilisateur non identifié |
+| 404 | Projet introuvable |
+| 403 | Ne participe pas au projet, ou n'est pas concepteur (`"Seul un concepteur du projet peut modifier le schéma."`) |
+| 422 | **Corps invalide** (`detail` en liste) : champ obligatoire absent, dont `name` ; cardinalité autre que `one` ou `many` ; identifiant de plus de 25 caractères ; nom contraire aux règles de nommage |
+| 422 | **Table ou colonne introuvable** : inconnue, d'un autre projet ou supprimée (RG-15) : `"Table source introuvable dans ce projet, ou supprimée : 'x' (RG-15)."` |
+| 422 | **Colonne hors de sa table** : `"La colonne source 'c' n'appartient pas à la table indiquée 't'."` |
+| 422 | **Identifiant déjà utilisé** (P3) : `"Identifiant ChartDB déjà utilisé : 'r' (P3)."` L'identifiant est une clé primaire **globale** (tous projets) ; il n'y a pas de restauration pour une relation |
+| 422 | **Source = cible** (RG-13) : `"La relation 'r' relie une colonne à elle-même (RG-13)."` |
+| 422 | **Cible ni clé primaire ni unique** (RG-13) : `"La colonne cible 'nom' n'est ni clé primaire ni unique (RG-13)."` |
+| 422 | **Cible d'une clé primaire composite** (RG-13) : `"La colonne cible 'a' fait partie d'une clé primaire composite : elle n'est pas unique à elle seule (RG-13, cible non unique)."` |
+| 422 | **Nom déjà utilisé** dans le projet, sans tenir compte de la casse (RG-10) |
+| 422 | Valeur refusée par la base (caractère NUL) : la transaction est annulée |
+
+Exemple de 422 : `{ "detail": "La colonne cible 'nom' n'est ni clé primaire ni unique (RG-13)." }`
+
+**Comportement**
+
+- La cible est acceptée si sa colonne est **unique** (`unique: true`) ou **clé primaire simple**. Une colonne d'une clé primaire
+  **composite** est refusée : elle n'est pas unique à elle seule. Un index unique sur une seule colonne n'est **pas** pris en
+  compte (seul l'indicateur `unique` de la colonne compte).
+- Le **nom** d'une relation masquée par la suppression logique de sa table ou de sa colonne reste **réservé** : elle réapparaît
+  si la table est restaurée (RG-09).
+- Le 403 passe **avant** la validation du corps : un non-concepteur reçoit 403 même si sa relation est mal formée.
+- Au rechargement (`GET /api/projets/{id}`), la relation revient **dans le sens du serveur** (clé étrangère en source).
+- Le contrôle de la prise de main (RG-29, CU 2.6) n'existe pas encore.
+
+---
+
+### 3.8 `DELETE /api/projets/{id_projet}/relations/{id_relation}` (suite du CU 2.4)
+
+Retire une relation (clé étrangère) du schéma du projet. **Un seul appel, sans confirmation** : rien ne dépend d'une
+relation. Le dossier ne décrit pas ce cas : les choix ci-dessous sont **à valider** (voir le [§ 5](#5-écarts-et-choix-par-rapport-au-dossier)).
+
+**Droits** : **concepteur** du projet.
+
+**Entrée** : aucun corps.
+
+| Paramètre | Où | Obligatoire | Règle |
+|---|---|---|---|
+| `id_projet` | chemin | oui | UUID |
+| `id_relation` | chemin | oui | identifiant ChartDB de la relation, 1 à 25 caractères |
+| `X-User-Id` | en-tête | oui | |
+
+**Réponse 200**
+
+```json
+{ "id_relation": "rel_cmd_client_01", "numero_sequence": 4 }
+```
+
+- `numero_sequence` : le numéro de l'opération de suppression (RG-16).
+
+**Écrit en base** (une seule transaction) : la ligne `relation` est **retirée**, `projet.numero_sequence` est incrémenté,
+une opération `suppression` est inscrite (cible `relation`, `id_entite` = l'identifiant, `donnees_avant` = la relation au
+format ChartDB, mêmes champs que le `donnees_apres` de l'ajout). Aucun événement du journal d'activité.
+
+**Erreurs** (dans cet ordre : 401, 404 projet, 403, 422, 404 relation)
+
+| Code | Cas |
+|---|---|
+| 401 | Utilisateur non identifié |
+| 404 | Projet introuvable |
+| 403 | Ne participe pas au projet, ou n'est pas concepteur (`"Seul un concepteur du projet peut modifier le schéma."`) |
+| 422 | `id_relation` de plus de 25 caractères (`detail` en liste) |
+| 404 | **Relation introuvable dans ce projet** : inconnue, **déjà supprimée**, d'un autre projet, ou masquée par la suppression logique de sa table ou de l'une de ses colonnes (RG-15) : `{"detail": "Relation introuvable dans ce projet."}` |
+
+Le 404 de la relation porte un **motif métier** : le front le distingue du 404 par défaut de FastAPI
+(`{"detail": "Not Found"}`, route absente). Le 403 passe avant le 404 : un non-concepteur ne peut pas sonder les identifiants.
+
+**Comportement**
+
+- La relation disparaît de `GET /api/projets/{id_projet}`.
+- Son **nom** redevient libre (RG-10) : une nouvelle relation peut le prendre, quelle que soit la casse.
+- Son **identifiant** redevient libre aussi : **annuler la suppression** dans l'éditeur, c'est renvoyer la même relation
+  par `POST …/relations` (201, nouvelle opération d'ajout).
+- Une relation **masquée** par la suppression de sa table n'est pas supprimable (404) : elle réapparaît si la table est
+  restaurée (RG-09), et son nom reste réservé.
+- Le contrôle de la prise de main (RG-29, CU 2.6) n'existe pas encore.
+
 ---
 
 ## 4. Ordre des contrôles, route par route
@@ -545,7 +803,10 @@ Le 403 passe avant le 404 de la table : un non-concepteur ne peut pas sonder les
 | `GET /api/projets/{id}` | 401 → 404 → 403 |
 | `POST …/import` | 401 → 422 (corps) → 404 → 403 → 413 → 409 → écriture (422 si la base refuse) |
 | `POST …/tables` | 401 → 404 → 403 → 422 (corps) → 422 (nom, types, identifiants) → écriture (ajout ou restauration) |
+| `PATCH …/tables/{id_table}` | 401 → 404 → 403 → 422 (forme du changement) → 404 (table) → 404 (colonne) → 422 (RG-10, RG-11, RG-12, P3) → 409 → écriture |
 | `DELETE …/tables/{id_table}` | 401 → 404 → 403 → 422 (paramètres) → 404 (table) → 409 → écriture |
+| `POST …/relations` | 401 → 404 → 403 → 422 (corps) → 422 (éléments trouvés et actifs, identifiant libre, source ≠ cible, cible unique, nom libre) → avertissements → écriture |
+| `DELETE …/relations/{id_relation}` | 401 → 404 → 403 → 422 (paramètre) → 404 (relation) → écriture |
 
 ---
 
@@ -566,8 +827,23 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | RG-11 | Types de colonnes limités aux listes de ChartDB v1.20.1 selon le dialecte du projet (CU 2.1 étape 3) : 422 à l'ajout, avertissement à l'import |
 | RG-09 et P3 | Un identifiant supprimé peut resservir pour **restaurer** sa table dans le même projet (annuler une suppression) ; les autres cas restent refusés |
 | Version à l'import | Aucune (dossier, § 4.2.5) : `import_dump.id_version_produite` reste vide |
-| Prise de main (RG-29) | Non contrôlée (CU 2.6) |
+| Prise de main (RG-29) | Non contrôlée (CU 2.6), pour l'ajout et la suppression de table comme pour la relation |
+| Sens d'une relation (CU 2.4) | Source = colonne qui porte la clé étrangère (côté many), cible = colonne référencée. L'éditeur retourne la relation si besoin, le serveur n'inverse rien |
+| Compatibilité de types (RG-13) | Non définie par le dossier : familles de types (`FAMILLES_TYPES`), avertissement `TYPE_INCOMPATIBLE` ou `TYPE_DIFFERENT`, jamais de refus. Nom `TYPE_DIFFERENT` proposé |
+| Identifiant de relation (P3) | La fiche dit « déjà utilisé dans le projet » ; la clé primaire de `relation` est globale, le refus l'est donc aussi. Pas de restauration |
+| Nom d'une relation (RG-10) | Unique par projet sans tenir compte de la casse ; une relation masquée par la suppression de sa table réserve son nom |
+| Cible d'une relation | `unique` de la colonne ou clé primaire simple ; une clé primaire composite et un index unique mono-colonne ne comptent pas |
+| Modification d'une relation | Pas de contrat écrit : non réalisée |
+| Suppression d'une relation | Le dossier ne la décrit pas (seul le § 3 cite l'action `suppression` d'une opération et l'appel `deleteRelationship` de ChartDB). Choix à valider : un seul appel sans confirmation ; la ligne `relation` est **retirée** (la table `relation` n'a pas de date de suppression et P4 ne vise que les tables et les colonnes), l'état avant reste dans l'opération ; nom et identifiant redeviennent libres (annuler = renvoyer la relation par `POST`) ; 404 pour une relation masquée par la suppression de sa table |
 | Relations et index à la suppression d'une table | Non traités, ils disparaissent du schéma avec leur table (dossier, § 4.5.11) |
+| Forme du PATCH (CU 2.2) | Un changement par requête, nature dans `nature`, propriétés d'une colonne dans `champs`, clé primaire dans `ids_colonnes` : **format du front** (`table-changes.ts`), aligné sur lui ; l'alternative (envoyer la table entière et calculer la différence) n'est pas retenue |
+| 404 pour la colonne (CU 2.2) | Comme le 404 de la table en CU 2.3 : une autre personne a pu la supprimer entre-temps. À confirmer |
+| `avertissement(s)` de `PATCH` | `avertissements` (liste) **et** `avertissement` (premier ou `null`), comme l'ajout, pour le front. Le calcul est produit dès ce cas (le dossier § 4.2.11 et § 5.6.3 le place plus tard) : à confirmer |
+| Confirmation d'une suppression de colonne | En **paramètre de requête** (`?confirme_suppression=true`), comme la suppression d'une table et comme l'envoie le front ; le champ du corps reste accepté par compatibilité |
+| Index d'une colonne supprimée | Aucune ligne modifiée (document CU 2.2). La table renvoyée par `PATCH` et l'opération l'omettent, mais `GET /api/projets/{id}` et le 409 de CU 2.3 le montrent encore avec un `fieldIds` amputé : leurs fonctions n'ont pas été modifiées |
+| Clé primaire (CU 2.2) | Seul l'indicateur des colonnes change ; l'ordre de `ids_colonnes` n'est pas conservé et les index `isPrimaryKey` ne sont pas touchés |
+| Colonne supprimée | Son identifiant ne peut pas resservir (P3) : pas de restauration d'une colonne seule |
+| Prise de main (RG-29) | Non contrôlée pour `PATCH` non plus (CU 2.6) |
 
 ---
 
@@ -578,8 +854,13 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **Annuler une suppression** : renvoyer la table supprimée telle quelle par `POST …/tables` ; la réponse a `restauree: true`.
 - **Proposer les types** de la liste admise pour le dialecte du projet (l'éditeur ChartDB le fait déjà) : un autre type donne un 422.
 - **Gérer le 409** des deux routes de confirmation : afficher, demander, renvoyer avec le paramètre de confirmation.
+- **Supprimer une relation** : `DELETE …/relations/{id_relation}`, sans corps ni confirmation. Un 404 avec `detail` = `"Relation introuvable dans ce projet."` veut dire qu'elle n'existe déjà plus côté serveur : la retirer de l'éditeur sans message. Pour annuler, renvoyer la même relation par `POST …/relations`.
+- **Relier deux tables** : envoyer la relation **dans le sens du serveur** (source = colonne qui porte la clé étrangère, cible = colonne référencée) ; retourner côté éditeur si besoin. Transmettre `name` (obligatoire, défaut ChartDB `<table>_<colonne>_fk`). Afficher `avertissements` et le motif d'un 422 (`detail`). La relation n'apparaît qu'après le 201.
 - **Un 422 de validation** a un `detail` en **liste** (champ par champ) ; un 422 métier a un `detail` en **texte**.
 - **Le front génère les identifiants ChartDB** : un identifiant déjà utilisé donne un 422, sauf pour restaurer une table supprimée du même projet.
 - **L'ordre des colonnes** dans `fields` devient leur rang ; il est conservé à l'ouverture du projet.
-- **Pas de temps réel** pour l'instant : un ajout ou une suppression n'est pas poussé aux autres participants.
+- **Un changement par `PATCH`** : plusieurs propriétés à modifier, plusieurs requêtes ; la réponse donne la table à jour, à afficher telle quelle.
+- **Supprimer une colonne** : envoyer `supprimer_colonne` ; sur un 409, afficher les liens, demander, puis renvoyer avec `?confirme_suppression=true` (dans la requête).
+- **`avertissements` de `PATCH` est une liste** (vide ou non), `avertissement` son premier élément ou `null` : table sans clé primaire, relation incompatible.
+- **Pas de temps réel** pour l'instant : un ajout, une modification ou une suppression n'est pas poussé aux autres participants.
 - **Un dump n'est jamais envoyé** : seul le diagramme, le nom, le dialecte et la taille du fichier, et le rapport.

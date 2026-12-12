@@ -3,3 +3,15 @@
 __pycache__/
 *.pyc
 .venv/
+.coverage
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+# Fichiers produits par les tests e2e
+e2e/resultats_recette.md
+e2e/junit.xml
+e2e/serveur.log
+# Fichier local de test du front (non partagé)
+docker-compose.e2e.local.yml
+
+

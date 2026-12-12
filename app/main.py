@@ -1,11 +1,11 @@
 from fastapi import APIRouter, FastAPI
 
 from app.config import API_PREFIX
-from app.routers import health, imports, ouverture, projets, tables
+from app.routers import health, imports, ouverture, projets, relations, tables, versions
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(
+    application = FastAPI(
         title="DraftDB API",
         version="0.1.0",
         docs_url=f"{API_PREFIX}/docs",
@@ -21,9 +21,11 @@ def create_app() -> FastAPI:
     api.include_router(imports.router)
     api.include_router(ouverture.router)
     api.include_router(projets.router)
+    api.include_router(relations.router)
     api.include_router(tables.router)
-    app.include_router(api)
-    return app
+    api.include_router(versions.router)
+    application.include_router(api)
+    return application
 
 
 app = create_app()
