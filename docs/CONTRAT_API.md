@@ -20,6 +20,7 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`PATCH /api/projets/{id_projet}/tables/{id_table}`](#37-patch-apiprojetsid_projettablesid_table-cu-22) | CU 2.2 | concepteur |
 | [`DELETE /api/projets/{id_projet}/tables/{id_table}`](#36-delete-apiprojetsid_projettablesid_table-cu-23) | CU 2.3 | concepteur |
 | [`POST /api/projets/{id_projet}/relations`](#37-post-apiprojetsid_projetrelations-cu-24) | CU 2.4 | concepteur |
+| [`DELETE /api/projets/{id_projet}/relations/{id_relation}`](#38-delete-apiprojetsid_projetrelationsid_relation-suite-du-cu-24) | suite du CU 2.4 | concepteur |
 
 ---
 
@@ -742,6 +743,58 @@ Exemple de 422 : `{ "detail": "La colonne cible 'nom' n'est ni clé primaire ni 
 
 ---
 
+### 3.8 `DELETE /api/projets/{id_projet}/relations/{id_relation}` (suite du CU 2.4)
+
+Retire une relation (clé étrangère) du schéma du projet. **Un seul appel, sans confirmation** : rien ne dépend d'une
+relation. Le dossier ne décrit pas ce cas : les choix ci-dessous sont **à valider** (voir le [§ 5](#5-écarts-et-choix-par-rapport-au-dossier)).
+
+**Droits** : **concepteur** du projet.
+
+**Entrée** : aucun corps.
+
+| Paramètre | Où | Obligatoire | Règle |
+|---|---|---|---|
+| `id_projet` | chemin | oui | UUID |
+| `id_relation` | chemin | oui | identifiant ChartDB de la relation, 1 à 25 caractères |
+| `X-User-Id` | en-tête | oui | |
+
+**Réponse 200**
+
+```json
+{ "id_relation": "rel_cmd_client_01", "numero_sequence": 4 }
+```
+
+- `numero_sequence` : le numéro de l'opération de suppression (RG-16).
+
+**Écrit en base** (une seule transaction) : la ligne `relation` est **retirée**, `projet.numero_sequence` est incrémenté,
+une opération `suppression` est inscrite (cible `relation`, `id_entite` = l'identifiant, `donnees_avant` = la relation au
+format ChartDB, mêmes champs que le `donnees_apres` de l'ajout). Aucun événement du journal d'activité.
+
+**Erreurs** (dans cet ordre : 401, 404 projet, 403, 422, 404 relation)
+
+| Code | Cas |
+|---|---|
+| 401 | Utilisateur non identifié |
+| 404 | Projet introuvable |
+| 403 | Ne participe pas au projet, ou n'est pas concepteur (`"Seul un concepteur du projet peut modifier le schéma."`) |
+| 422 | `id_relation` de plus de 25 caractères (`detail` en liste) |
+| 404 | **Relation introuvable dans ce projet** : inconnue, **déjà supprimée**, d'un autre projet, ou masquée par la suppression logique de sa table ou de l'une de ses colonnes (RG-15) : `{"detail": "Relation introuvable dans ce projet."}` |
+
+Le 404 de la relation porte un **motif métier** : le front le distingue du 404 par défaut de FastAPI
+(`{"detail": "Not Found"}`, route absente). Le 403 passe avant le 404 : un non-concepteur ne peut pas sonder les identifiants.
+
+**Comportement**
+
+- La relation disparaît de `GET /api/projets/{id_projet}`.
+- Son **nom** redevient libre (RG-10) : une nouvelle relation peut le prendre, quelle que soit la casse.
+- Son **identifiant** redevient libre aussi : **annuler la suppression** dans l'éditeur, c'est renvoyer la même relation
+  par `POST …/relations` (201, nouvelle opération d'ajout).
+- Une relation **masquée** par la suppression de sa table n'est pas supprimable (404) : elle réapparaît si la table est
+  restaurée (RG-09), et son nom reste réservé.
+- Le contrôle de la prise de main (RG-29, CU 2.6) n'existe pas encore.
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -753,6 +806,7 @@ Exemple de 422 : `{ "detail": "La colonne cible 'nom' n'est ni clé primaire ni 
 | `PATCH …/tables/{id_table}` | 401 → 404 → 403 → 422 (forme du changement) → 404 (table) → 404 (colonne) → 422 (RG-10, RG-11, RG-12, P3) → 409 → écriture |
 | `DELETE …/tables/{id_table}` | 401 → 404 → 403 → 422 (paramètres) → 404 (table) → 409 → écriture |
 | `POST …/relations` | 401 → 404 → 403 → 422 (corps) → 422 (éléments trouvés et actifs, identifiant libre, source ≠ cible, cible unique, nom libre) → avertissements → écriture |
+| `DELETE …/relations/{id_relation}` | 401 → 404 → 403 → 422 (paramètre) → 404 (relation) → écriture |
 
 ---
 
@@ -779,7 +833,8 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Identifiant de relation (P3) | La fiche dit « déjà utilisé dans le projet » ; la clé primaire de `relation` est globale, le refus l'est donc aussi. Pas de restauration |
 | Nom d'une relation (RG-10) | Unique par projet sans tenir compte de la casse ; une relation masquée par la suppression de sa table réserve son nom |
 | Cible d'une relation | `unique` de la colonne ou clé primaire simple ; une clé primaire composite et un index unique mono-colonne ne comptent pas |
-| Modification et suppression d'une relation | Pas de contrat écrit : non réalisées |
+| Modification d'une relation | Pas de contrat écrit : non réalisée |
+| Suppression d'une relation | Le dossier ne la décrit pas (seul le § 3 cite l'action `suppression` d'une opération et l'appel `deleteRelationship` de ChartDB). Choix à valider : un seul appel sans confirmation ; la ligne `relation` est **retirée** (la table `relation` n'a pas de date de suppression et P4 ne vise que les tables et les colonnes), l'état avant reste dans l'opération ; nom et identifiant redeviennent libres (annuler = renvoyer la relation par `POST`) ; 404 pour une relation masquée par la suppression de sa table |
 | Relations et index à la suppression d'une table | Non traités, ils disparaissent du schéma avec leur table (dossier, § 4.5.11) |
 | Forme du PATCH (CU 2.2) | Un changement par requête, nature dans `nature`, propriétés d'une colonne dans `champs`, clé primaire dans `ids_colonnes` : **format du front** (`table-changes.ts`), aligné sur lui ; l'alternative (envoyer la table entière et calculer la différence) n'est pas retenue |
 | 404 pour la colonne (CU 2.2) | Comme le 404 de la table en CU 2.3 : une autre personne a pu la supprimer entre-temps. À confirmer |
@@ -799,6 +854,7 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **Annuler une suppression** : renvoyer la table supprimée telle quelle par `POST …/tables` ; la réponse a `restauree: true`.
 - **Proposer les types** de la liste admise pour le dialecte du projet (l'éditeur ChartDB le fait déjà) : un autre type donne un 422.
 - **Gérer le 409** des deux routes de confirmation : afficher, demander, renvoyer avec le paramètre de confirmation.
+- **Supprimer une relation** : `DELETE …/relations/{id_relation}`, sans corps ni confirmation. Un 404 avec `detail` = `"Relation introuvable dans ce projet."` veut dire qu'elle n'existe déjà plus côté serveur : la retirer de l'éditeur sans message. Pour annuler, renvoyer la même relation par `POST …/relations`.
 - **Relier deux tables** : envoyer la relation **dans le sens du serveur** (source = colonne qui porte la clé étrangère, cible = colonne référencée) ; retourner côté éditeur si besoin. Transmettre `name` (obligatoire, défaut ChartDB `<table>_<colonne>_fk`). Afficher `avertissements` et le motif d'un 422 (`detail`). La relation n'apparaît qu'après le 201.
 - **Un 422 de validation** a un `detail` en **liste** (champ par champ) ; un 422 métier a un `detail` en **texte**.
 - **Le front génère les identifiants ChartDB** : un identifiant déjà utilisé donne un 422, sauf pour restaurer une table supprimée du même projet.

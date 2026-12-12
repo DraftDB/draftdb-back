@@ -1,10 +1,12 @@
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Path
 
 from app.database import DBSession
 from app.routers.tables import GetProjetModifiable
-from app.schemas.relations import RelationAjout, RelationAjoutee
+from app.schemas.relations import RelationAjout, RelationAjoutee, RelationSupprimee
 from app.security import CurrentUser
-from app.services.relations import ajouter_relation
+from app.services.relations import ajouter_relation, supprimer_relation
 
 router = APIRouter(tags=["Relations"])
 
@@ -36,5 +38,30 @@ def ajouter(
     sont acceptés (201) avec un avertissement.
     """
     resultat = ajouter_relation(db, projet, id_utilisateur, relation)
+    db.commit()  # un seul commit, ici (dossier, § 5.1.1) : jamais dans le service
+    return resultat
+
+
+@router.delete(
+    "/projets/{id_projet}/relations/{id_relation}",  # ruff: ignore[fast-api-unused-path-parameter]
+    summary="Supprimer une relation (suite du CU 2.4)",
+    responses={
+        401: {"description": "Utilisateur non identifié"},
+        403: {"description": "Ne participe pas au projet, ou n'est pas concepteur"},
+        404: {
+            "description": "Projet introuvable, ou relation introuvable dans ce projet : inconnue, déjà supprimée, "
+            "d'un autre projet ou masquée par la suppression de sa table ou de sa colonne (RG-15)",
+        },
+        422: {"description": "Identifiant de relation de plus de 25 caractères"},
+    },
+)
+def supprimer(
+    projet: GetProjetModifiable,
+    id_relation: Annotated[str, Path(min_length=1, max_length=25, description="Identifiant ChartDB de la relation")],
+    db: DBSession,
+    id_utilisateur: CurrentUser,
+) -> RelationSupprimee:
+    """Retire la relation du schéma, en un seul appel (pas de confirmation), et inscrit l'opération de suppression."""
+    resultat = supprimer_relation(db, projet, id_utilisateur, id_relation)
     db.commit()  # un seul commit, ici (dossier, § 5.1.1) : jamais dans le service
     return resultat
