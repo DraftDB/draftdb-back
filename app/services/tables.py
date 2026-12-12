@@ -3,8 +3,7 @@
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import bindparam, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import text
 from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -13,8 +12,9 @@ from app.schemas.chartdb import Diagramme
 from app.schemas.projets import ProjetOuvertComplet
 from app.schemas.tables import TableAjout, TableSupprimee
 from app.schemas.types_colonnes import noms_types_personnalises, types_admis, types_inconnus
+from app.services.ecritures import inscrire_operation, refuser_ecriture
 from app.services.importer import LignesSchema, construire_lignes
-from app.services.lecture import reconstituer_diagramme
+from app.services.lecture import lire, reconstituer_diagramme, relations_visibles
 
 _INSERER_ELEMENT = "INSERT INTO element_schema (id_element, nature, id_projet) VALUES (:id, :nature, :projet)"
 _INSERER_COLONNE = """INSERT INTO colonne (id_element, nom, rang, type_donnee, taille, precision_num, echelle, nullable,
@@ -230,30 +230,10 @@ def ajouter_table(db: Session, projet: ProjetOuvertComplet, id_utilisateur: UUID
         else:
             _inserer(db, lignes)
 
-        db.execute(
-            text("UPDATE projet SET numero_sequence = :seq WHERE id_projet = :p"),
-            {"seq": numero_sequence, "p": id_projet},
-        )
-        db.execute(
-            text("""INSERT INTO
-                    operation (numero_sequence, cible, action, id_entite, donnees_apres, id_projet, id_auteur)
-                    VALUES (:seq, 'table', 'ajout', :id_entite, :apres, :p, :u)""").bindparams(
-                bindparam("apres", type_=JSONB),
-            ),
-            {"seq": numero_sequence, "id_entite": table.id, "apres": enregistree, "p": id_projet, "u": id_utilisateur},
-        )
-    except (IntegrityError, DataError) as erreur:
-        db.rollback()
-        if isinstance(erreur, DataError):  # valeur refusée par PostgreSQL, par exemple un caractère NUL
-            raise HTTPException(
-                status_code=422,
-                detail="Table refusée : une valeur n'est pas acceptée par la base (caractère NUL, par exemple).",
-            ) from erreur
-        contrainte = getattr(getattr(erreur.orig, "diag", None), "constraint_name", None)
-        raise HTTPException(
-            status_code=422,
-            detail=f"Table refusée : identifiant déjà utilisé ou contrainte du schéma violée ({contrainte}).",
-        ) from erreur
+        operation = {"cible": "table", "action": "ajout", "id_entite": table.id, "apres": enregistree}
+        inscrire_operation(db, id_projet, id_utilisateur, numero_sequence, operation)
+    except (IntegrityError, DataError) as erreur:  # valeur refusée par PostgreSQL (NUL) ou contrainte violée
+        refuser_ecriture(db, erreur, "Table refusée", "identifiant déjà utilisé ou contrainte du schéma violée")
 
     return TableAjoutee(
         table=enregistree,
@@ -281,44 +261,36 @@ def _table_active(db: Session, id_projet: UUID, id_table: str) -> bool:
         return False
 
 
-def _liens_de_la_table(db: Session, id_table: str) -> dict:
+def _liens_de_la_table(db: Session, id_table: str, id_colonne: str | None = None) -> dict:
     """Clés étrangères et index qui touchent la table (objet métier « Liens de la table », dossier § 4.5.2).
 
-    Les clés étrangères comptent dans les deux sens (la table est la source ou la cible). Une relation dont
-    l'autre extrémité est déjà supprimée n'apparaît plus dans le schéma : elle n'est pas listée.
+    Avec `id_colonne`, seulement ceux qui touchent cette colonne de la table (409 de la suppression d'une
+    colonne, CU 2.2).
+    Les clés étrangères comptent dans les deux sens (la table ou la colonne est la source ou la cible). Une relation
+    dont l'autre extrémité est déjà supprimée n'apparaît plus dans le schéma : elle n'est pas listée.
     Les objets reprennent les noms de ChartDB (P1).
     """
     relations = (
-        db
-        .execute(
-            text("""SELECT r.id_relation, r.nom, cs.id_table AS table_source, cc.id_table AS table_cible,
-                       r.id_colonne_source, r.id_colonne_cible
-                FROM relation r
-                JOIN colonne cs ON cs.id_element = r.id_colonne_source
-                JOIN colonne cc ON cc.id_element = r.id_colonne_cible
-                JOIN element_schema es ON es.id_element = r.id_colonne_source
-                JOIN element_schema ec ON ec.id_element = r.id_colonne_cible
-                WHERE es.date_suppression IS NULL AND ec.date_suppression IS NULL
-                  AND (cs.id_table = :t OR cc.id_table = :t)
-                ORDER BY r.id_relation"""),
-            {"t": id_table},
-        )
-        .mappings()
-        .all()
+        relations_visibles(db, id_table=id_table)
+        if id_colonne is None
+        else relations_visibles(db, id_colonnes=[id_colonne])
     )
-    index = (
-        db
-        .execute(text("SELECT id_index, nom FROM index_schema WHERE id_table = :t ORDER BY id_index"), {"t": id_table})
-        .mappings()
-        .all()
+    index = lire(
+        db,
+        """SELECT i.id_index, i.nom FROM index_schema i
+           WHERE i.id_table = :t
+             AND (CAST(:c AS VARCHAR) IS NULL
+                  OR EXISTS (SELECT 1 FROM colonne_index ci WHERE ci.id_index = i.id_index AND ci.id_colonne = :c))
+           ORDER BY i.id_index""",
+        {"t": id_table, "c": id_colonne},
     )
     return {
         "cles_etrangeres": [
             {
                 "id": r["id_relation"],
                 "name": r["nom"],
-                "sourceTableId": r["table_source"],
-                "targetTableId": r["table_cible"],
+                "sourceTableId": r["id_table_source"],
+                "targetTableId": r["id_table_cible"],
                 "sourceFieldId": r["id_colonne_source"],
                 "targetFieldId": r["id_colonne_cible"],
             }
@@ -365,18 +337,8 @@ def supprimer_table(
                       AND (id_element = :t OR id_element IN (SELECT id_element FROM colonne WHERE id_table = :t))"""),
             {"t": id_table},
         )
-        db.execute(
-            text("UPDATE projet SET numero_sequence = :seq WHERE id_projet = :p"),
-            {"seq": numero_sequence, "p": id_projet},
-        )
-        db.execute(
-            text("""INSERT INTO
-                    operation (numero_sequence, cible, action, id_entite, donnees_avant, id_projet, id_auteur)
-                    VALUES (:seq, 'table', 'suppression', :id_entite, :avant, :p, :u)""").bindparams(
-                bindparam("avant", type_=JSONB),
-            ),
-            {"seq": numero_sequence, "id_entite": id_table, "avant": avant, "p": id_projet, "u": id_utilisateur},
-        )
+        operation = {"cible": "table", "action": "suppression", "id_entite": id_table, "avant": avant}
+        inscrire_operation(db, id_projet, id_utilisateur, numero_sequence, operation)
     except SQLAlchemyError:  # échec technique : tout est annulé, l'état précédent reste intact (dossier, § 4.5.11)
         db.rollback()
         raise

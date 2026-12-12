@@ -15,10 +15,11 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.schemas.avertissements import Avertissement, avertissements_noms
-from app.schemas.chartdb import Diagramme
+from app.schemas.chartdb import DBField, Diagramme
 from app.schemas.imports import ImportRequest, ImportResponse
 from app.schemas.types_colonnes import noms_types_personnalises, types_admis, types_inconnus
 from app.services.acces import charger_projet, exiger_participant, exiger_responsable
+from app.services.ecritures import refuser_ecriture
 
 
 def avertissements_import(diagramme: Diagramme, dialecte: str) -> list[Avertissement]:
@@ -60,6 +61,27 @@ class LignesSchema:
         return len(self.tables) + len(self.colonnes) + len(self.index) + len(self.relations)
 
 
+def ligne_colonne(champ: DBField, rang: int, id_table: str) -> dict:
+    """Ligne de la table `colonne` pour un champ ChartDB (P1). `rang` = position du champ dans `fields`."""
+    return {
+        "id": champ.id,
+        "nom": champ.name,
+        "rang": rang,
+        "type_donnee": champ.type.id,
+        "taille": champ.character_maximum_length,
+        "precision_num": champ.precision,
+        "echelle": champ.scale,
+        "nullable": champ.nullable,
+        "est_unique": champ.unique,
+        "cle_primaire": champ.primary_key,
+        "auto_increment": champ.increment,
+        "valeur_defaut": champ.default,
+        "interclassement": champ.collation,
+        "commentaire": champ.comments,
+        "id_table": id_table,
+    }
+
+
 def construire_lignes(diagramme: Diagramme, id_projet: UUID) -> LignesSchema:
     """Traduit un diagramme ChartDB en lignes de tables. Fonction pure : aucun accès à la base."""
     lignes = LignesSchema()
@@ -78,23 +100,7 @@ def construire_lignes(diagramme: Diagramme, id_projet: UUID) -> LignesSchema:
         })
         for rang, champ in enumerate(table.fields, start=1):  # rang = ordre dans le tableau fields
             lignes.elements.append({"id": champ.id, "nature": "COLONNE", "projet": id_projet})
-            lignes.colonnes.append({
-                "id": champ.id,
-                "nom": champ.name,
-                "rang": rang,
-                "type_donnee": champ.type.id,
-                "taille": champ.character_maximum_length,
-                "precision_num": champ.precision,
-                "echelle": champ.scale,
-                "nullable": champ.nullable,
-                "est_unique": champ.unique,
-                "cle_primaire": champ.primary_key,
-                "auto_increment": champ.increment,
-                "valeur_defaut": champ.default,
-                "interclassement": champ.collation,
-                "commentaire": champ.comments,
-                "id_table": table.id,
-            })
+            lignes.colonnes.append(ligne_colonne(champ, rang, table.id))
         for index in table.indexes:
             lignes.index.append({
                 "id": index.id,
@@ -270,18 +276,8 @@ def importer_diagramme(db: Session, id_projet: UUID, id_utilisateur: UUID, reque
             },
         )
         db.commit()
-    except (IntegrityError, DataError) as erreur:
-        db.rollback()
-        if isinstance(erreur, DataError):  # valeur refusée par PostgreSQL, par exemple un caractère NUL
-            raise HTTPException(
-                status_code=422,
-                detail="Diagramme refusé : une valeur n'est pas acceptée par la base (caractère NUL, par exemple).",
-            ) from erreur
-        contrainte = getattr(getattr(erreur.orig, "diag", None), "constraint_name", None)
-        raise HTTPException(
-            status_code=422,
-            detail=f"Diagramme refusé : identifiant déjà utilisé ou contrainte du schéma violée ({contrainte}).",
-        ) from erreur
+    except (IntegrityError, DataError) as erreur:  # valeur refusée par PostgreSQL (NUL) ou contrainte violée
+        refuser_ecriture(db, erreur, "Diagramme refusé", "identifiant déjà utilisé ou contrainte du schéma violée")
 
     return ImportResponse(
         id_import=id_import,

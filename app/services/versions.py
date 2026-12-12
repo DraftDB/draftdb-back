@@ -10,10 +10,17 @@ from sqlalchemy.orm import Session
 
 from app.schemas.projets import ProjetOuvertComplet
 from app.schemas.versions import VersionConsultee, VersionCreation, VersionCreee, VersionResume
+from app.services.ecritures import refuser_valeur_rejetee
 
-# Colonnes lues pour la liste et la consultation : jamais l'instantané dans la liste (§ 4.10.10).
-_COLONNES_RESUME = """id_version, id_projet, nature, numero, nom, description, statut, numero_sequence,
-                      date_creation, id_auteur"""
+# Mêmes colonnes pour la liste et la consultation ; jamais l'instantané dans la liste (§ 4.10.10). Textes fixes :
+# aucune partie de la requête n'est construite à l'exécution.
+_LISTER_VERSIONS = """SELECT id_version, id_projet, nature, numero, nom, description, statut, numero_sequence,
+                             date_creation, id_auteur
+                      FROM version WHERE id_projet = :p
+                      ORDER BY numero_sequence DESC, date_creation DESC"""
+_LIRE_VERSION = """SELECT id_version, id_projet, nature, numero, nom, description, statut, numero_sequence,
+                          date_creation, id_auteur, instantane
+                   FROM version WHERE id_version = :v AND id_projet = :p"""
 
 
 def _verifier_nom_libre(db: Session, id_projet: UUID, nom: str) -> None:
@@ -85,12 +92,7 @@ def creer_version(
             },
         )
     except (IntegrityError, DataError) as erreur:
-        db.rollback()
-        if isinstance(erreur, DataError):  # valeur refusée par PostgreSQL, par exemple un caractère NUL
-            raise HTTPException(
-                status_code=422,
-                detail="Version refusée : une valeur n'est pas acceptée par la base (caractère NUL, par exemple).",
-            ) from erreur
+        refuser_valeur_rejetee(db, erreur, "Version refusée")  # valeur refusée par PostgreSQL (NUL)
         raise HTTPException(  # nom ou numéro pris entre-temps : uq_version_nom, uq_version_numero (RG-18)
             status_code=422,
             detail=f"Une version du projet porte déjà le nom {requete.nom!r} (RG-18).",
@@ -119,8 +121,7 @@ def lister_versions(db: Session, id_projet: UUID) -> list[VersionResume]:
     lignes = (
         db
         .execute(
-            text(f"""SELECT {_COLONNES_RESUME} FROM version WHERE id_projet = :p
-                     ORDER BY numero_sequence DESC, date_creation DESC"""),
+            text(_LISTER_VERSIONS),
             {"p": id_projet},
         )
         .mappings()
@@ -141,8 +142,7 @@ def consulter_version(db: Session, id_projet: UUID, id_version: UUID, id_utilisa
     version = (
         db
         .execute(
-            text(f"""SELECT {_COLONNES_RESUME}, instantane FROM version
-                     WHERE id_version = :v AND id_projet = :p"""),
+            text(_LIRE_VERSION),
             {"v": id_version, "p": id_projet},
         )
         .mappings()

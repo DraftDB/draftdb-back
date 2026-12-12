@@ -9,24 +9,18 @@ from sqlalchemy.orm import Session
 from app.schemas.projets import ProjetOuvertComplet
 from app.services.lecture import reconstituer_diagramme
 
+_CHARGER_PROJET = "SELECT * FROM projet WHERE id_projet = :id"
+_CHARGER_PROJET_VERROUILLE = "SELECT * FROM projet WHERE id_projet = :id FOR UPDATE"  # sérialise les écritures (RG-16)
+
 
 def charger_projet(db: Session, id_projet: UUID, *, verrouiller: bool = False) -> ProjetOuvertComplet:
     """Renvoie la ligne du projet, ou répond 404. verrouiller=True sérialise les écritures du projet."""
-    sql = "SELECT * FROM projet WHERE id_projet = :id" + (" FOR UPDATE" if verrouiller else "")
+    sql = _CHARGER_PROJET_VERROUILLE if verrouiller else _CHARGER_PROJET
     projet = db.execute(text(sql), {"id": id_projet}).mappings().first()
     if projet is None:
         raise HTTPException(status_code=404, detail="Projet introuvable.")
-    return ProjetOuvertComplet(
-        id_projet=projet["id_projet"],
-        nom=projet["nom"],
-        description=projet["description"],
-        type_base=projet["type_base"],
-        numero_sequence=projet["numero_sequence"],
-        diagramme=reconstituer_diagramme(db, projet),
-        id_responsable=projet["id_responsable"],
-        annexes=projet["annexes"],
-        date_creation=projet["date_creation"],
-    )
+    # Les colonnes de `projet` portent les noms des champs du modèle ; seul le diagramme est reconstitué (P1).
+    return ProjetOuvertComplet.model_validate({**projet, "diagramme": reconstituer_diagramme(db, projet)})
 
 
 def exiger_participant(db: Session, projet: ProjetOuvertComplet, id_utilisateur: UUID) -> None:

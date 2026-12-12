@@ -575,12 +575,13 @@ def test_nul_dans_l_identifiant_de_colonne_donne_422(base, monde):
 def test_atomicite_valeur_refusee_pendant_l_ecriture_de_l_operation(base, monde, db_session, monkeypatch):
     """Les écritures du changement sont déjà faites quand l'opération échoue : tout est annulé, avec un 422."""
     from sqlalchemy.exc import DataError
+    from app.services import ecritures
     from app.services import modification_table as svc
 
     def casse(*a, **k):
         raise DataError("INSERT", {}, Exception("boom"))
     # L'écriture de l'opération échoue, après le renommage déjà exécuté.
-    monkeypatch.setattr(svc, "bindparam", casse)
+    monkeypatch.setattr(ecritures, "bindparam", casse)  # écriture de l'opération (RG-16)
     assert _client(base, monde, {"nature": "renommer_table", "name": "clients"}).status_code == 422
     # On retire le faux pour pouvoir relire la base.
     monkeypatch.undo()
@@ -592,11 +593,12 @@ def test_atomicite_valeur_refusee_pendant_l_ecriture_de_l_operation(base, monde,
 def test_atomicite_erreur_technique_annule_tout_et_remonte(base, monde, db_session, monkeypatch):
     """Une erreur technique pendant l'écriture de l'opération annule la suppression déjà faite (rollback complet) et remonte (500)."""
     from sqlalchemy.exc import SQLAlchemyError
+    from app.services import ecritures
     from app.services import modification_table as svc
 
     def casse(*a, **k):
         raise SQLAlchemyError("boom")
-    monkeypatch.setattr(svc, "bindparam", casse)
+    monkeypatch.setattr(ecritures, "bindparam", casse)  # écriture de l'opération (RG-16)
     # L'erreur n'est pas convertie en 422 : elle remonte (500).
     with pytest.raises(SQLAlchemyError):
         _client(base, monde, {"nature": "supprimer_colonne", "id_colonne": i("c_email")})

@@ -5,8 +5,7 @@ from typing import NoReturn
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import RowMapping, bindparam, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import RowMapping, text
 from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -14,6 +13,7 @@ from app.schemas.avertissements import avertissements_relation
 from app.schemas.chartdb import Diagramme
 from app.schemas.projets import ProjetOuvertComplet
 from app.schemas.relations import RelationAjout, RelationAjoutee, RelationSupprimee
+from app.services.ecritures import inscrire_operation, refuser_ecriture
 from app.services.importer import construire_lignes
 
 # Même requête que l'import (importer.py) : la ligne vient de construire_lignes.
@@ -161,33 +161,11 @@ def ajouter_relation(
         )
 
         db.execute(text(_INSERER_RELATION), ligne)
-        db.execute(
-            text("UPDATE projet SET numero_sequence = :seq WHERE id_projet = :p"),
-            {"seq": numero_sequence, "p": id_projet},
-        )
-        db.execute(
-            text("""INSERT INTO operation (numero_sequence, cible, action, id_entite, donnees_apres, id_projet,
-            id_auteur)
-                    VALUES (:seq, 'relation', 'ajout', :id_entite, :apres, :p, :u)""").bindparams(
-                bindparam("apres", type_=JSONB),
-            ),
-            {
-                "seq": numero_sequence,
-                "id_entite": relation.id,
-                "apres": enregistree,
-                "p": id_projet,
-                "u": id_utilisateur,
-            },
-        )
+        operation = {"cible": "relation", "action": "ajout", "id_entite": relation.id, "apres": enregistree}
+        inscrire_operation(db, id_projet, id_utilisateur, numero_sequence, operation)
     except (IntegrityError, DataError) as erreur:
-        db.rollback()
-        if isinstance(erreur, DataError):  # valeur refusée par PostgreSQL, par exemple un caractère NUL
-            cause = "une valeur n'est pas acceptée par la base (caractère NUL, par exemple)"
-        else:  # course improbable : le projet est verrouillé
-            cause = (
-                f"contrainte du schéma violée ({getattr(getattr(erreur.orig, 'diag', None), 'constraint_name', None)})"
-            )
-        raise HTTPException(status_code=422, detail=f"Relation refusée : {cause}.") from erreur
+        # Valeur refusée par PostgreSQL (NUL), ou contrainte violée : course improbable, le projet est verrouillé.
+        refuser_ecriture(db, erreur, "Relation refusée")
 
     return RelationAjoutee(relation=enregistree, numero_sequence=numero_sequence, avertissements=avertissements)
 
@@ -269,18 +247,8 @@ def supprimer_relation(
 
     try:
         db.execute(text("DELETE FROM relation WHERE id_relation = :r"), {"r": id_relation})
-        db.execute(
-            text("UPDATE projet SET numero_sequence = :seq WHERE id_projet = :p"),
-            {"seq": numero_sequence, "p": id_projet},
-        )
-        db.execute(
-            text("""INSERT INTO
-                    operation (numero_sequence, cible, action, id_entite, donnees_avant, id_projet, id_auteur)
-                    VALUES (:seq, 'relation', 'suppression', :id_entite, :avant, :p, :u)""").bindparams(
-                bindparam("avant", type_=JSONB),
-            ),
-            {"seq": numero_sequence, "id_entite": id_relation, "avant": avant, "p": id_projet, "u": id_utilisateur},
-        )
+        operation = {"cible": "relation", "action": "suppression", "id_entite": id_relation, "avant": avant}
+        inscrire_operation(db, id_projet, id_utilisateur, numero_sequence, operation)
     except SQLAlchemyError:  # échec technique : tout est annulé, la relation reste en place
         db.rollback()
         raise
