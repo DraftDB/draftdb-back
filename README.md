@@ -395,7 +395,7 @@ app/
   database.py      connexion PostgreSQL, une session par requête (aucun commit automatique)
   security.py      identification de l'utilisateur (provisoire : en-tête X-User-Id)
   routers/         une route par sujet : health, imports, ouverture, projets, relations, tables
-  services/        logique métier : acces, importer, lecture, modification_table, projets, relations, tables
+  services/        logique métier : acces, ecritures, importer, lecture, modification_table, projets, relations, tables
   schemas/         objets Pydantic : format ChartDB, requêtes et réponses
 db/
   01_schema.sql    schéma de la base (19 tables), source de vérité

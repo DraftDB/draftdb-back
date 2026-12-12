@@ -14,8 +14,7 @@ from collections.abc import Callable
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import bindparam, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -35,8 +34,16 @@ from app.schemas.modification_table import (
 from app.schemas.projets import ProjetOuvertComplet
 from app.schemas.tables import TableAjout
 from app.schemas.types_colonnes import normaliser_type
-from app.services.lecture import reconstituer_diagramme
-from app.services.tables import _INSERER_COLONNE, _INSERER_ELEMENT, _table_active, _verifier_types
+from app.services.ecritures import inscrire_operation, refuser_ecriture
+from app.services.importer import ligne_colonne
+from app.services.lecture import reconstituer_diagramme, relations_visibles
+from app.services.tables import (
+    _INSERER_COLONNE,
+    _INSERER_ELEMENT,
+    _liens_de_la_table,
+    _table_active,
+    _verifier_types,
+)
 
 # Résultat d'un changement : (cible de l'opération, id de l'entité, colonnes dont le type a changé).
 _Resultat = tuple[str, str, list[str]]
@@ -163,28 +170,9 @@ def _ajouter_colonne(
     rang = db.execute(
         text("SELECT COALESCE(max(rang), 0) + 1 FROM colonne WHERE id_table = :t"),
         {"t": id_table},
-    ).scalar()
+    ).scalar_one()  # COALESCE : toujours une ligne et une valeur
     db.execute(text(_INSERER_ELEMENT), {"id": champ.id, "nature": "COLONNE", "projet": projet.id_projet})
-    db.execute(
-        text(_INSERER_COLONNE),
-        {
-            "id": champ.id,
-            "nom": champ.name,
-            "rang": rang,
-            "type_donnee": champ.type.id,
-            "taille": champ.character_maximum_length,
-            "precision_num": champ.precision,
-            "echelle": champ.scale,
-            "nullable": champ.nullable,
-            "est_unique": champ.unique,
-            "cle_primaire": champ.primary_key,
-            "auto_increment": champ.increment,
-            "valeur_defaut": champ.default,
-            "interclassement": champ.collation,
-            "commentaire": champ.comments,
-            "id_table": id_table,
-        },
-    )
+    db.execute(text(_INSERER_COLONNE), ligne_colonne(champ, rang, id_table))
     return "colonne", champ.id, []
 
 
@@ -222,58 +210,14 @@ def _modifier_colonne(
         valeur = getattr(champs, propriete)
         valeurs[propriete] = valeur.id if propriete == "type" else valeur
         affectations.append(f"{_COLONNES_MODIFIABLES[propriete]} = :{propriete}")  # noms issus de la liste fermée
-    db.execute(text(f"UPDATE colonne SET {', '.join(affectations)} WHERE id_element = :c"), valeurs)
+    # Seuls des noms de colonnes de _COLONNES_MODIFIABLES (liste fermée) entrent dans le texte ; les valeurs sont
+    # toujours des paramètres nommés. Bandit (B608) ne peut pas le voir.
+    db.execute(text(f"UPDATE colonne SET {', '.join(affectations)} WHERE id_element = :c"), valeurs)  # nosec B608
     nouveau_type = champs.type if "type" in envoyees else None  # jamais nul s'il est envoyé (validé par le DTO)
     type_change = nouveau_type is not None and normaliser_type(nouveau_type.id) != normaliser_type(
         colonne["type_donnee"],
     )
     return "colonne", ch.id_colonne, [ch.id_colonne] if type_change else []
-
-
-def _liens_de_la_colonne(db: Session, id_table: str, id_colonne: str) -> dict:
-    """Clés étrangères (dans les deux sens) et index qui touchent la colonne, au format du 409 de CU 2.3."""
-    relations = (
-        db
-        .execute(
-            text("""SELECT r.id_relation, r.nom, cs.id_table AS table_source, cc.id_table AS table_cible,
-                       r.id_colonne_source, r.id_colonne_cible
-                FROM relation r
-                JOIN colonne cs ON cs.id_element = r.id_colonne_source
-                JOIN colonne cc ON cc.id_element = r.id_colonne_cible
-                JOIN element_schema es ON es.id_element = r.id_colonne_source
-                JOIN element_schema ec ON ec.id_element = r.id_colonne_cible
-                WHERE es.date_suppression IS NULL AND ec.date_suppression IS NULL
-                  AND (r.id_colonne_source = :c OR r.id_colonne_cible = :c)
-                ORDER BY r.id_relation"""),
-            {"c": id_colonne},
-        )
-        .mappings()
-        .all()
-    )
-    index = (
-        db
-        .execute(
-            text("""SELECT i.id_index, i.nom FROM index_schema i JOIN colonne_index ci ON ci.id_index = i.id_index
-                WHERE i.id_table = :t AND ci.id_colonne = :c ORDER BY i.id_index"""),
-            {"t": id_table, "c": id_colonne},
-        )
-        .mappings()
-        .all()
-    )
-    return {
-        "cles_etrangeres": [
-            {
-                "id": r["id_relation"],
-                "name": r["nom"],
-                "sourceTableId": r["table_source"],
-                "targetTableId": r["table_cible"],
-                "sourceFieldId": r["id_colonne_source"],
-                "targetFieldId": r["id_colonne_cible"],
-            }
-            for r in relations
-        ],
-        "index": [{"id": i["id_index"], "name": i["nom"]} for i in index],
-    }
 
 
 def _supprimer_colonne(
@@ -284,7 +228,7 @@ def _supprimer_colonne(
     ch: SupprimerColonne,
 ) -> _Resultat:
     _colonne_active(db, id_table, ch.id_colonne)
-    liens = _liens_de_la_colonne(db, id_table, ch.id_colonne)
+    liens = _liens_de_la_table(db, id_table, ch.id_colonne)
     if (liens["cles_etrangeres"] or liens["index"]) and not ch.confirme_suppression:
         raise HTTPException(status_code=409, detail={"code": "CONFIRMATION_REQUISE", **liens})
     # RG-15, P4 : suppression logique de la colonne seule ; ses relations et ses index disparaissent du schéma
@@ -342,24 +286,7 @@ def _avertissements(db: Session, apres: dict, colonnes_retypees: list[str]) -> l
     )
     alertes = [a for a in [avertissement_cle_primaire(table)] if a]
     if colonnes_retypees:
-        relations = (
-            db
-            .execute(
-                text("""SELECT r.id_relation, r.nom, cs.nom AS nom_source, cs.type_donnee AS type_source,
-                           cc.nom AS nom_cible, cc.type_donnee AS type_cible
-                    FROM relation r
-                    JOIN colonne cs ON cs.id_element = r.id_colonne_source
-                    JOIN colonne cc ON cc.id_element = r.id_colonne_cible
-                    JOIN element_schema es ON es.id_element = r.id_colonne_source
-                    JOIN element_schema ec ON ec.id_element = r.id_colonne_cible
-                    WHERE es.date_suppression IS NULL AND ec.date_suppression IS NULL
-                      AND (r.id_colonne_source = ANY(:ids) OR r.id_colonne_cible = ANY(:ids))
-                    ORDER BY r.id_relation"""),
-                {"ids": colonnes_retypees},
-            )
-            .mappings()
-            .all()
-        )
+        relations = relations_visibles(db, id_colonnes=colonnes_retypees)
         alertes.extend(
             Avertissement(
                 code="RELATION_INCOMPATIBLE",
@@ -371,32 +298,6 @@ def _avertissements(db: Session, apres: dict, colonnes_retypees: list[str]) -> l
             if normaliser_type(r["type_source"]) != normaliser_type(r["type_cible"])
         )
     return alertes
-
-
-def _inscrire_operation(
-    db: Session,
-    projet: ProjetOuvertComplet,
-    id_utilisateur: UUID,
-    numero_sequence: int,
-    details: dict,
-) -> None:
-    """RG-16 : numéro de séquence écrit dans `projet` et dans `operation`, dans la même transaction.
-
-    `details` : cible, id_entite, avant, apres (colonnes de `operation` propres à ce changement).
-    """
-    db.execute(
-        text("UPDATE projet SET numero_sequence = :seq WHERE id_projet = :p"),
-        {"seq": numero_sequence, "p": projet.id_projet},
-    )
-    db.execute(
-        text("""INSERT INTO operation (numero_sequence, cible, action, id_entite, donnees_avant, donnees_apres,
-                                       id_projet, id_auteur)
-                VALUES (:seq, :cible, 'modification', :id_entite, :avant, :apres, :p, :u)""").bindparams(
-            bindparam("avant", type_=JSONB),
-            bindparam("apres", type_=JSONB),
-        ),
-        {"seq": numero_sequence, "p": projet.id_projet, "u": id_utilisateur, **details},
-    )
 
 
 def modifier_table(
@@ -422,26 +323,16 @@ def modifier_table(
         avant = _etat_table(db, projet, id_table)
         cible, id_entite, colonnes_retypees = _ACTIONS[type(changement)](db, projet, id_table, avant, changement)
         apres = _etat_table(db, projet, id_table)
-        _inscrire_operation(
+        inscrire_operation(
             db,
-            projet,
+            id_projet,
             id_utilisateur,
             numero_sequence,
-            {"cible": cible, "id_entite": id_entite, "avant": avant, "apres": apres},
+            {"cible": cible, "action": "modification", "id_entite": id_entite, "avant": avant, "apres": apres},
         )
         avertissements = _avertissements(db, apres, colonnes_retypees)
-    except (IntegrityError, DataError) as erreur:
-        db.rollback()
-        if isinstance(erreur, DataError):  # valeur refusée par PostgreSQL, par exemple un caractère NUL
-            raise HTTPException(
-                status_code=422,
-                detail="Modification refusée : une valeur n'est pas acceptée par la base (caractère NUL, par exemple).",
-            ) from erreur
-        contrainte = getattr(getattr(erreur.orig, "diag", None), "constraint_name", None)
-        raise HTTPException(
-            status_code=422,
-            detail=f"Modification refusée : contrainte du schéma violée ({contrainte}).",
-        ) from erreur
+    except (IntegrityError, DataError) as erreur:  # valeur refusée par PostgreSQL (NUL) ou contrainte violée
+        refuser_ecriture(db, erreur, "Modification refusée")
     except SQLAlchemyError:  # échec technique : tout est annulé, l'état précédent reste intact
         db.rollback()
         raise

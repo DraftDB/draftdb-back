@@ -51,9 +51,12 @@ app/
   services/              couche 2 : logique métier et accès à la base (SQL)
     acces.py             charger_projet, exiger_participant, exiger_responsable, exiger_concepteur
     projets.py           creer_projet
-    importer.py          construire_lignes, annexes_depuis, importer_diagramme
-    lecture.py           reconstituer_diagramme
-    tables.py            ajouter_table (ajout ou restauration), supprimer_table (+ vérifications privées)
+    ecritures.py         inscrire_operation (RG-16), refuser_ecriture et refuser_valeur_rejetee (422 + rollback)
+    importer.py          construire_lignes, ligne_colonne, annexes_depuis, importer_diagramme
+    lecture.py           reconstituer_diagramme, relations_visibles (seule définition d'une relation visible, RG-15),
+                         lire (exécute une requête de lecture)
+    tables.py            ajouter_table (ajout ou restauration), supprimer_table, _liens_de_la_table (liens d'une
+                         table, ou d'une de ses colonnes : 409 de CU 2.2 et 2.3) (+ vérifications privées)
     modification_table.py  modifier_table (CU 2.2) : six changements, un par requête, état avant et après
     relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles), supprimer_relation (+ _relation_visible)
 
@@ -124,7 +127,8 @@ Si une écriture échoue, ou si la route s'arrête sur une erreur, la session es
 (rollback). Il n'existe donc pas de projet à moitié créé ni de table à moitié ajoutée.
 
 Une valeur que PostgreSQL refuse (par exemple un caractère NUL dans un texte) est interceptée (`DataError`), la
-transaction est annulée explicitement, et la réponse est un **422**, jamais un 500.
+transaction est annulée explicitement, et la réponse est un **422**, jamais un 500. Les services passent par
+`refuser_ecriture` ou `refuser_valeur_rejetee` (`services/ecritures.py`) : message « <Objet> refusé(e) : <cause>. ».
 
 > **Exception historique :** `importer_diagramme` (`services/importer.py`) appelle `db.commit()` lui-même. Les autres
 > services laissent la route le faire.
@@ -136,7 +140,9 @@ reçoivent jamais le même numéro :
 
 1. `charger_projet(db, id_projet, verrouiller=True)` fait `SELECT … FOR UPDATE` sur la ligne du projet ;
 2. le service calcule `numero_sequence = projet["numero_sequence"] + 1` ;
-3. il écrit ce numéro **à la fois** dans `operation` et dans `projet.numero_sequence`.
+3. il écrit ce numéro **à la fois** dans `operation` et dans `projet.numero_sequence`, par
+   `inscrire_operation` (`services/ecritures.py`). Un état absent (`donnees_avant` d'un ajout, `donnees_apres` d'une
+   suppression) est enregistré à NULL.
 
 La base ajoute une garantie : `UNIQUE (id_projet, numero_sequence)` sur `operation`. Le verrou dure jusqu'à la fin de
 la transaction. Vérifié avec 40 ajouts simultanés sur le même projet : 40 numéros distincts, de 1 à 40, sans trou.

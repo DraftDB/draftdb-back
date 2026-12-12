@@ -219,11 +219,12 @@ def test_atomicite_si_l_operation_echoue(client_db, schema, db_session, monkeypa
     """Si l'inscription de l'opération échoue, tout est annulé : aucune opération de suppression n'est inscrite."""
     from sqlalchemy.exc import DataError
 
+    from app.services import ecritures
     from app.services import relations as svc
 
     def casse(*a, **k):
         raise DataError("INSERT", {}, Exception("boom"))
-    monkeypatch.setattr(svc, "bindparam", casse)
+    monkeypatch.setattr(ecritures, "bindparam", casse)  # écriture de l'opération (RG-16)
     with pytest.raises(DataError):
         _supprimer(client_db, schema)
     # Le rollback de la route annule aussi les données de la fixture : on vérifie l'absence d'écriture.

@@ -71,7 +71,7 @@ app/
   database.py        get_db : une session par requête, AUCUN commit automatique
   security.py        get_current_user : identification (provisoire, en-tête X-User-Id)
   routers/           une route par sujet (health, imports, ouverture, projets, relations, tables)
-  services/          logique métier (acces, importer, lecture, modification_table, projets, relations, tables)
+  services/          logique métier (acces, ecritures, importer, lecture, modification_table, projets, relations, tables)
   schemas/           DTO Pydantic : objets ChartDB (chartdb.py), requêtes et réponses
 db/
   01_schema.sql      schéma de la base, SOURCE DE VÉRITÉ (traduction du MLD)

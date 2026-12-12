@@ -215,12 +215,13 @@ def test_ajout_puis_suppression_numerotation_continue(client_db, monde, db_sessi
 def test_atomicite_si_l_operation_echoue(client_db, monde, db_session, monkeypatch):
     """Si l'écriture de l'opération échoue, la suppression des éléments est annulée aussi."""
     from sqlalchemy.exc import DataError
+    from app.services import ecritures
     from app.services import tables as svc
     _ajouter(client_db, monde, table_client())
 
     def casse(*a, **k):
         raise DataError("INSERT", {}, Exception("boom"))
-    monkeypatch.setattr(svc, "bindparam", casse)
+    monkeypatch.setattr(ecritures, "bindparam", casse)  # écriture de l'opération (RG-16)
     with pytest.raises(DataError):
         _supprimer(client_db, monde, i("t_client"), confirme=True)
     assert _un(db_session, "SELECT count(*) FROM element_schema WHERE id_element = :i AND date_suppression IS NOT NULL", i=i("t_client")) == 0

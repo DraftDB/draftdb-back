@@ -106,7 +106,7 @@ def supprimer(
         },
     },
 )
-def modifier(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
+def modifier(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]  # pylint: disable=too-many-arguments,too-many-positional-arguments
     changement: ModificationTable,
     db: DBSession,
     id_utilisateur: CurrentUser,

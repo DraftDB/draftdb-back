@@ -62,10 +62,4 @@ def creer_projet(db: Session, id_utilisateur: UUID, nom: str, description: str |
             status_code=422,
             detail="Projet refusé : une valeur n'est pas acceptée par la base (caractère NUL ou nom déjà existant).",
         ) from err
-    return ProjetCree(
-        id_projet=projet["id_projet"],
-        nom=projet["nom"],
-        description=projet["description"],
-        type_base=projet["type_base"],
-        numero_sequence=projet["numero_sequence"],
-    )
+    return ProjetCree.model_validate(dict(projet))  # colonnes du RETURNING = champs de ProjetCree
