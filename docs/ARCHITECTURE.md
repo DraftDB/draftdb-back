@@ -46,6 +46,7 @@ app/
                          DELETE /api/projets/{id_projet}/tables/{id_table}
                          + la dépendance projet_modifiable
     relations.py         POST /api/projets/{id_projet}/relations (réutilise projet_modifiable de tables.py)
+                         DELETE /api/projets/{id_projet}/relations/{id_relation}
 
   services/              couche 2 : logique métier et accès à la base (SQL)
     acces.py             charger_projet, exiger_participant, exiger_responsable, exiger_concepteur
@@ -54,7 +55,7 @@ app/
     lecture.py           reconstituer_diagramme
     tables.py            ajouter_table (ajout ou restauration), supprimer_table (+ vérifications privées)
     modification_table.py  modifier_table (CU 2.2) : six changements, un par requête, état avant et après
-    relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles)
+    relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles), supprimer_relation (+ _relation_visible)
 
   schemas/               objets de transfert (DTO) Pydantic
     chartdb.py           objets du format ChartDB : DBTable, DBField, DBIndex, DBRelationship, Diagramme
@@ -62,7 +63,7 @@ app/
     imports.py           ImportRequest, ImportResponse
     tables.py            TableAjout, TableAjoutee, TableSupprimee
     modification_table.py  ModificationTable (union discriminée sur `nature`), TableModifiee
-    relations.py         RelationAjout, RelationAjoutee
+    relations.py         RelationAjout, RelationAjoutee, RelationSupprimee
     regles.py            règles de nommage (RG-10), Avertissement, avertissements de nommage, de clé primaire et de relation
                          (compatibilité de types : FAMILLES_TYPES, compatibilite_types)
     mots_reserves.py     mots réservés de MySQL 8.4 et de PostgreSQL 16 (avec leur source)
@@ -160,7 +161,7 @@ n'auront pas à être modifiées.
 | `charger_projet` | (404 si le projet n'existe pas) | toutes les routes sur un projet |
 | `exiger_participant` | l'utilisateur ne participe pas au projet (le responsable est toujours accepté) | ouverture, import |
 | `exiger_responsable` | l'utilisateur n'est pas le responsable du projet | import |
-| `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) ; un non-participant est refusé de la même façon | ajout, modification et suppression de table, ajout de relation |
+| `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) ; un non-participant est refusé de la même façon | ajout, modification et suppression de table, ajout et suppression de relation |
 
 Le responsable n'est concepteur que s'il a ce rôle : il le reçoit à la création du projet (CU 1.1) et pourra l'ajuster.
 
@@ -430,9 +431,10 @@ Corps d'erreur : `{"detail": …}`.
 |---|---|
 | Authentification | Provisoire (`X-User-Id`). Argon2, sessions et login : CU 0.1 à 0.3. |
 | Temps réel | Non réalisé. `pycrdt-websocket` pour la synchronisation, la présence et la prise de main. |
-| Prise de main (RG-29) | Non contrôlée : l'ajout, la modification et la suppression de table, et l'ajout de relation, ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
+| Prise de main (RG-29) | Non contrôlée : l'ajout, la modification et la suppression de table, et l'ajout et la suppression de relation, ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
 | Contrôles de cohérence complets | Non réalisés (CU 2.5). Existent : avertissement « table sans clé primaire », avertissements de nommage et de type, et à l'ajout d'une relation `TYPE_INCOMPATIBLE`, `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE`, `RELATION_REFLEXIVE` (EX-05). |
-| Modification et suppression d'une relation | Non réalisées : le contrat de `PATCH` et `DELETE` sur `…/relations/{id_relation}` n'est pas écrit. Une relation ne disparaît qu'avec sa table ou sa colonne. |
+| Modification d'une relation | Non réalisée : le contrat de `PATCH` sur `…/relations/{id_relation}` n'est pas écrit. |
+| Suppression d'une relation | `DELETE …/relations/{id_relation}` retire la ligne `relation` (pas de date de suppression sur cette table) ; l'état avant reste dans l'opération. Choix à valider, le dossier ne décrit pas ce cas. |
 | Compatibilité de types (RG-13) | Le dossier ne la définit pas : familles de types dans `schemas/regles.py` (`FAMILLES_TYPES`), seul endroit à modifier. |
 | Cible d'une relation | Colonne `unique` ou clé primaire simple ; une clé primaire composite ou un index unique mono-colonne ne comptent pas. |
 | Relations et index à la suppression d'une table | Non traités : ils disparaissent du schéma avec leur table (à confirmer avec CU 2.4 et 2.5). |

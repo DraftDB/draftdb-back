@@ -1,4 +1,5 @@
-"""Ajout d'une relation (CU 2.4, DRAFTDB-17) : requête et réponse de POST /api/projets/{id_projet}/relations."""
+"""Relations (CU 2.4) : requête et réponse de POST /api/projets/{id_projet}/relations (ajout, DRAFTDB-17), réponse de
+DELETE /api/projets/{id_projet}/relations/{id_relation} (suppression)."""
 
 from pydantic import BaseModel
 
@@ -21,3 +22,10 @@ class RelationAjoutee(BaseModel):
     relation: dict  # objet DBRelationship de ChartDB tel qu'il est enregistré (P1)
     numero_sequence: int
     avertissements: list[Avertissement]  # toujours présent, liste vide si rien à signaler (EX-05)
+
+
+class RelationSupprimee(BaseModel):
+    """Réponse de DELETE /api/projets/{id_projet}/relations/{id_relation} (suite du CU 2.4)."""
+
+    id_relation: str
+    numero_sequence: int

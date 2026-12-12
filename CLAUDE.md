@@ -139,7 +139,8 @@ python -m pytest tests/test_x.py -v        # un fichier
 - Une valeur refusée par la base (caractère NUL) donne un **422** avec rollback, jamais un 500.
 - Routes : `GET /api/health`, `POST /api/projets`, `GET /api/projets/{id}`, `POST /api/projets/{id}/import`,
   `POST /api/projets/{id}/tables`, `PATCH /api/projets/{id}/tables/{id_table}`, `DELETE /api/projets/{id}/tables/{id_table}`,
-  `POST /api/projets/{id}/relations` (source = colonne qui porte la clé étrangère, cible = colonne référencée).
+  `POST /api/projets/{id}/relations` (source = colonne qui porte la clé étrangère, cible = colonne référencée),
+  `DELETE /api/projets/{id}/relations/{id_relation}` (retire la ligne, l'état avant reste dans l'opération).
 
 ## Base de données
 
