@@ -24,6 +24,11 @@ def ouvrir_projet(
     db: DBSession,
     id_utilisateur: CurrentUser,
 ) -> ProjetOuvert:
+    """Renvoie le projet et le dernier état de son schéma, au format ChartDB (P1). Réservé aux participants (EX-08).
+
+    Les tables et colonnes supprimées (suppression logique, P4) ne sont pas renvoyées. Lecture seule : rien n'est
+    écrit et le projet n'est pas verrouillé.
+    """
     projet = charger_projet(db, id_projet)
     exiger_participant(db, projet, id_utilisateur)
     return projet

@@ -7,7 +7,7 @@ from app.routers import health, imports, ouverture, projets, relations, tables, 
 def create_app() -> FastAPI:
     application = FastAPI(
         title="DraftDB API",
-        version="0.1.0",
+        version="1.2.0",
         docs_url=f"{API_PREFIX}/docs",
         redoc_url=f"{API_PREFIX}/redoc",
         openapi_url=f"{API_PREFIX}/openapi.json",
