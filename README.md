@@ -26,7 +26,7 @@ L'éditeur de schémas est **ChartDB** (projet open source, voir [Licence](#lice
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Organisation du code, règles entre les couches, transactions, base de données, tests, décisions |
 | [`docs/CONTRAT_API.md`](docs/CONTRAT_API.md) | Contrat détaillé de chaque route : entrées, sorties, erreurs, exemples réels |
 | [`docs/API.md`](docs/API.md) | Vue d'ensemble : routes, droits, correspondance avec les exigences du client, ce qui reste à faire |
-| [`docs/RECETTE.md`](docs/RECETTE.md) | Matrice de recette : chaque test des cahiers du sprint 1 relié au test automatisé qui le rejoue |
+| [`docs/RECETTE.md`](docs/RECETTE.md) | Matrice de recette : chaque test des cahiers des sprints 1 et 2 relié au test automatisé qui le rejoue |
 | [`CLAUDE.md`](CLAUDE.md) | Consignes de travail pour Claude Code (règles, conventions, commandes) |
 | [`db/01_schema.sql`](db/01_schema.sql) | Schéma de la base : **source de vérité** |
 | [`.env.example`](.env.example) | Variables de configuration |
@@ -50,6 +50,9 @@ Les cas d'utilisation suivants sont réalisés côté serveur.
 | CU 2.2 Modifier une table et ses colonnes | `PATCH /api/projets/{id_projet}/tables/{id_table}` | concepteur du projet |
 | CU 2.3 Supprimer une table | `DELETE /api/projets/{id_projet}/tables/{id_table}` | concepteur du projet |
 | CU 2.4 Relier deux tables par une clé étrangère (création) | `POST /api/projets/{id_projet}/relations` | concepteur du projet |
+| Suite du CU 2.4 : supprimer une relation | `DELETE /api/projets/{id_projet}/relations/{id_relation}` | concepteur du projet |
+| CU 3.1 Créer une version nommée | `POST /api/projets/{id_projet}/versions` | responsable du projet |
+| CU 3.2 Lister les versions, consulter une version antérieure | `GET /api/projets/{id_projet}/versions` et `…/versions/{id_version}` | participant du projet |
 
 L'identification est **provisoire** (en-tête `X-User-Id`) : les comptes et la connexion (CU 0.1 à 0.3) arrivent plus tard.
 Le détail des routes est dans [`docs/CONTRAT_API.md`](docs/CONTRAT_API.md), la liste de ce qui reste à faire dans
@@ -129,15 +132,14 @@ La dernière commande doit afficher « Hello from Docker! ».
     sans `sudo`, ajouter son utilisateur au groupe `docker` (`sudo usermod -aG docker $USER`), puis se déconnecter et
     se reconnecter.
 - **Python 3.13 ou plus récent** : vérifier avec `python3 --version`.
-  - Ubuntu : `sudo apt install python3 python3-venv python3-pip`. **Ubuntu 24.04 fournit Python 3.12, trop ancien** :
-    installer `python3.13` et `python3.13-venv` (par exemple depuis le PPA *deadsnakes*), puis créer l'environnement avec
-    `python3.13 -m venv .venv`.
+  - Ubuntu : **Ubuntu 24.04 fournit Python 3.12, trop ancien**. Le plus simple est de laisser `uv` installer la bonne
+    version : `uv python install 3.13`.
   - macOS : l'installateur de https://www.python.org/downloads/ ou `brew install python@3.13`.
 - **Git** : `sudo apt install git` (Ubuntu) ; sur macOS, il est proposé au premier appel de `git`.
 - **uv** : `curl -LsSf https://astral.sh/uv/install.sh | sh` ou avec wget si vous n'avez pas curl `wget -qO- https://astral.sh/uv/install.sh | sh` à exécuter dans le terminal.
 
-Sous Linux et macOS, la commande s'appelle `python3` **tant que l'environnement virtuel n'est pas activé** ; une fois
-activé, `python` suffit.
+`uv` crée et gère lui-même l'environnement virtuel (`.venv`) : inutile de le créer ou de l'activer à la main. Toutes
+les commandes passent par `uv run`.
 
 ---
 
@@ -154,9 +156,7 @@ cd draftdb-back
 Copy-Item .env.example .env          # configuration (les valeurs par défaut conviennent au développement)
 docker compose up -d                 # PostgreSQL 16 : crée la base, joue db/01_schema.sql puis db/02_seed.sql
 
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-uv sync                              # avec l'option --all-groups pour installer les dépendances de développement
+uv sync --all-groups                 # crée .venv et installe les dépendances, outils de développement compris
 
 uv run fastapi dev
 ```
@@ -170,20 +170,17 @@ cd draftdb-back
 cp .env.example .env
 docker compose up -d
 
-python3 -m venv .venv                # ou python3.13 -m venv .venv (voir plus haut)
-source .venv/bin/activate
-uv sync                              # avec l'option --all-groups si besoin (voir plus haut)
+uv sync --all-groups                 # crée .venv et installe les dépendances, outils de développement compris
 
 uv run fastapi dev
 ```
 
 Au **tout premier** `docker compose up -d`, PostgreSQL met quelques secondes à créer la base et à jouer les scripts de
-`db/`. Pendant ce temps, `/api/health` répond `503` avec `"database": "indisponible"` : attendre puis recharger. La base
+`db/`. Pendant ce temps, `/api/health` répond `503` avec `{"detail": "database indisponible"}` : attendre puis recharger. La base
 est prête quand `docker compose logs db` affiche « database system is ready to accept connections » après la ligne
 « PostgreSQL init process complete ».
 
-À chaque nouveau terminal, **réactiver l'environnement virtuel** avant de lancer l'API ou les tests
-(`.\.venv\Scripts\Activate.ps1` ou `source .venv/bin/activate`) : le début de la ligne de commande affiche alors `(.venv)`.
+Dans un nouveau terminal, rien à activer : `uv run` utilise toujours l'environnement du projet.
 
 | Adresse | Rôle |
 |---|---|
@@ -363,8 +360,8 @@ Publier une version (après le merge de `develop` dans `main`) :
 ```powershell
 git checkout main
 git pull
-git tag -a v0.2.0 -m "v0.2.0 : Sprint 2"
-git push origin v0.2.0
+git tag -a v1.2.0 -m "v1.2.0 : V1"
+git push origin v1.2.0
 ```
 
 Puis, dans l'onglet **Releases**, ouvrir la version et la modifier pour compléter les notes si besoin.
@@ -416,13 +413,12 @@ Les règles entre les couches sont dans [`docs/ARCHITECTURE.md`](docs/ARCHITECTU
 Réinstaller en cochant « Add python.exe to PATH », et désactiver les alias `python.exe` et `python3.exe` (voir
 l'installation sous Windows). Sous Linux et macOS, utiliser `python3`.
 
-**`pip install` échoue, ou l'API ne démarre pas avec une erreur de syntaxe ou d'import** : vérifier la version de
-Python dans l'environnement activé avec `python --version` (3.13 au minimum). Si elle est trop ancienne, supprimer le
-dossier `.venv`, puis le recréer avec la bonne version.
+**`uv sync` échoue, ou l'API ne démarre pas avec une erreur de syntaxe ou d'import** : vérifier la version de Python
+utilisée par le projet avec `uv run python --version` (3.13 au minimum). Si elle est trop ancienne, supprimer le
+dossier `.venv`, puis relancer `uv sync --all-groups` (au besoin après `uv python install 3.13`).
 
-**`ModuleNotFoundError: No module named 'fastapi'`** (ou un autre module) : l'environnement virtuel n'est pas activé
-dans ce terminal, ou les dépendances n'y sont pas installées. Activer `.venv`, puis relancer
-`python -m pip install -r requirements-dev.txt`.
+**`ModuleNotFoundError: No module named 'fastapi'`** (ou un autre module) : la commande a été lancée sans `uv run`, ou
+les dépendances ne sont pas installées. Relancer `uv sync --all-groups`, puis passer par `uv run`.
 
 **`/api/health` répond `503`** : la base n'est pas joignable. Au premier démarrage, attendre quelques secondes
 (voir le démarrage rapide) ; sinon vérifier `docker compose ps` et le fichier `.env`.
@@ -433,7 +429,7 @@ le fichier `.env` est absent. Lancer `Copy-Item .env.example .env` (ou `cp .env.
 l'API depuis ce dossier.
 
 **Le port 8000 est déjà utilisé** : lancer l'API sur un autre port,
-`python -m uvicorn app.main:app --reload --port 8001`, et utiliser http://127.0.0.1:8001/api/docs.
+`uv run fastapi dev --port 8001`, et utiliser http://127.0.0.1:8001/api/docs.
 
 **`401` « en-tête X-User-Id manquant »** : l'en-tête est absent, ou placé dans le corps JSON au lieu des **en-têtes**.
 Dans un client REST, ouvrir la section *Headers* et y ajouter `X-User-Id`, avec `Content-Type: application/json`.
@@ -451,9 +447,10 @@ l'API sont sous `/api/projets/...`.
 d'une base vide » plus haut.
 
 **« Une stratégie de contrôle d'application a bloqué ce fichier »** : Windows peut bloquer les exécutables de
-`.venv\Scripts\` (`pip.exe`, `uvicorn.exe`…). Passer par Python : `python -m pip …`, `python -m uvicorn …`.
+`.venv\Scripts\` (`uvicorn.exe`, `pytest.exe`…). Passer par uv et Python : `uv run python -m uvicorn app.main:app`,
+`uv run python -m pytest`.
 
-**PowerShell refuse d'activer l'environnement virtuel** :
+**PowerShell refuse de lancer le script d'installation de uv** :
 
 ```powershell
 Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
@@ -504,7 +501,7 @@ Vous pouvez donc utiliser, étudier, modifier et redistribuer ce code, **y compr
 - **proposer le code source à ses utilisateurs** si vous faites tourner une version modifiée en ligne (article 13).
 
 **Ce que la licence ne couvre pas :**
-- les dépendances listées dans `requirements.txt` et `requirements-dev.txt`, qui gardent chacune leur propre licence ;
+- les dépendances listées dans `pyproject.toml` (versions figées dans `uv.lock`), qui gardent chacune leur propre licence ;
 - les documents du dossier `docs/` rédigés pour la SAÉ (cahier des charges, étude de faisabilité, dossier de conception) :
   ils sont fournis pour information.
 

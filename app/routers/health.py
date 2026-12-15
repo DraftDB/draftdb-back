@@ -18,10 +18,14 @@ class HealthResponse(BaseModel):
 
 @router.get(
     "/health",
-    responses={503: {"model": HealthResponse, "description": "Base de données injoignable"}},
+    responses={503: {"description": 'Base de données injoignable : {"detail": "database indisponible"}'}},
     summary="Vérifier que l'API et la base répondent",
 )
 def health(db: Annotated[Session, Depends(get_db)]) -> HealthResponse:
+    """Vérifie que l'API répond et que la base accepte une requête. Route publique : aucune identification.
+
+    Répond 503 si la base est injoignable. Rien n'est écrit.
+    """
     try:
         db.execute(text("SELECT 1"))
     except SQLAlchemyError as err:
