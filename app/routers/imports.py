@@ -29,4 +29,10 @@ def importer_dump(
     db: DBSession,
     id_utilisateur: CurrentUser,
 ) -> ImportResponse:
+    """Enregistre le diagramme tiré d'un dump, réservé au responsable du projet. Le dump lui-même n'est jamais reçu.
+
+    Le navigateur envoie le diagramme ChartDB, les caractéristiques du fichier et le rapport d'import ; seuls ceux-ci
+    sont conservés (RG-24). Remplacer un schéma non vide demande confirme_remplacement (409 sinon). L'import ne crée
+    pas de version.
+    """
     return importer_diagramme(db, id_projet, id_utilisateur, requete)

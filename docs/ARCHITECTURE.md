@@ -47,6 +47,8 @@ app/
                          + la dépendance projet_modifiable
     relations.py         POST /api/projets/{id_projet}/relations (réutilise projet_modifiable de tables.py)
                          DELETE /api/projets/{id_projet}/relations/{id_relation}
+    versions.py          POST et GET /api/projets/{id_projet}/versions, GET …/versions/{id_version}
+                         + les dépendances projet_versionnable (responsable) et projet_consultable (participant)
 
   services/              couche 2 : logique métier et accès à la base (SQL)
     acces.py             charger_projet, exiger_participant, exiger_responsable, exiger_concepteur
@@ -59,6 +61,7 @@ app/
                          table, ou d'une de ses colonnes : 409 de CU 2.2 et 2.3) (+ vérifications privées)
     modification_table.py  modifier_table (CU 2.2) : six changements, un par requête, état avant et après
     relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles), supprimer_relation (+ _relation_visible)
+    versions.py          creer_version (CU 3.1), lister_versions et consulter_version (CU 3.2)
 
   schemas/               objets de transfert (DTO) Pydantic
     chartdb.py           objets du format ChartDB : DBTable, DBField, DBIndex, DBRelationship, Diagramme
@@ -67,6 +70,7 @@ app/
     tables.py            TableAjout, TableAjoutee, TableSupprimee
     modification_table.py  ModificationTable (union discriminée sur `nature`), TableModifiee
     relations.py         RelationAjout, RelationAjoutee, RelationSupprimee
+    versions.py          VersionCreation, VersionCreee, VersionResume, VersionConsultee
     regles.py            règles de nommage (RG-10), Avertissement, avertissements de nommage, de clé primaire et de relation
                          (compatibilité de types : FAMILLES_TYPES, compatibilite_types)
     mots_reserves.py     mots réservés de MySQL 8.4 et de PostgreSQL 16 (avec leur source)
@@ -445,11 +449,10 @@ Corps d'erreur : `{"detail": …}`.
 | Cible d'une relation | Colonne `unique` ou clé primaire simple ; une clé primaire composite ou un index unique mono-colonne ne comptent pas. |
 | Relations et index à la suppression d'une table | Non traités : ils disparaissent du schéma avec leur table (à confirmer avec CU 2.4 et 2.5). |
 | Index d'une colonne supprimée (CU 2.2) | Masqué dans la réponse et l'historique de `PATCH`, mais `GET /api/projets/{id}` et le 409 de CU 2.3 le montrent encore (leurs fonctions n'ont pas été modifiées). |
-| Versions, approbation, scripts de migration, export | Non réalisés (CU 3.x). |
+| Versions | Création d'une version nommée (CU 3.1), liste et consultation (CU 3.2) réalisées. Comparaison, soumission, approbation, scripts de migration et export : non réalisés (CU 3.3 à 3.7). |
 | Doublon de SQL | Les `INSERT` de `services/tables.py` sont recopiés de `importer.py` : à factoriser dans un commit `[REFACTOR]`. |
 | Coût de l'état avant | `supprimer_table` relit tout le diagramme du projet pour en extraire une table : simple, mais à optimiser si les schémas grossissent. |
-| Dépendances | `pydantic` et `pytest` ne sont pas épinglés dans `requirements.txt` (et `pytest` y figure alors qu'il est dans `requirements-dev.txt`). |
-| Intégration continue | Absente : les tests se lancent à la main avant chaque PR. |
+| Intégration continue | GitHub Actions : linters, `pytest` et tests e2e à chaque PR (`ci.yml`), release à chaque tag `v*` (`release.yml`). Pas encore de déploiement automatique. |
 
 ---
 

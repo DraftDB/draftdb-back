@@ -15,7 +15,7 @@
    Quand le dossier est silencieux, proposer un choix et l'indiquer dans la PR (section « Points à valider »).
 6. **Avant de coder, lire la section du dossier qui décrit le cas d'utilisation** (chapitre 4) et le contrat
    de la route (§ 5.1), puis `docs/CONTRAT_API.md` et `docs/ARCHITECTURE.md`.
-7. **Toute fonctionnalité est testée** et les tests passent (`python -m pytest`) avant de proposer une PR.
+7. **Toute fonctionnalité est testée** et les tests passent (`uv run pytest`) avant de proposer une PR.
 8. **Confirmer avant toute action difficile à annuler** (supprimer des données, `docker compose down -v`,
    réécrire l'historique Git, merger une PR).
 9. **Ne jamais inventer** : si une information manque (ticket Jira vide, règle absente du dossier), le dire.
@@ -70,8 +70,8 @@ app/
   config.py          configuration lue dans .env (connexion base, taille max d'un import)
   database.py        get_db : une session par requête, AUCUN commit automatique
   security.py        get_current_user : identification (provisoire, en-tête X-User-Id)
-  routers/           une route par sujet (health, imports, ouverture, projets, relations, tables)
-  services/          logique métier (acces, ecritures, importer, lecture, modification_table, projets, relations, tables)
+  routers/           une route par sujet (health, imports, ouverture, projets, relations, tables, versions)
+  services/          logique métier (acces, ecritures, importer, lecture, modification_table, projets, relations, tables, versions)
   schemas/           DTO Pydantic : objets ChartDB (chartdb.py), requêtes et réponses
 db/
   01_schema.sql      schéma de la base, SOURCE DE VÉRITÉ (traduction du MLD)
@@ -90,9 +90,8 @@ puis l'inclure dans `app/main.py`.
 ```bash
 cp .env.example .env                       # une seule fois (PowerShell : Copy-Item)
 docker compose up -d                       # PostgreSQL 16 (schéma + seed au 1er démarrage du volume)
-python -m venv .venv && source .venv/bin/activate     # Windows : .venv\Scripts\Activate.ps1
-python -m pip install -r requirements-dev.txt
-python -m uvicorn app.main:app --reload    # http://127.0.0.1:8000/api/docs
+uv sync --all-groups                       # crée .venv et installe les dépendances (développement compris)
+uv run fastapi dev                         # http://127.0.0.1:8000/api/docs
 ```
 
 - Le schéma et le seed ne se jouent qu'au **premier démarrage du volume**. Pour les rejouer :
@@ -105,8 +104,8 @@ python -m uvicorn app.main:app --reload    # http://127.0.0.1:8000/api/docs
 ## Tester
 
 ```bash
-python -m pytest                           # tout
-python -m pytest tests/test_x.py -v        # un fichier
+uv run pytest                              # tout
+uv run pytest tests/test_x.py -v           # un fichier
 ```
 
 - Tests marqués `integration` : ils ont besoin de la base démarrée et d'un `.env`, sinon ils sont **sautés**.
@@ -140,7 +139,8 @@ python -m pytest tests/test_x.py -v        # un fichier
 - Routes : `GET /api/health`, `POST /api/projets`, `GET /api/projets/{id}`, `POST /api/projets/{id}/import`,
   `POST /api/projets/{id}/tables`, `PATCH /api/projets/{id}/tables/{id_table}`, `DELETE /api/projets/{id}/tables/{id_table}`,
   `POST /api/projets/{id}/relations` (source = colonne qui porte la clé étrangère, cible = colonne référencée),
-  `DELETE /api/projets/{id}/relations/{id_relation}` (retire la ligne, l'état avant reste dans l'opération).
+  `DELETE /api/projets/{id}/relations/{id_relation}` (retire la ligne, l'état avant reste dans l'opération),
+  `POST /api/projets/{id}/versions` (responsable), `GET /api/projets/{id}/versions` et `GET …/versions/{id_version}` (participant).
 
 ## Base de données
 
@@ -199,7 +199,10 @@ python -m pytest tests/test_x.py -v        # un fichier
   « Create a merge commit », en cochant « Delete branch ».
 - Un push sur une branche de PR écarte les approbations déjà données : mettre la branche à jour **avant** de
   demander les relectures.
-- Aucun CI pour l'instant : lancer `python -m pytest` avant chaque PR.
+- La CI GitHub Actions (`.github/workflows/ci.yml`) lance les linters, `pytest` et les tests e2e sur chaque PR vers
+  `develop` et `main` : elle doit être verte avant le merge. Lancer quand même `uv run pytest` avant d'ouvrir la PR.
+- Release : un tag `v*` poussé sur `main` crée la release GitHub (`.github/workflows/release.yml`). La version affichée
+  par Swagger (`version=` dans `app/main.py`) doit suivre le tag.
 
 ## Périmètre et interdits
 

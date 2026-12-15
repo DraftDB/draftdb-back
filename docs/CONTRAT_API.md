@@ -2,7 +2,7 @@
 
 Contrat entre le **front** (éditeur ChartDB adapté) et le **back** (ce dépôt) : pour chaque route, ce que le front
 envoie, ce que le serveur renvoie, et dans quels cas il refuse. **Les exemples sont de vraies réponses du serveur**
-(état au 22/11/2026, sprint 1).
+(sprint 1 au 22/11/2026 ; routes des versions au 15/12/2026).
 
 Source : dossier de conception V1.2, chapitre 5.1, complété par ce qui a été réalisé. Les écarts avec le dossier sont
 listés au [§ 5](#5-écarts-et-choix-par-rapport-au-dossier). Toute modification de ce contrat se discute avec le
@@ -21,6 +21,9 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`DELETE /api/projets/{id_projet}/tables/{id_table}`](#36-delete-apiprojetsid_projettablesid_table-cu-23) | CU 2.3 | concepteur |
 | [`POST /api/projets/{id_projet}/relations`](#37-post-apiprojetsid_projetrelations-cu-24) | CU 2.4 | concepteur |
 | [`DELETE /api/projets/{id_projet}/relations/{id_relation}`](#38-delete-apiprojetsid_projetrelationsid_relation-suite-du-cu-24) | suite du CU 2.4 | concepteur |
+| [`POST /api/projets/{id_projet}/versions`](#39-post-apiprojetsid_projetversions-cu-31) | CU 3.1 | responsable |
+| [`GET /api/projets/{id_projet}/versions`](#310-get-apiprojetsid_projetversions-cu-32) | CU 3.2 | participant |
+| [`GET /api/projets/{id_projet}/versions/{id_version}`](#311-get-apiprojetsid_projetversionsid_version-cu-32) | CU 3.2 | participant |
 
 ---
 
@@ -179,7 +182,7 @@ Vérifie que l'API et la base répondent. Aucune identification.
 { "status": "ok", "database": "ok" }
 ```
 
-**Réponse 503** (base injoignable) : `{ "status": "error", "database": "indisponible" }`
+**Réponse 503** (base injoignable) : `{ "detail": "database indisponible" }`
 
 ---
 
@@ -795,6 +798,161 @@ Le 404 de la relation porte un **motif métier** : le front le distingue du 404 
 
 ---
 
+### 3.9 `POST /api/projets/{id_projet}/versions` (CU 3.1)
+
+Fige l'état courant du schéma sous un nom : la version est créée au statut **brouillon** (RG-19). Le serveur construit
+lui-même l'instantané à partir du dernier état du projet (P2) : le front n'envoie que le nom et la description.
+
+**Droits** : **responsable** du projet.
+
+**Entrée**
+
+| Paramètre | Où | Obligatoire | Règle |
+|---|---|---|---|
+| `id_projet` | chemin | oui | UUID |
+| `X-User-Id` | en-tête | oui | |
+| `nom` | corps | oui | 1 à 100 caractères, espaces de bord retirés ; unique dans le projet (RG-18) |
+| `description` | corps | oui | 1 à 500 caractères, espaces de bord retirés |
+
+```json
+{ "nom": "V1 avant revue", "description": "Schéma initial avec la table client" }
+```
+
+**Réponse 201** (l'instantané n'est pas renvoyé)
+
+```json
+{
+  "id_version": "c6397fcd-248b-4724-89d4-cf7260cc1576",
+  "id_projet": "ca7e2c79-54a2-4253-a2ec-3e8703b54889",
+  "nature": "NOMMEE",
+  "numero": 1,
+  "nom": "V1 avant revue",
+  "description": "Schéma initial avec la table client",
+  "statut": "BROUILLON",
+  "numero_sequence": 1,
+  "date_creation": "2026-12-15T16:28:12.477826Z",
+  "id_auteur": "00000000-0000-0000-0000-000000000001"
+}
+```
+
+- `numero` : 1, 2, 3… attribué par le serveur, propre au projet, jamais réutilisé (RG-18).
+- `numero_sequence` : le numéro de séquence **courant** du projet, celui de la dernière opération incluse (RG-16, RG-17).
+
+**Écrit en base** (une seule transaction, projet verrouillé) : une ligne `version` (nature `NOMMEE`, instantané au
+format ChartDB) et un événement `VERSION` dans `evenement_journal`. **Ni `projet`, ni `operation`, ni le schéma ne sont
+modifiés** : une version est une étiquette, pas une opération.
+
+**Erreurs** (dans cet ordre : 401, 404, 403, 422)
+
+| Code | Cas |
+|---|---|
+| 401 | Utilisateur non identifié : `{"detail": "Utilisateur non identifié (en-tête X-User-Id manquant)."}` |
+| 404 | Projet introuvable : `{"detail": "Projet introuvable."}` |
+| 403 | Ne participe pas au projet (`"Vous ne participez pas à ce projet."`), ou n'en est pas le responsable (`"Seul le responsable du projet peut effectuer cette action."`) |
+| 422 | Nom ou description absent, vide ou trop long (`detail` en liste) |
+| 422 | Nom déjà pris dans le projet : `{"detail": "Une version du projet porte déjà le nom 'V1 avant revue' (RG-18)."}` |
+| 422 | Valeur refusée par la base (caractère NUL) : rien n'est écrit |
+
+---
+
+### 3.10 `GET /api/projets/{id_projet}/versions` (CU 3.2)
+
+Liste les versions du projet, **nommées et automatiques**, de la plus récente à la plus ancienne (numéro de séquence,
+puis date). Liste légère : **jamais l'instantané**. Lecture seule : rien n'est écrit, pas même dans le journal.
+
+**Droits** : participant du projet, quel que soit son rôle.
+
+**Entrée** : `id_projet` (chemin, UUID), `X-User-Id` (en-tête).
+
+**Réponse 200** (liste vide `[]` si le projet n'a aucune version)
+
+```json
+[
+  {
+    "id_version": "c6397fcd-248b-4724-89d4-cf7260cc1576",
+    "id_projet": "ca7e2c79-54a2-4253-a2ec-3e8703b54889",
+    "nature": "NOMMEE",
+    "numero": 1,
+    "nom": "V1 avant revue",
+    "description": "Schéma initial avec la table client",
+    "statut": "BROUILLON",
+    "numero_sequence": 1,
+    "date_creation": "2026-12-15T16:28:12.477826Z",
+    "id_auteur": "00000000-0000-0000-0000-000000000001"
+  }
+]
+```
+
+- Une version **automatique** a `numero`, `nom`, `description` et `statut` à `null`, et peut ne pas avoir d'auteur.
+- `statut` : `BROUILLON`, `EN_ATTENTE`, `APPROUVEE` ou `REFUSEE` (RG-19) ; seul `BROUILLON` est produit aujourd'hui.
+
+**Erreurs** : 401 (non identifié), 404 (`"Projet introuvable."`), 403 (`"Vous ne participez pas à ce projet."`),
+422 (`id_projet` n'est pas un UUID).
+
+---
+
+### 3.11 `GET /api/projets/{id_projet}/versions/{id_version}` (CU 3.2)
+
+Renvoie une version et son **diagramme figé**, au format ChartDB (P1), lu tel quel (RG-17). Le schéma courant, les
+versions et le journal des opérations ne sont pas modifiés.
+
+**Droits** : participant du projet, quel que soit son rôle.
+
+**Entrée** : `id_projet` et `id_version` (chemin, UUID), `X-User-Id` (en-tête).
+
+**Réponse 200** : les champs de la liste, plus `diagramme`.
+
+```json
+{
+  "id_version": "c6397fcd-248b-4724-89d4-cf7260cc1576",
+  "id_projet": "ca7e2c79-54a2-4253-a2ec-3e8703b54889",
+  "nature": "NOMMEE",
+  "numero": 1,
+  "nom": "V1 avant revue",
+  "description": "Schéma initial avec la table client",
+  "statut": "BROUILLON",
+  "numero_sequence": 1,
+  "date_creation": "2026-12-15T16:28:12.477826Z",
+  "id_auteur": "00000000-0000-0000-0000-000000000001",
+  "diagramme": {
+    "id": "ca7e2c79-54a2-4253-a2ec-3e8703b54889",
+    "name": "Gestion des commandes",
+    "databaseType": "generic",
+    "tables": [
+      {
+        "id": "tbl_client_01", "name": "client", "schema": "public", "x": 0.0, "y": 0.0,
+        "color": "#8eb7ff", "isView": false, "indexes": [], "createdAt": 1797352092461,
+        "fields": [
+          {
+            "id": "fld_client_id_01", "name": "id", "type": { "id": "integer", "name": "integer" },
+            "primaryKey": true, "unique": true, "nullable": false, "increment": false, "createdAt": 1797352092461
+          }
+        ]
+      }
+    ],
+    "relationships": [], "dependencies": [], "areas": [], "notes": [], "customTypes": [],
+    "createdAt": 1797352092443, "updatedAt": 1797352092443
+  }
+}
+```
+
+**Écrit en base** : un seul événement `CONSULTATION` dans `evenement_journal` (même transaction que la lecture : si
+l'inscription échoue, rien ne reste).
+
+**Erreurs** (dans cet ordre : 401, 404 projet, 403, 404 version)
+
+| Code | Cas |
+|---|---|
+| 401 | Utilisateur non identifié |
+| 404 | Projet introuvable : `{"detail": "Projet introuvable."}` |
+| 403 | Ne participe pas au projet |
+| 404 | Version inexistante **ou d'un autre projet** : `{"detail": "Version introuvable."}` (son existence n'est pas révélée) |
+| 422 | `id_projet` ou `id_version` n'est pas un UUID (`detail` en liste) |
+
+Les discussions de l'époque (EX-13) ne sont pas encore jointes : elles viendront avec les CU 2.8 à 2.11.
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -807,6 +965,9 @@ Le 404 de la relation porte un **motif métier** : le front le distingue du 404 
 | `DELETE …/tables/{id_table}` | 401 → 404 → 403 → 422 (paramètres) → 404 (table) → 409 → écriture |
 | `POST …/relations` | 401 → 404 → 403 → 422 (corps) → 422 (éléments trouvés et actifs, identifiant libre, source ≠ cible, cible unique, nom libre) → avertissements → écriture |
 | `DELETE …/relations/{id_relation}` | 401 → 404 → 403 → 422 (paramètre) → 404 (relation) → écriture |
+| `POST …/versions` | 401 → 404 → 403 (participant) → 403 (responsable) → 422 (corps) → 422 (nom pris) → écriture |
+| `GET …/versions` | 401 → 404 → 403 → lecture |
+| `GET …/versions/{id_version}` | 401 → 404 (projet) → 403 → 404 (version) → lecture et événement `CONSULTATION` |
 
 ---
 
@@ -844,6 +1005,9 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Clé primaire (CU 2.2) | Seul l'indicateur des colonnes change ; l'ordre de `ids_colonnes` n'est pas conservé et les index `isPrimaryKey` ne sont pas touchés |
 | Colonne supprimée | Son identifiant ne peut pas resservir (P3) : pas de restauration d'une colonne seule |
 | Prise de main (RG-29) | Non contrôlée pour `PATCH` non plus (CU 2.6) |
+| Longueurs d'une version | Nom 100 caractères, description 500 : longueurs de `db/01_schema.sql`, le dossier ne les précise pas (§ 4.9.12, à valider) |
+| Unicité du nom d'une version (RG-18) | Comparaison **exacte**, casse comprise (contrainte `uq_version_nom`), à la différence des noms de tables (RG-10) |
+| Droit de créer une version | Responsable du projet seulement (CU 3.1) ; tout participant peut lister et consulter (CU 3.2) |
 
 ---
 
@@ -864,3 +1028,7 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **`avertissements` de `PATCH` est une liste** (vide ou non), `avertissement` son premier élément ou `null` : table sans clé primaire, relation incompatible.
 - **Pas de temps réel** pour l'instant : un ajout, une modification ou une suppression n'est pas poussé aux autres participants.
 - **Un dump n'est jamais envoyé** : seul le diagramme, le nom, le dialecte et la taille du fichier, et le rapport.
+- **Créer une version** : `POST …/versions` avec `nom` et `description` seulement ; le serveur fige lui-même le dernier
+  état. Réservé au responsable (403 sinon) ; un nom déjà pris donne un 422 avec un `detail` en texte.
+- **Historique** : `GET …/versions` pour la liste (sans diagramme), puis `GET …/versions/{id_version}` pour afficher un
+  diagramme figé, en lecture seule. Un 404 `"Version introuvable."` veut dire inexistante ou d'un autre projet.
