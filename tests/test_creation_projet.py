@@ -108,9 +108,9 @@ def test_nul_refuse_par_la_base_422_rollback(client_db, monde, db_session, corps
 def test_atomicite_si_le_journal_echoue(client_db, monde, db_session, monkeypatch):
     """Si une écriture échoue en cours de route, rien n'est enregistré (une seule transaction)."""
     from app.services import projets as svc
-    def casse(*a, **k):
-        raise svc.DataError("INSERT", {}, Exception("boom"))
-    monkeypatch.setattr(svc, "bindparam", casse)
+    # Événement que PostgreSQL refuse (nature de 41 caractères pour un VARCHAR(40)) : vraie DataError de la base.
+    reel = svc.EvenementJournal
+    monkeypatch.setattr(svc, "EvenementJournal", lambda **k: reel(**{**k, "nature": "X" * 41}))
     assert _creer(client_db, monde, {"nom": "Atomique"}).status_code == 422
     assert _ecrit_par_la_creation(db_session, monde["responsable"]) == (0, 0, 0)
 

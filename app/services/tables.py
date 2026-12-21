@@ -1,12 +1,18 @@
 """Ajout (CU 2.1, DRAFTDB-42) et suppression (CU 2.3, DRAFTDB-43) d'une table du schéma d'un projet."""
 
+# Les clés ChartDB d'une relation (_liens_de_la_table) reprennent celles de services/lecture.py (_relations) : doublon
+# voulu (P1). Pylint ne le voyait pas tant que ce fichier contenait des chaînes SQL entre triples guillemets, qu'il
+# prenait pour des docstrings non refermées.
+# pylint: disable=duplicate-code
+
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import Executable, delete, exists, func, insert, or_, select, update
 from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.modeles import Colonne, ColonneIndex, ElementSchema, IndexSchema, TableSchema
 from app.schemas.avertissements import TableAjoutee, avertissement_cle_primaire, avertissements_table
 from app.schemas.chartdb import Diagramme
 from app.schemas.projets import ProjetOuvertComplet
@@ -14,23 +20,54 @@ from app.schemas.tables import TableAjout, TableSupprimee
 from app.schemas.types_colonnes import noms_types_personnalises, types_admis, types_inconnus
 from app.services.ecritures import inscrire_operation, refuser_ecriture
 from app.services.importer import LignesSchema, construire_lignes
-from app.services.lecture import lire, reconstituer_diagramme, relations_visibles
-
-_INSERER_ELEMENT = "INSERT INTO element_schema (id_element, nature, id_projet) VALUES (:id, :nature, :projet)"
-_INSERER_COLONNE = """INSERT INTO colonne (id_element, nom, rang, type_donnee, taille, precision_num, echelle, nullable,
-                                           est_unique, cle_primaire, auto_increment, valeur_defaut, interclassement,
-                                           commentaire, id_table)
-                      VALUES (:id, :nom, :rang, :type_donnee, :taille, :precision_num, :echelle, :nullable, :est_unique,
-                              :cle_primaire, :auto_increment, :valeur_defaut, :interclassement, :commentaire,
-                              :id_table)"""
-_INSERER_INDEX = """INSERT INTO index_schema (id_index, nom, est_unique, type_index, est_cle_primaire, id_table)
-                    VALUES (:id, :nom, :est_unique, :type_index, :est_cle_primaire, :id_table)"""
-_INSERER_COLONNE_INDEX = "INSERT INTO colonne_index (id_index, id_colonne, rang) VALUES (:id_index, :id_colonne, :rang)"
+from app.services.lecture import reconstituer_diagramme, relations_visibles
 
 
-def _executer(db: Session, sql: str, lignes: list[dict]) -> None:
+def _executer(db: Session, instruction: Executable, lignes: list[dict]) -> None:
+    """Exécute un insert() ou un update() de l'ORM pour toutes les lignes d'un coup (rien si la liste est vide).
+
+    Les lignes sont envoyées tout de suite (pas au flush) : un refus de la base remonte ici, dans le try de l'appelant.
+    render_nulls : une valeur None est écrite NULL, comme avant, au lieu d'être omise de l'INSERT par l'ORM (ce qui
+    laisserait la base appliquer son défaut et couperait l'envoi en plusieurs lots).
+    """
     if lignes:
-        db.execute(text(sql), lignes)
+        db.execute(instruction, lignes, execution_options={"render_nulls": True})
+
+
+# Les lignes de construire_lignes (services/importer.py) portent les noms des paramètres du SQL d'origine ; l'ORM
+# attend les noms des attributs des modèles. Ces fonctions font la traduction, sans changer les valeurs.
+def _attributs_element(e: dict) -> dict:
+    return {"id_element": e["id"], "nature": e["nature"], "id_projet": e["projet"]}
+
+
+def _attributs_table(t: dict) -> dict:
+    return {
+        "id_element": t["id"],
+        "nom": t["nom"],
+        "schema_sql": t["schema_sql"],
+        "position_x": t["x"],
+        "position_y": t["y"],
+        "largeur": t["largeur"],
+        "couleur": t["couleur"],
+        "commentaire": t["commentaire"],
+        "est_vue": t["est_vue"],
+    }
+
+
+def _attributs_colonne(c: dict, *, avec_table: bool = True) -> dict:
+    """Sans `avec_table`, la table de la colonne n'est pas réécrite (mise à jour d'une colonne reprise)."""
+    attributs = {"id_element": c["id"], **{k: v for k, v in c.items() if k not in {"id", "id_table"}}}
+    if avec_table:
+        attributs["id_table"] = c["id_table"]
+    return attributs
+
+
+def _attributs_index(i: dict, *, avec_table: bool = True) -> dict:
+    """Sans `avec_table`, la table de l'index n'est pas réécrite (mise à jour d'un index repris)."""
+    attributs = {"id_index": i["id"], **{k: v for k, v in i.items() if k not in {"id", "id_table"}}}
+    if avec_table:
+        attributs["id_table"] = i["id_table"]
+    return attributs
 
 
 def _verifier_nom_libre(db: Session, id_projet: UUID, table: TableAjout) -> None:
@@ -40,13 +77,17 @@ def _verifier_nom_libre(db: Session, id_projet: UUID, table: TableAjout) -> None
     étant équivalents. « Client » et « client » sont la même table pour PostgreSQL et pour MySQL
     sous Windows et macOS.
     """
-    prise = db.execute(
-        text("""SELECT 1 FROM table_schema t
-                JOIN element_schema e ON e.id_element = t.id_element
-                WHERE e.id_projet = :p AND e.date_suppression IS NULL
-                  AND lower(t.nom) = lower(:nom) AND lower(COALESCE(t.schema_sql, '')) = lower(:schema)"""),
-        {"p": id_projet, "nom": table.name, "schema": table.schema_sql or ""},
-    ).first()
+    prise = db.scalar(
+        select(TableSchema.id_element)
+        .join(ElementSchema, ElementSchema.id_element == TableSchema.id_element)
+        .where(
+            ElementSchema.id_projet == id_projet,
+            ElementSchema.date_suppression.is_(None),
+            func.lower(TableSchema.nom) == func.lower(table.name),
+            func.lower(func.coalesce(TableSchema.schema_sql, "")) == func.lower(table.schema_sql or ""),
+        )
+        .limit(1),
+    )
     if prise is not None:
         raise HTTPException(
             status_code=422,
@@ -80,10 +121,15 @@ def _restauration(db: Session, id_projet: UUID, table: TableAjout) -> bool:
     existants = {
         r["id_element"]: r
         for r in db.execute(
-            text("""SELECT e.id_element, e.nature, e.id_projet, e.date_suppression, c.id_table
-                    FROM element_schema e LEFT JOIN colonne c ON c.id_element = e.id_element
-                    WHERE e.id_element = ANY(:ids)"""),
-            {"ids": [table.id, *(champ.id for champ in table.fields)]},
+            select(
+                ElementSchema.id_element,
+                ElementSchema.nature,
+                ElementSchema.id_projet,
+                ElementSchema.date_suppression,
+                Colonne.id_table,
+            )
+            .outerjoin(Colonne, Colonne.id_element == ElementSchema.id_element)
+            .where(ElementSchema.id_element.in_([table.id, *(champ.id for champ in table.fields)])),
         ).mappings()
     }
     ancienne = existants.get(table.id)
@@ -106,8 +152,7 @@ def _restauration(db: Session, id_projet: UUID, table: TableAjout) -> bool:
     ids_index = [index.id for index in table.indexes]
     if ids_index:
         for id_index, id_table in db.execute(
-            text("SELECT id_index, id_table FROM index_schema WHERE id_index = ANY(:ids)"),
-            {"ids": ids_index},
+            select(IndexSchema.id_index, IndexSchema.id_table).where(IndexSchema.id_index.in_(ids_index)),
         ).all():
             if not (restauration and id_table == table.id):
                 refuses.append(id_index)
@@ -122,17 +167,11 @@ def _restauration(db: Session, id_projet: UUID, table: TableAjout) -> bool:
 
 def _inserer(db: Session, lignes: LignesSchema) -> None:
     """Nouvelle table : la table, ses colonnes et ses index sont insérés."""
-    _executer(db, _INSERER_ELEMENT, lignes.elements)
-    _executer(
-        db,
-        """INSERT INTO table_schema (id_element, nom, schema_sql, position_x, position_y, largeur, couleur,
-                                               commentaire, est_vue)
-                     VALUES (:id, :nom, :schema_sql, :x, :y, :largeur, :couleur, :commentaire, :est_vue)""",
-        lignes.tables,
-    )
-    _executer(db, _INSERER_COLONNE, lignes.colonnes)
-    _executer(db, _INSERER_INDEX, lignes.index)
-    _executer(db, _INSERER_COLONNE_INDEX, lignes.colonnes_index)
+    _executer(db, insert(ElementSchema), [_attributs_element(e) for e in lignes.elements])
+    _executer(db, insert(TableSchema), [_attributs_table(t) for t in lignes.tables])
+    _executer(db, insert(Colonne), [_attributs_colonne(c) for c in lignes.colonnes])
+    _executer(db, insert(IndexSchema), [_attributs_index(i) for i in lignes.index])
+    _executer(db, insert(ColonneIndex), lignes.colonnes_index)  # mêmes noms que les attributs du modèle
 
 
 def _restaurer(db: Session, id_table: str, lignes: LignesSchema) -> None:
@@ -144,59 +183,45 @@ def _restaurer(db: Session, id_table: str, lignes: LignesSchema) -> None:
       n'a pas d'historique propre, son état passé reste dans l'opération de suppression de la table (donnees_avant).
     - Les relations ne sont pas dans le corps : celles dont les deux colonnes sont de nouveau actives réapparaissent,
       ce qui est le comportement attendu d'une annulation.
+
+    Les mises à jour par clé primaire passent par update(Modèle) avec une liste de lignes (UPDATE … WHERE clé = …).
     """
     ids_colonnes = [c["id"] for c in lignes.colonnes]
     reprises = set(
-        db.execute(
-            text("SELECT id_element FROM colonne WHERE id_table = :t AND id_element = ANY(:ids)"),
-            {"t": id_table, "ids": ids_colonnes},
-        ).scalars(),
+        db.scalars(
+            select(Colonne.id_element).where(Colonne.id_table == id_table, Colonne.id_element.in_(ids_colonnes)),
+        ),
     )
     db.execute(
-        text("UPDATE element_schema SET date_suppression = NULL WHERE id_element = ANY(:ids)"),
-        {"ids": [id_table, *reprises]},
+        update(ElementSchema).where(ElementSchema.id_element.in_([id_table, *reprises])).values(date_suppression=None),
+    )
+    _executer(db, update(TableSchema), [_attributs_table(t) for t in lignes.tables])
+    _executer(
+        db,
+        update(Colonne),
+        [_attributs_colonne(c, avec_table=False) for c in lignes.colonnes if c["id"] in reprises],
     )
     _executer(
         db,
-        """UPDATE table_schema SET nom = :nom, schema_sql = :schema_sql, position_x = :x, position_y = :y,
-                            largeur = :largeur, couleur = :couleur, commentaire = :commentaire, est_vue = :est_vue
-                     WHERE id_element = :id""",
-        lignes.tables,
+        insert(ElementSchema),
+        [_attributs_element(e) for e in lignes.elements if e["nature"] == "COLONNE" and e["id"] not in reprises],
     )
-    _executer(
-        db,
-        """UPDATE colonne SET nom = :nom, rang = :rang, type_donnee = :type_donnee, taille = :taille,
-                            precision_num = :precision_num, echelle = :echelle, nullable = :nullable,
-                            est_unique = :est_unique, cle_primaire = :cle_primaire, auto_increment = :auto_increment,
-                            valeur_defaut = :valeur_defaut, interclassement = :interclassement,
-                            commentaire = :commentaire
-                     WHERE id_element = :id""",
-        [c for c in lignes.colonnes if c["id"] in reprises],
-    )
-    _executer(
-        db,
-        _INSERER_ELEMENT,
-        [e for e in lignes.elements if e["nature"] == "COLONNE" and e["id"] not in reprises],
-    )
-    _executer(db, _INSERER_COLONNE, [c for c in lignes.colonnes if c["id"] not in reprises])
+    _executer(db, insert(Colonne), [_attributs_colonne(c) for c in lignes.colonnes if c["id"] not in reprises])
 
     ids_index = [i["id"] for i in lignes.index]
     db.execute(  # anciens index absents du corps (colonne_index suit par ON DELETE CASCADE)
-        text("DELETE FROM index_schema WHERE id_table = :t AND NOT (id_index = ANY(:ids))"),
-        {"t": id_table, "ids": ids_index},
+        delete(IndexSchema).where(IndexSchema.id_table == id_table, IndexSchema.id_index.not_in(ids_index)),
     )
-    anciens = set(db.execute(text("SELECT id_index FROM index_schema WHERE id_table = :t"), {"t": id_table}).scalars())
+    anciens = set(db.scalars(select(IndexSchema.id_index).where(IndexSchema.id_table == id_table)))
     if anciens:
-        db.execute(text("DELETE FROM colonne_index WHERE id_index = ANY(:ids)"), {"ids": list(anciens)})
+        db.execute(delete(ColonneIndex).where(ColonneIndex.id_index.in_(anciens)))
     _executer(
         db,
-        """UPDATE index_schema SET nom = :nom, est_unique = :est_unique, type_index = :type_index,
-                            est_cle_primaire = :est_cle_primaire
-                     WHERE id_index = :id""",
-        [i for i in lignes.index if i["id"] in anciens],
+        update(IndexSchema),
+        [_attributs_index(i, avec_table=False) for i in lignes.index if i["id"] in anciens],
     )
-    _executer(db, _INSERER_INDEX, [i for i in lignes.index if i["id"] not in anciens])
-    _executer(db, _INSERER_COLONNE_INDEX, lignes.colonnes_index)
+    _executer(db, insert(IndexSchema), [_attributs_index(i) for i in lignes.index if i["id"] not in anciens])
+    _executer(db, insert(ColonneIndex), lignes.colonnes_index)
 
 
 def ajouter_table(db: Session, projet: ProjetOuvertComplet, id_utilisateur: UUID, table: TableAjout) -> TableAjoutee:
@@ -248,12 +273,15 @@ def _table_active(db: Session, id_projet: UUID, id_table: str) -> bool:
     """La table figure-t-elle dans le schéma courant du projet (non supprimée) ?"""
     try:
         return (
-            db.execute(
-                text("""SELECT 1 FROM table_schema t
-                    JOIN element_schema e ON e.id_element = t.id_element
-                    WHERE t.id_element = :t AND e.id_projet = :p AND e.date_suppression IS NULL"""),
-                {"t": id_table, "p": id_projet},
-            ).first()
+            db.scalar(
+                select(TableSchema.id_element)
+                .join(ElementSchema, ElementSchema.id_element == TableSchema.id_element)
+                .where(
+                    TableSchema.id_element == id_table,
+                    ElementSchema.id_projet == id_projet,
+                    ElementSchema.date_suppression.is_(None),
+                ),
+            )
             is not None
         )
     except DataError:  # identifiant que la base refuse (NUL, par exemple) : aucune table n'en porte un
@@ -275,15 +303,12 @@ def _liens_de_la_table(db: Session, id_table: str, id_colonne: str | None = None
         if id_colonne is None
         else relations_visibles(db, id_colonnes=[id_colonne])
     )
-    index = lire(
-        db,
-        """SELECT i.id_index, i.nom FROM index_schema i
-           WHERE i.id_table = :t
-             AND (CAST(:c AS VARCHAR) IS NULL
-                  OR EXISTS (SELECT 1 FROM colonne_index ci WHERE ci.id_index = i.id_index AND ci.id_colonne = :c))
-           ORDER BY i.id_index""",
-        {"t": id_table, "c": id_colonne},
-    )
+    requete = select(IndexSchema.id_index, IndexSchema.nom).where(IndexSchema.id_table == id_table)
+    if id_colonne is not None:  # seulement les index qui contiennent la colonne
+        requete = requete.where(
+            exists().where(ColonneIndex.id_index == IndexSchema.id_index, ColonneIndex.id_colonne == id_colonne),
+        )
+    index = db.execute(requete.order_by(IndexSchema.id_index)).mappings().all()
     return {
         "cles_etrangeres": [
             {
@@ -332,10 +357,15 @@ def supprimer_table(
     try:
         # Les colonnes déjà supprimées gardent leur date d'origine.
         db.execute(
-            text("""UPDATE element_schema SET date_suppression = now()
-                    WHERE date_suppression IS NULL
-                      AND (id_element = :t OR id_element IN (SELECT id_element FROM colonne WHERE id_table = :t))"""),
-            {"t": id_table},
+            update(ElementSchema)
+            .where(
+                ElementSchema.date_suppression.is_(None),
+                or_(
+                    ElementSchema.id_element == id_table,
+                    ElementSchema.id_element.in_(select(Colonne.id_element).where(Colonne.id_table == id_table)),
+                ),
+            )
+            .values(date_suppression=func.now()),
         )
         operation = {"cible": "table", "action": "suppression", "id_entite": id_table, "avant": avant}
         inscrire_operation(db, id_projet, id_utilisateur, numero_sequence, operation)

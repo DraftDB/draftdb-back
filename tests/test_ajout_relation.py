@@ -400,7 +400,7 @@ def test_atomicite_si_l_operation_echoue(client_db, schema, db_session, monkeypa
 
     def casse(*a, **k):
         raise svc.DataError("INSERT", {}, Exception("boom"))
-    monkeypatch.setattr(ecritures, "bindparam", casse)  # écriture de l'opération (RG-16)
+    monkeypatch.setattr(ecritures, "insert", casse)  # écriture de l'opération (RG-16)
     assert _poster(client_db, schema, _corps()).status_code == 422
     assert _un(db_session, "SELECT count(*) FROM relation WHERE id_relation = :i", i=i("r_cmd_client")) == 0
     assert _nb_operations_relation(db_session, schema) == 0

@@ -224,7 +224,7 @@ def test_atomicite_si_l_operation_echoue(client_db, schema, db_session, monkeypa
 
     def casse(*a, **k):
         raise DataError("INSERT", {}, Exception("boom"))
-    monkeypatch.setattr(ecritures, "bindparam", casse)  # écriture de l'opération (RG-16)
+    monkeypatch.setattr(ecritures, "insert", casse)  # écriture de l'opération (RG-16)
     with pytest.raises(DataError):
         _supprimer(client_db, schema)
     # Le rollback de la route annule aussi les données de la fixture : on vérifie l'absence d'écriture.

@@ -72,7 +72,7 @@ sans doute, mais elles n'ont pas été vérifiées.
 | Python | **3.13** ou plus récent (testé en 3.13 et 3.14 ; la CI utilise 3.14) | API |
 | PostgreSQL | **16** | Base de données (image `postgres:16`) |
 | FastAPI / Uvicorn | >=0.165.1 / >=0.55.0 | API et serveur |
-| SQLAlchemy / psycopg | >=2.1.9 / >=3.3.9 | Accès à la base (SQL direct) |
+| SQLAlchemy / psycopg | >=2.1.9 / >=3.3.9 | Accès à la base (modèles ORM) |
 | Pydantic / pydantic-settings | >=2.14.4 / >=2.16.4 | Validation et configuration |
 | pytest / httpx2 | >=9.2.0 / >=2.17.1 | Tests |
 | pytest-cov | >=7.1.0 | Couverture des tests |
@@ -394,6 +394,7 @@ app/
   routers/         une route par sujet : health, imports, ouverture, projets, relations, tables
   services/        logique métier : acces, ecritures, importer, lecture, modification_table, projets, relations, tables
   schemas/         objets Pydantic : format ChartDB, requêtes et réponses
+  modeles/         modèles ORM des 19 tables, qui décrivent db/01_schema.sql sans le créer
 db/
   01_schema.sql    schéma de la base (19 tables), source de vérité
   02_seed.sql      données de test, développement uniquement

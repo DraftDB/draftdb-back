@@ -581,7 +581,7 @@ def test_atomicite_valeur_refusee_pendant_l_ecriture_de_l_operation(base, monde,
     def casse(*a, **k):
         raise DataError("INSERT", {}, Exception("boom"))
     # L'écriture de l'opération échoue, après le renommage déjà exécuté.
-    monkeypatch.setattr(ecritures, "bindparam", casse)  # écriture de l'opération (RG-16)
+    monkeypatch.setattr(ecritures, "insert", casse)  # écriture de l'opération (RG-16)
     assert _client(base, monde, {"nature": "renommer_table", "name": "clients"}).status_code == 422
     # On retire le faux pour pouvoir relire la base.
     monkeypatch.undo()
@@ -598,7 +598,7 @@ def test_atomicite_erreur_technique_annule_tout_et_remonte(base, monde, db_sessi
 
     def casse(*a, **k):
         raise SQLAlchemyError("boom")
-    monkeypatch.setattr(ecritures, "bindparam", casse)  # écriture de l'opération (RG-16)
+    monkeypatch.setattr(ecritures, "insert", casse)  # écriture de l'opération (RG-16)
     # L'erreur n'est pas convertie en 422 : elle remonte (500).
     with pytest.raises(SQLAlchemyError):
         _client(base, monde, {"nature": "supprimer_colonne", "id_colonne": i("c_email")})

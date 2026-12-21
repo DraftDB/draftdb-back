@@ -8,12 +8,24 @@ from dataclasses import dataclass, field
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import bindparam, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import func, insert, select, update
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.modeles import (
+    Base,
+    Colonne,
+    ColonneIndex,
+    ElementSchema,
+    EvenementJournal,
+    ImportDump,
+    IndexSchema,
+    Operation,
+    Projet,
+    Relation,
+    TableSchema,
+)
 from app.schemas.avertissements import Avertissement, avertissements_noms
 from app.schemas.chartdb import DBField, Diagramme
 from app.schemas.imports import ImportRequest, ImportResponse
@@ -134,9 +146,28 @@ def annexes_depuis(diagramme: Diagramme) -> dict:
     }
 
 
-def _inserer(db: Session, sql: str, lignes: list[dict]) -> None:
+# Les dictionnaires de construire_lignes gardent leurs clés historiques (paramètres des anciennes requêtes, réutilisés
+# par tables.py, relations.py et modification_table.py) : seules les clés qui diffèrent des attributs du modèle sont
+# renommées ici, au moment de l'insertion.
+_ATTRIBUTS_ELEMENT = {"id": "id_element", "projet": "id_projet"}
+_ATTRIBUTS_TABLE = {"id": "id_element", "x": "position_x", "y": "position_y"}
+_ATTRIBUTS_COLONNE = {"id": "id_element"}
+_ATTRIBUTS_INDEX = {"id": "id_index"}
+_ATTRIBUTS_RELATION = {"id": "id_relation"}
+
+
+def _inserer(db: Session, modele: type[Base], lignes: list[dict], attributs: dict[str, str] | None = None) -> None:
+    """Insère toutes les lignes d'un coup (INSERT groupé, pas une requête par ligne).
+
+    render_nulls : une valeur None est envoyée à NULL, comme avant ; sans cette option, l'INSERT groupé de l'ORM
+    omettrait la colonne et la base appliquerait sa valeur par défaut.
+    """
     if lignes:
-        db.execute(text(sql), lignes)
+        noms = attributs or {}
+        db.execute(
+            insert(modele).execution_options(render_nulls=True),
+            [{noms.get(cle, cle): valeur for cle, valeur in ligne.items()} for ligne in lignes],
+        )
 
 
 def importer_diagramme(db: Session, id_projet: UUID, id_utilisateur: UUID, requete: ImportRequest) -> ImportResponse:
@@ -149,11 +180,13 @@ def importer_diagramme(db: Session, id_projet: UUID, id_utilisateur: UUID, reque
         raise HTTPException(status_code=413, detail=f"Fichier trop volumineux (maximum {taille_max} octets).")
 
     nb_tables_existantes = db.execute(
-        text(
-            """SELECT count(*) FROM element_schema WHERE id_projet = :p AND nature = 'TABLE'
-            AND date_suppression IS NULL""",
+        select(func.count())
+        .select_from(ElementSchema)
+        .where(
+            ElementSchema.id_projet == id_projet,
+            ElementSchema.nature == "TABLE",
+            ElementSchema.date_suppression.is_(None),
         ),
-        {"p": id_projet},
     ).scalar_one()
     if nb_tables_existantes > 0 and not requete.confirme_remplacement:
         raise HTTPException(
@@ -168,63 +201,28 @@ def importer_diagramme(db: Session, id_projet: UUID, id_utilisateur: UUID, reque
 
     try:  # ruff: ignore[too-many-statements-in-try-clause]
         # Remplacement : suppression logique de l'état précédent, rien n'est effacé (P4).
+        # synchronize_session=False : aucun élément n'est chargé dans la session, inutile de relire les lignes.
         db.execute(
-            text(
-                "UPDATE element_schema SET date_suppression = now() WHERE id_projet = :p AND date_suppression IS NULL",
-            ),
-            {"p": id_projet},
+            update(ElementSchema)
+            .where(ElementSchema.id_projet == id_projet, ElementSchema.date_suppression.is_(None))
+            .values(date_suppression=func.now())
+            .execution_options(synchronize_session=False),
         )
-        _inserer(
-            db,
-            "INSERT INTO element_schema (id_element, nature, id_projet) VALUES (:id, :nature, :projet)",
-            lignes.elements,
-        )
-        _inserer(
-            db,
-            """INSERT INTO table_schema (id_element, nom, schema_sql, position_x, position_y, largeur, couleur,
-            commentaire, est_vue)
-            VALUES (:id, :nom, :schema_sql, :x, :y, :largeur, :couleur, :commentaire, :est_vue)""",
-            lignes.tables,
-        )
-        _inserer(
-            db,
-            """INSERT INTO colonne (id_element, nom, rang, type_donnee, taille, precision_num, echelle, nullable,
-            est_unique, cle_primaire, auto_increment, valeur_defaut, interclassement, commentaire, id_table)
-            VALUES (:id, :nom, :rang, :type_donnee, :taille, :precision_num, :echelle, :nullable, :est_unique,
-            :cle_primaire, :auto_increment, :valeur_defaut, :interclassement, :commentaire, :id_table)""",
-            lignes.colonnes,
-        )
-        _inserer(
-            db,
-            """INSERT INTO index_schema (id_index, nom, est_unique, type_index, est_cle_primaire, id_table)
-                        VALUES (:id, :nom, :est_unique, :type_index, :est_cle_primaire, :id_table)""",
-            lignes.index,
-        )
-        _inserer(
-            db,
-            "INSERT INTO colonne_index (id_index, id_colonne, rang) VALUES (:id_index, :id_colonne, :rang)",
-            lignes.colonnes_index,
-        )
-        _inserer(
-            db,
-            """INSERT INTO relation (id_relation, nom, cardinalite_source, cardinalite_cible, id_colonne_source,
-            id_colonne_cible)
-                        VALUES (:id, :nom, :cardinalite_source, :cardinalite_cible, :id_colonne_source,
-                        :id_colonne_cible)""",
-            lignes.relations,
-        )
+        _inserer(db, ElementSchema, lignes.elements, _ATTRIBUTS_ELEMENT)
+        _inserer(db, TableSchema, lignes.tables, _ATTRIBUTS_TABLE)
+        _inserer(db, Colonne, lignes.colonnes, _ATTRIBUTS_COLONNE)
+        _inserer(db, IndexSchema, lignes.index, _ATTRIBUTS_INDEX)
+        _inserer(db, ColonneIndex, lignes.colonnes_index)
+        _inserer(db, Relation, lignes.relations, _ATTRIBUTS_RELATION)
 
         db.execute(
-            text(
-                """UPDATE projet SET annexes = :annexes, type_base = :dialecte, numero_sequence = :seq
-                WHERE id_projet = :p""",
-            ).bindparams(bindparam("annexes", type_=JSONB)),
-            {
-                "annexes": annexes_depuis(diagramme),
-                "dialecte": requete.fichier.dialecte,
-                "seq": numero_sequence,
-                "p": id_projet,
-            },
+            update(Projet)
+            .where(Projet.id_projet == id_projet)
+            .values(
+                annexes=annexes_depuis(diagramme),
+                type_base=requete.fichier.dialecte,
+                numero_sequence=numero_sequence,
+            ),
         )
 
         resume = {
@@ -233,11 +231,17 @@ def importer_diagramme(db: Session, id_projet: UUID, id_utilisateur: UUID, reque
             "index": len(lignes.index),
             "relations": len(lignes.relations),
         }
-        db.execute(
-            text("""INSERT INTO operation (numero_sequence, cible, action, donnees_apres, id_projet, id_auteur)
-                    VALUES (:seq, 'projet', 'import', :resume, :p, :u)""").bindparams(bindparam("resume", type_=JSONB)),
-            {"seq": numero_sequence, "resume": resume, "p": id_projet, "u": id_utilisateur},
+        db.add(
+            Operation(
+                numero_sequence=numero_sequence,
+                cible="projet",
+                action="import",
+                donnees_apres=resume,
+                id_projet=id_projet,
+                id_auteur=id_utilisateur,
+            ),
         )
+        db.flush()  # l'INSERT part ici, dans le try : un refus de la base donne le 422 avec rollback
         # L'import ne crée pas de version (dossier, § 4.2.5 et 4.2.9, RG-17) : si le responsable veut figer
         # l'état importé, il crée lui-même une version nommée (CU 3.1). id_version_produite reste donc vide.
         # Le rapport est complété par le serveur (P2) : il compte lui-même les éléments créés.
@@ -246,35 +250,33 @@ def importer_diagramme(db: Session, id_projet: UUID, id_utilisateur: UUID, reque
             "non_repris": [i.model_dump() for i in requete.rapport.non_repris],
             "avertissements": [a.model_dump() for a in avertissements],
         }
+        # RG-24 : seules les caractéristiques du fichier et le rapport sont enregistrés, jamais le contenu du dump.
         id_import = db.execute(
-            text(
-                """INSERT INTO import_dump (nom_fichier, dialecte, taille_octets, nb_elements_crees, rapport, id_projet,
-                                            id_auteur)
-                    VALUES (:nom, :dialecte, :taille, :nb, :rapport, :p, :u) RETURNING id_import""",
-            ).bindparams(bindparam("rapport", type_=JSONB)),
-            {
-                "nom": requete.fichier.nom,
-                "dialecte": requete.fichier.dialecte,
-                "taille": requete.fichier.taille_octets,
-                "nb": lignes.nb_elements,
-                "rapport": rapport,
-                "p": id_projet,
-                "u": id_utilisateur,
-            },
+            insert(ImportDump)
+            .values(
+                nom_fichier=requete.fichier.nom,
+                dialecte=requete.fichier.dialecte,
+                taille_octets=requete.fichier.taille_octets,
+                nb_elements_crees=lignes.nb_elements,
+                rapport=rapport,
+                id_projet=id_projet,
+                id_auteur=id_utilisateur,
+            )
+            .returning(ImportDump.id_import),  # la base fournit id_import
         ).scalar_one()
-        db.execute(
-            text("""INSERT INTO evenement_journal (nature, details, id_utilisateur, id_projet)
-                    VALUES ('IMPORT', :details, :u, :p)""").bindparams(bindparam("details", type_=JSONB)),
-            {
-                "details": {
+        db.add(
+            EvenementJournal(
+                nature="IMPORT",
+                details={
                     "id_import": str(id_import),
                     "nb_elements_crees": lignes.nb_elements,
                     "remplacement": nb_tables_existantes > 0,
                 },
-                "u": id_utilisateur,
-                "p": id_projet,
-            },
+                id_utilisateur=id_utilisateur,
+                id_projet=id_projet,
+            ),
         )
+        db.flush()
         db.commit()
     except (IntegrityError, DataError) as erreur:  # valeur refusée par PostgreSQL (NUL) ou contrainte violée
         refuser_ecriture(db, erreur, "Diagramme refusé", "identifiant déjà utilisé ou contrainte du schéma violée")

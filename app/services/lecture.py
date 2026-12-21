@@ -3,15 +3,18 @@
 Le dossier (§ 3.2.6) : à l'ouverture, le serveur reconstitue les DBTable (avec leurs fields
 et indexes) et les relations à partir des tables du schéma. Les éléments supprimés
 logiquement (date_suppression) ne sont pas renvoyés.
+
+Requêtes écrites avec les modèles ORM (DRAFTDB-130) : select() sur les classes de app/modeles au lieu de text().
 """
 
 from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import RowMapping, text
-from sqlalchemy.orm import Session
+from sqlalchemy import RowMapping, inspect, or_, select
+from sqlalchemy.orm import InstrumentedAttribute, Session, aliased
 
+from app.modeles import Base, Colonne, ColonneIndex, ElementSchema, IndexSchema, Relation, TableSchema
 from app.schemas.projets import ProjetOuvertComplet
 
 
@@ -23,43 +26,59 @@ def _sans_none(valeurs: dict) -> dict:
     return {cle: valeur for cle, valeur in valeurs.items() if valeur is not None}
 
 
-_LIRE_TABLES = """SELECT t.*, e.date_creation FROM table_schema t
-                  JOIN element_schema e ON e.id_element = t.id_element
-                  WHERE e.id_projet = :p AND e.date_suppression IS NULL
-                  ORDER BY e.date_creation, t.id_element"""
-_LIRE_COLONNES = """SELECT c.*, e.date_creation FROM colonne c
-                    JOIN element_schema e ON e.id_element = c.id_element
-                    WHERE e.id_projet = :p AND e.date_suppression IS NULL
-                    ORDER BY c.id_table, c.rang"""
-_LIRE_INDEX = """SELECT i.* FROM index_schema i
-                 JOIN element_schema e ON e.id_element = i.id_table
-                 WHERE e.id_projet = :p AND e.date_suppression IS NULL
-                 ORDER BY i.id_index"""
-_LIRE_COLONNES_INDEX = """SELECT ci.* FROM colonne_index ci
-                          JOIN index_schema i ON i.id_index = ci.id_index
-                          JOIN element_schema e ON e.id_element = i.id_table
-                          WHERE e.id_projet = :p AND e.date_suppression IS NULL
-                          ORDER BY ci.id_index, ci.rang"""
-# Relation visible (RG-15) : ses deux colonnes sont actives. Chaque filtre est facultatif (paramètre NULL).
-_RELATIONS_VISIBLES = """SELECT r.*, cs.id_table AS id_table_source, cc.id_table AS id_table_cible, es.date_creation,
-                                cs.nom AS nom_source, cs.type_donnee AS type_source,
-                                cc.nom AS nom_cible, cc.type_donnee AS type_cible
-                         FROM relation r
-                         JOIN colonne cs ON cs.id_element = r.id_colonne_source
-                         JOIN colonne cc ON cc.id_element = r.id_colonne_cible
-                         JOIN element_schema es ON es.id_element = r.id_colonne_source
-                         JOIN element_schema ec ON ec.id_element = r.id_colonne_cible
-                         WHERE es.date_suppression IS NULL AND ec.date_suppression IS NULL
-                           AND (CAST(:p AS UUID) IS NULL OR es.id_projet = :p)
-                           AND (CAST(:t AS VARCHAR) IS NULL OR :t IN (cs.id_table, cc.id_table))
-                           AND (CAST(:ids AS VARCHAR[]) IS NULL
-                                OR r.id_colonne_source = ANY(:ids) OR r.id_colonne_cible = ANY(:ids))
-                         ORDER BY r.id_relation"""
+def _colonnes(modele: type[Base]) -> list[InstrumentedAttribute]:
+    """Toutes les colonnes d'un modèle (l'équivalent de « t.* »), lues comme des valeurs et non comme des objets.
+
+    Les lignes n'entrent pas dans la session : une lecture faite après une écriture du même service relit la base.
+    """
+    return [getattr(modele, attribut.key) for attribut in inspect(modele).column_attrs]
 
 
-def lire(db: Session, requete: str, parametres: dict) -> Sequence[RowMapping]:
-    """Exécute une requête de lecture (texte fixe, paramètres nommés) et renvoie ses lignes."""
-    return db.execute(text(requete), parametres).mappings().all()
+def _lire_tables(db: Session, id_projet: UUID) -> Sequence[RowMapping]:
+    """Tables actives du projet, avec la date de création de leur élément, dans l'ordre de création."""
+    requete = (
+        select(*_colonnes(TableSchema), ElementSchema.date_creation)
+        .select_from(TableSchema)
+        .join(ElementSchema, ElementSchema.id_element == TableSchema.id_element)
+        .where(ElementSchema.id_projet == id_projet, ElementSchema.date_suppression.is_(None))
+        .order_by(ElementSchema.date_creation, TableSchema.id_element)
+    )
+    return db.execute(requete).mappings().all()
+
+
+def _lire_colonnes(db: Session, id_projet: UUID) -> Sequence[RowMapping]:
+    """Colonnes actives du projet, avec la date de création de leur élément, par table et par rang."""
+    requete = (
+        select(*_colonnes(Colonne), ElementSchema.date_creation)
+        .select_from(Colonne)
+        .join(ElementSchema, ElementSchema.id_element == Colonne.id_element)
+        .where(ElementSchema.id_projet == id_projet, ElementSchema.date_suppression.is_(None))
+        .order_by(Colonne.id_table, Colonne.rang)
+    )
+    return db.execute(requete).mappings().all()
+
+
+def _lire_index(db: Session, id_projet: UUID) -> Sequence[RowMapping]:
+    """Index des tables actives du projet : sa visibilité est celle de sa table."""
+    requete = (
+        select(*_colonnes(IndexSchema))
+        .join(ElementSchema, ElementSchema.id_element == IndexSchema.id_table)
+        .where(ElementSchema.id_projet == id_projet, ElementSchema.date_suppression.is_(None))
+        .order_by(IndexSchema.id_index)
+    )
+    return db.execute(requete).mappings().all()
+
+
+def _lire_colonnes_index(db: Session, id_projet: UUID) -> Sequence[RowMapping]:
+    """Colonnes des index des tables actives du projet, par index et par rang."""
+    requete = (
+        select(*_colonnes(ColonneIndex))
+        .join(IndexSchema, IndexSchema.id_index == ColonneIndex.id_index)
+        .join(ElementSchema, ElementSchema.id_element == IndexSchema.id_table)
+        .where(ElementSchema.id_projet == id_projet, ElementSchema.date_suppression.is_(None))
+        .order_by(ColonneIndex.id_index, ColonneIndex.rang)
+    )
+    return db.execute(requete).mappings().all()
 
 
 def relations_visibles(
@@ -76,7 +95,37 @@ def relations_visibles(
     de création de la colonne source. Seule définition de la visibilité d'une relation pour la lecture du projet,
     les liens d'une table ou d'une colonne (409) et les avertissements de la modification d'une table.
     """
-    return lire(db, _RELATIONS_VISIBLES, {"p": id_projet, "t": id_table, "ids": id_colonnes})
+    source, cible = aliased(Colonne), aliased(Colonne)
+    element_source, element_cible = aliased(ElementSchema), aliased(ElementSchema)
+    requete = (
+        select(
+            *_colonnes(Relation),
+            source.id_table.label("id_table_source"),
+            cible.id_table.label("id_table_cible"),
+            element_source.date_creation,
+            source.nom.label("nom_source"),
+            source.type_donnee.label("type_source"),
+            cible.nom.label("nom_cible"),
+            cible.type_donnee.label("type_cible"),
+        )
+        .select_from(Relation)
+        .join(source, source.id_element == Relation.id_colonne_source)
+        .join(cible, cible.id_element == Relation.id_colonne_cible)
+        .join(element_source, element_source.id_element == Relation.id_colonne_source)
+        .join(element_cible, element_cible.id_element == Relation.id_colonne_cible)
+        .where(element_source.date_suppression.is_(None), element_cible.date_suppression.is_(None))
+        .order_by(Relation.id_relation)
+    )
+    # Chaque filtre n'est ajouté que s'il est donné (l'ancien « paramètre NULL » de la requête SQL).
+    if id_projet is not None:
+        requete = requete.where(element_source.id_projet == id_projet)
+    if id_table is not None:
+        requete = requete.where(or_(source.id_table == id_table, cible.id_table == id_table))
+    if id_colonnes is not None:
+        requete = requete.where(
+            or_(Relation.id_colonne_source.in_(id_colonnes), Relation.id_colonne_cible.in_(id_colonnes)),
+        )
+    return db.execute(requete).mappings().all()
 
 
 def _champs_par_table(colonnes: Sequence[RowMapping], visibles: dict[str, int]) -> dict[str, list]:
@@ -183,15 +232,14 @@ def _relations(relations: Sequence[RowMapping], visibles: dict[str, int]) -> lis
 
 def reconstituer_diagramme(db: Session, projet: ProjetOuvertComplet | RowMapping) -> dict:
     """Diagramme ChartDB (P1) de l'état courant du projet : éléments supprimés logiquement exclus (RG-15)."""
-    p = {"p": projet.id_projet}
-    tables = lire(db, _LIRE_TABLES, p)
-    colonnes = lire(db, _LIRE_COLONNES, p)
+    tables = _lire_tables(db, projet.id_projet)
+    colonnes = _lire_colonnes(db, projet.id_projet)
 
     visibles = {t["id_element"]: _ms(t["date_creation"]) for t in tables}
     ids_colonnes = {c["id_element"] for c in colonnes if c["id_table"] in visibles}
     index_par_table = _index_par_table(
-        lire(db, _LIRE_INDEX, p),
-        lire(db, _LIRE_COLONNES_INDEX, p),
+        _lire_index(db, projet.id_projet),
+        _lire_colonnes_index(db, projet.id_projet),
         visibles,
         ids_colonnes,
     )

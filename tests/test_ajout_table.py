@@ -357,7 +357,7 @@ def test_atomicite_si_l_operation_echoue(client_db, monde, db_session, monkeypat
     from app.services import tables as svc
     def casse(*a, **k):
         raise svc.DataError("INSERT", {}, Exception("boom"))
-    monkeypatch.setattr(ecritures, "bindparam", casse)  # écriture de l'opération (RG-16)
+    monkeypatch.setattr(ecritures, "insert", casse)  # écriture de l'opération (RG-16)
     assert _ajouter(client_db, monde, table_exemple()).status_code == 422
     assert _un(db_session, "SELECT count(*) FROM element_schema WHERE id_element = :i", i=i("t_client")) == 0
     assert _un(db_session, "SELECT count(*) FROM index_schema WHERE id_index = :i", i=i("i_pk")) == 0

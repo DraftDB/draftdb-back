@@ -50,18 +50,25 @@ app/
     versions.py          POST et GET /api/projets/{id_projet}/versions, GET …/versions/{id_version}
                          + les dépendances projet_versionnable (responsable) et projet_consultable (participant)
 
-  services/              couche 2 : logique métier et accès à la base (SQL)
+  services/              couche 2 : logique métier et accès à la base (modèles ORM)
     acces.py             charger_projet, exiger_participant, exiger_responsable, exiger_concepteur
     projets.py           creer_projet
     ecritures.py         inscrire_operation (RG-16), refuser_ecriture et refuser_valeur_rejetee (422 + rollback)
     importer.py          construire_lignes, ligne_colonne, annexes_depuis, importer_diagramme
-    lecture.py           reconstituer_diagramme, relations_visibles (seule définition d'une relation visible, RG-15),
-                         lire (exécute une requête de lecture)
+    lecture.py           reconstituer_diagramme, relations_visibles (seule définition d'une relation visible, RG-15)
     tables.py            ajouter_table (ajout ou restauration), supprimer_table, _liens_de_la_table (liens d'une
                          table, ou d'une de ses colonnes : 409 de CU 2.2 et 2.3) (+ vérifications privées)
     modification_table.py  modifier_table (CU 2.2) : six changements, un par requête, état avant et après
     relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles), supprimer_relation (+ _relation_visible)
     versions.py          creer_version (CU 3.1), lister_versions et consulter_version (CU 3.2)
+
+  modeles/               modèles ORM SQLAlchemy des 19 tables : ils décrivent db/01_schema.sql, sans le créer
+    base.py              Base (DeclarativeBase) : dates en TIMESTAMPTZ, dictionnaires en JSONB
+    comptes.py           Utilisateur, SessionUtilisateur (table session), Projet, Participation, EvenementJournal
+    structure.py         ElementSchema, TableSchema, Colonne, IndexSchema, ColonneIndex, Relation
+    historique.py        Operation, Version, Decision
+    livraison.py         ScriptSql, ImportDump
+    collaboration.py     Discussion, Message, PriseDeMain
 
   schemas/               objets de transfert (DTO) Pydantic
     chartdb.py           objets du format ChartDB : DBTable, DBField, DBIndex, DBRelationship, Diagramme
@@ -102,15 +109,36 @@ flowchart TD
 | Couche | Elle fait | Elle ne fait **pas** |
 |---|---|---|
 | **Route** (`routers/`) | Déclare l'URL, les paramètres et les codes de retour (Swagger), injecte les dépendances (session, utilisateur), appelle **un** service, appelle `db.commit()` une fois si elle écrit | Pas de SQL, pas de règle métier |
-| **Service** (`services/`) | Applique les règles du dossier, lit et écrit en SQL (`text()` avec paramètres nommés), lève `HTTPException` pour les refus | N'appelle pas `commit()` (sauf l'import, plus ancien, voir § 4), ne connaît pas l'objet requête HTTP |
+| **Service** (`services/`) | Applique les règles du dossier, lit et écrit par les modèles ORM (`app/modeles/`), lève `HTTPException` pour les refus | N'appelle pas `commit()` (sauf l'import, plus ancien, voir § 4), ne connaît pas l'objet requête HTTP |
 | **Schéma** (`schemas/`) | Décrit et valide les objets échangés (types, tailles, règles internes d'un objet) | Aucun accès à la base |
 
 Règles de dépendance : un service peut en appeler un autre (par exemple `tables.py` réutilise
 `importer.construire_lignes` et `lecture.reconstituer_diagramme`), jamais l'inverse avec une route.
 
-Accès à la base : **SQLAlchemy 2 + psycopg 3 en SQL direct**. Aucun modèle objet n'est défini : le schéma est celui de
-`db/01_schema.sql`, l'API utilise les tables et ne les crée pas. Les valeurs sont **toujours** passées en paramètres
-nommés (`:id_projet`), jamais concaténées dans la requête.
+Accès à la base : **SQLAlchemy 2 + psycopg 3, avec les modèles ORM** (`app/modeles/`, DRAFTDB-130 ; le dossier, § 5,
+laisse ce choix ouvert « sans refonte »). Une classe par table (`Version`, `EvenementJournal`…) ; requêtes avec
+`select()`, écritures avec `db.add()` puis `db.flush()`, ou `insert()`, `update()` et `delete()` exécutés par
+`db.execute()`. Tous les services sont écrits ainsi ; le seul `text()` restant est le `SELECT 1` de `/api/health`, qui
+ne lit aucune table. Les valeurs sont toujours passées en paramètres : aucun SQL n'est assemblé à partir de valeurs.
+
+Décisions de l'équipe : tout nouveau service s'écrit avec l'ORM ; les relations entre modèles (`relationship()`) ne
+s'ajoutent que quand un service en a besoin (il n'y en a aucune aujourd'hui).
+
+Les modèles **décrivent** les tables de `db/01_schema.sql`, qui reste la source de vérité : l'API ne crée jamais les
+tables (ni `create_all()`, ni Alembic), et les `CHECK` et `UNIQUE` ne sont écrits que dans le SQL.
+`tests/test_modeles.py` compare chaque modèle à la vraie base (colonnes et leur ordre, types, nullabilité, présence d'un
+défaut, clé primaire, clés étrangères avec `ON DELETE`) : modifier `01_schema.sql` sans le modèle le fait échouer.
+
+Trois règles d'écriture avec l'ORM :
+
+- `db.add()` n'envoie l'`INSERT` qu'au `flush()` (ou au `commit()`) : un service appelle donc `db.flush()` **dans son
+  `try`**, pour qu'un refus de la base (`IntegrityError`, `DataError`) soit intercepté là et donne un 422 avec rollback.
+  `db.execute(insert(…))`, `update(…)` et `delete(…)` partent tout de suite.
+- Écritures groupées (import, ajout d'une table, `db.execute(insert(Modele), lignes)`) : avec
+  `.execution_options(render_nulls=True)`, une valeur `None` est écrite NULL ; sans elle, l'ORM omettrait la colonne
+  (la base appliquerait son défaut) et découperait l'envoi en plusieurs lots.
+- Les lectures renvoient des valeurs (colonnes choisies, `.mappings()`) plutôt que des objets quand le service n'en a
+  pas besoin : pas de grosse colonne JSONB lue pour rien, et pas d'objet périmé dans la session après un `update()`.
 
 ---
 
@@ -450,7 +478,8 @@ Corps d'erreur : `{"detail": …}`.
 | Relations et index à la suppression d'une table | Non traités : ils disparaissent du schéma avec leur table (à confirmer avec CU 2.4 et 2.5). |
 | Index d'une colonne supprimée (CU 2.2) | Masqué dans la réponse et l'historique de `PATCH`, mais `GET /api/projets/{id}` et le 409 de CU 2.3 le montrent encore (leurs fonctions n'ont pas été modifiées). |
 | Versions | Création d'une version nommée (CU 3.1), liste et consultation (CU 3.2) réalisées. Comparaison, soumission, approbation, scripts de migration et export : non réalisés (CU 3.3 à 3.7). |
-| Doublon de SQL | Les `INSERT` de `services/tables.py` sont recopiés de `importer.py` : à factoriser dans un commit `[REFACTOR]`. |
+| Modèles ORM | Tous les services utilisent les modèles (DRAFTDB-130). Aucune relation (`relationship()`) n'est encore déclarée : elles s'ajoutent quand un service en a besoin. Les tests préparent encore leurs données en SQL direct (`text()`), ce qui est voulu : ils vérifient la base indépendamment du code testé. |
+| Doublons | `importer.py` et `tables.py` traduisent chacun les lignes de `construire_lignes` (clés `id`, `projet`, `x`, `y`…) vers les attributs des modèles ; les clés ChartDB d'une relation sont écrites dans `lecture._relations` et `tables._liens_de_la_table` (d'où le `pylint: disable=duplicate-code` de `tables.py`). À factoriser dans un commit `[REFACTOR]`. |
 | Coût de l'état avant | `supprimer_table` relit tout le diagramme du projet pour en extraire une table : simple, mais à optimiser si les schémas grossissent. |
 | Intégration continue | GitHub Actions : linters, `pytest` et tests e2e à chaque PR (`ci.yml`), release à chaque tag `v*` (`release.yml`). Pas encore de déploiement automatique. |
 
@@ -458,13 +487,13 @@ Corps d'erreur : `{"detail": …}`.
 
 ## Tests
 
-323 tests (au 09/12/2026), en deux familles :
+452 tests (au 21/12/2026), en deux familles :
 
 - **Sans base** : validation des objets ChartDB (`tests/test_import_diagramme.py`, `tests/test_table_ajout.py`),
   traduction en lignes de tables, route de santé avec une session factice.
 - **D'intégration** (marqueur `integration`) : contre la vraie base PostgreSQL du `docker-compose` (`test_import.py`,
   `test_ouverture.py`, `test_creation_projet.py`, `test_ajout_table.py`, `test_modification_table.py`, `test_suppression_table.py`,
-  `test_ajout_relation.py`). Ils sont **sautés**
+  `test_ajout_relation.py`, `test_modeles.py` pour la concordance des modèles ORM avec la base…). Ils sont **sautés**
   si la base n'est pas joignable.
 
 ### Isolation

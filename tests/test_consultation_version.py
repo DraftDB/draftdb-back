@@ -284,14 +284,9 @@ def test_rollback_si_le_journal_echoue(client_db, monde, db_session, monkeypatch
     from app.services import versions as svc
 
     id_version = _version_auto(db_session, monde)
-    reel = svc.bindparam
-
-    def casse(nom, *args, **kwargs):
-        if nom == "details":
-            raise DataError("INSERT", {}, Exception("boom"))
-        return reel(nom, *args, **kwargs)
-
-    monkeypatch.setattr(svc, "bindparam", casse)
+    # Événement que PostgreSQL refuse (nature de 41 caractères pour un VARCHAR(40)) : vraie DataError de la base.
+    reel = svc.EvenementJournal
+    monkeypatch.setattr(svc, "EvenementJournal", lambda **k: reel(**{**k, "nature": "X" * 41}))
     with pytest.raises(DataError):
         _get(client_db, monde, id_version)
     assert _consultations(db_session, monde["projet"]) == 0

@@ -221,7 +221,7 @@ def test_atomicite_si_l_operation_echoue(client_db, monde, db_session, monkeypat
 
     def casse(*a, **k):
         raise DataError("INSERT", {}, Exception("boom"))
-    monkeypatch.setattr(ecritures, "bindparam", casse)  # écriture de l'opération (RG-16)
+    monkeypatch.setattr(ecritures, "insert", casse)  # écriture de l'opération (RG-16)
     with pytest.raises(DataError):
         _supprimer(client_db, monde, i("t_client"), confirme=True)
     assert _un(db_session, "SELECT count(*) FROM element_schema WHERE id_element = :i AND date_suppression IS NOT NULL", i=i("t_client")) == 0
