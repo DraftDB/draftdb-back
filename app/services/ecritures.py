@@ -1,23 +1,18 @@
 """Écritures communes aux services qui modifient le schéma : opération (RG-16) et refus de la base.
 
 Ces blocs étaient recopiés dans chaque service (tables, relations, modification de table, versions, import).
+L'opération est écrite avec les modèles ORM (DRAFTDB-130) : update() et insert() au lieu de text().
 """
 
 from typing import NoReturn
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import bindparam, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import insert, update
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 
-_INSERER_OPERATION = """INSERT INTO operation (numero_sequence, cible, action, id_entite, donnees_avant,
-                                               donnees_apres, id_projet, id_auteur)
-                        VALUES (:seq, :cible, :action, :id_entite, :avant, :apres, :p, :u)"""
-
-# none_as_null : un état absent est enregistré à NULL (SQL), pas en valeur JSON « null ».
-_JSON = JSONB(none_as_null=True)
+from app.modeles import Operation, Projet
 
 VALEUR_REFUSEE = "une valeur n'est pas acceptée par la base (caractère NUL, par exemple)"
 CONTRAINTE_VIOLEE = "contrainte du schéma violée"
@@ -34,14 +29,21 @@ def inscrire_operation(
 
     `details` : `cible`, `action` et `id_entite` de l'opération, avec `avant` et/ou `apres` (état au format
     ChartDB, P1) ; une clé absente est enregistrée à NULL. Le projet doit avoir été chargé avec verrou.
+    Les deux écritures passent par db.execute() : elles partent tout de suite, dans le try de l'appelant.
     """
+    db.execute(update(Projet).where(Projet.id_projet == id_projet).values(numero_sequence=numero_sequence))
+    # Les colonnes JSONB des modèles ont none_as_null : un état absent (None) est un NULL SQL, pas un JSON « null ».
     db.execute(
-        text("UPDATE projet SET numero_sequence = :seq WHERE id_projet = :p"),
-        {"seq": numero_sequence, "p": id_projet},
-    )
-    db.execute(
-        text(_INSERER_OPERATION).bindparams(bindparam("avant", type_=_JSON), bindparam("apres", type_=_JSON)),
-        {"avant": None, "apres": None, **details, "seq": numero_sequence, "p": id_projet, "u": id_auteur},
+        insert(Operation).values(
+            numero_sequence=numero_sequence,
+            cible=details["cible"],
+            action=details["action"],
+            id_entite=details["id_entite"],
+            donnees_avant=details.get("avant"),
+            donnees_apres=details.get("apres"),
+            id_projet=id_projet,
+            id_auteur=id_auteur,
+        ),
     )
 
 
