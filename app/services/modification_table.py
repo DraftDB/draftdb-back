@@ -8,17 +8,21 @@ après (au format ChartDB, P1), calculé par le serveur à partir de la base lue
 contrôlé (routers/tables.py). Les contrôles précèdent toute écriture ; les écritures, le numéro de séquence et
 l'opération forment un bloc indivisible. Ce module n'appelle pas commit() : c'est la route qui valide la transaction,
 une seule fois, à la fin.
+
+Requêtes écrites avec les modèles ORM de app/modeles (DRAFTDB-130) : select(), update() et insert() au lieu de text().
+Le comportement de l'API est inchangé.
 """
 
 from collections.abc import Callable
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import func, insert, select, update
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
+from app.modeles import Colonne, ColonneIndex, ElementSchema, IndexSchema, TableSchema
 from app.schemas.avertissements import Avertissement, avertissement_cle_primaire
 from app.schemas.chartdb import DBField
 from app.schemas.modification_table import (
@@ -37,29 +41,23 @@ from app.schemas.types_colonnes import normaliser_type
 from app.services.ecritures import inscrire_operation, refuser_ecriture
 from app.services.importer import ligne_colonne
 from app.services.lecture import reconstituer_diagramme, relations_visibles
-from app.services.tables import (
-    _INSERER_COLONNE,
-    _INSERER_ELEMENT,
-    _liens_de_la_table,
-    _table_active,
-    _verifier_types,
-)
+from app.services.tables import _liens_de_la_table, _table_active, _verifier_types
 
 # Résultat d'un changement : (cible de l'opération, id de l'entité, colonnes dont le type a changé).
 _Resultat = tuple[str, str, list[str]]
 
-# Propriété de ModifierColonne -> colonne de la table `colonne`. Liste fermée : jamais de nom venu de la requête.
-_COLONNES_MODIFIABLES = {
-    "type": "type_donnee",
-    "character_maximum_length": "taille",
-    "precision": "precision_num",
-    "scale": "echelle",
-    "nullable": "nullable",
-    "unique": "est_unique",
-    "increment": "auto_increment",
-    "default": "valeur_defaut",
-    "collation": "interclassement",
-    "comments": "commentaire",
+# Propriété de ModifierColonne -> attribut du modèle Colonne. Liste fermée : jamais de nom venu de la requête.
+_COLONNES_MODIFIABLES: dict[str, InstrumentedAttribute] = {
+    "type": Colonne.type_donnee,
+    "character_maximum_length": Colonne.taille,
+    "precision": Colonne.precision_num,
+    "scale": Colonne.echelle,
+    "nullable": Colonne.nullable,
+    "unique": Colonne.est_unique,
+    "increment": Colonne.auto_increment,
+    "default": Colonne.valeur_defaut,
+    "collation": Colonne.interclassement,
+    "comments": Colonne.commentaire,
 }
 
 
@@ -71,25 +69,33 @@ def _etat_table(db: Session, projet: ProjetOuvertComplet, id_table: str) -> dict
     """
     table = next(t for t in reconstituer_diagramme(db, projet)["tables"] if t["id"] == id_table)
     masques = set(
-        db.execute(
-            text("""SELECT DISTINCT i.id_index FROM index_schema i
-                JOIN colonne_index ci ON ci.id_index = i.id_index
-                JOIN element_schema e ON e.id_element = ci.id_colonne
-                WHERE i.id_table = :t AND e.date_suppression IS NOT NULL"""),
-            {"t": id_table},
-        ).scalars(),
+        db.scalars(
+            select(IndexSchema.id_index)
+            .distinct()
+            .join(ColonneIndex, ColonneIndex.id_index == IndexSchema.id_index)
+            .join(ElementSchema, ElementSchema.id_element == ColonneIndex.id_colonne)
+            .where(IndexSchema.id_table == id_table, ElementSchema.date_suppression.is_not(None)),
+        ),
     )
     return {**table, "indexes": [i for i in table.get("indexes", []) if i["id"] not in masques]}
 
 
 def _colonne_active(db: Session, id_table: str, id_colonne: str) -> RowMapping:
-    """404 si la colonne n'est pas une colonne active de cette table (inconnue, supprimée, d'une autre table)."""
+    """404 si la colonne n'est pas une colonne active de cette table (inconnue, supprimée, d'une autre table).
+
+    Renvoie une ligne (toutes les colonnes de `colonne`) et non un objet Colonne de la session : une mise à jour de
+    la colonne ne la modifie pas, elle garde donc l'état avant le changement (utile à l'alerte RG-13).
+    """
     colonne = (
         db
         .execute(
-            text("""SELECT c.* FROM colonne c JOIN element_schema e ON e.id_element = c.id_element
-                WHERE c.id_element = :c AND c.id_table = :t AND e.date_suppression IS NULL"""),
-            {"c": id_colonne, "t": id_table},
+            select(*Colonne.__table__.columns)
+            .join(ElementSchema, ElementSchema.id_element == Colonne.id_element)
+            .where(
+                Colonne.id_element == id_colonne,
+                Colonne.id_table == id_table,
+                ElementSchema.date_suppression.is_(None),
+            ),
         )
         .mappings()
         .first()
@@ -102,10 +108,15 @@ def _colonne_active(db: Session, id_table: str, id_colonne: str) -> RowMapping:
 def _verifier_nom_table_libre(db: Session, id_projet: UUID, id_table: str, schema_sql: str | None, nom: str) -> None:
     """RG-10 : le nouveau nom n'est porté par aucune autre table active du projet (même schéma SQL, casse ignorée)."""
     prise = db.execute(
-        text("""SELECT 1 FROM table_schema t JOIN element_schema e ON e.id_element = t.id_element
-                WHERE e.id_projet = :p AND e.date_suppression IS NULL AND t.id_element <> :t
-                  AND lower(t.nom) = lower(:nom) AND lower(COALESCE(t.schema_sql, '')) = lower(:schema)"""),
-        {"p": id_projet, "t": id_table, "nom": nom, "schema": schema_sql or ""},
+        select(TableSchema.id_element)
+        .join(ElementSchema, ElementSchema.id_element == TableSchema.id_element)
+        .where(
+            ElementSchema.id_projet == id_projet,
+            ElementSchema.date_suppression.is_(None),
+            TableSchema.id_element != id_table,
+            func.lower(TableSchema.nom) == func.lower(nom),
+            func.lower(func.coalesce(TableSchema.schema_sql, "")) == func.lower(schema_sql or ""),
+        ),
     ).first()
     if prise is not None:
         raise HTTPException(
@@ -117,10 +128,14 @@ def _verifier_nom_table_libre(db: Session, id_projet: UUID, id_table: str, schem
 def _verifier_nom_colonne_libre(db: Session, id_table: str, id_colonne: str, nom: str) -> None:
     """RG-10 : le nouveau nom n'est porté par aucune autre colonne active de la table (casse ignorée)."""
     prise = db.execute(
-        text("""SELECT 1 FROM colonne c JOIN element_schema e ON e.id_element = c.id_element
-                WHERE c.id_table = :t AND e.date_suppression IS NULL AND c.id_element <> :c
-                  AND lower(c.nom) = lower(:nom)"""),
-        {"t": id_table, "c": id_colonne, "nom": nom},
+        select(Colonne.id_element)
+        .join(ElementSchema, ElementSchema.id_element == Colonne.id_element)
+        .where(
+            Colonne.id_table == id_table,
+            ElementSchema.date_suppression.is_(None),
+            Colonne.id_element != id_colonne,
+            func.lower(Colonne.nom) == func.lower(nom),
+        ),
     ).first()
     if prise is not None:
         raise HTTPException(
@@ -148,7 +163,7 @@ def _renommer_table(
     ch: RenommerTable,
 ) -> _Resultat:
     _verifier_nom_table_libre(db, projet.id_projet, id_table, avant.get("schema"), ch.name)
-    db.execute(text("UPDATE table_schema SET nom = :nom WHERE id_element = :t"), {"nom": ch.name, "t": id_table})
+    db.execute(update(TableSchema).where(TableSchema.id_element == id_table).values(nom=ch.name))
     return "table", id_table, []
 
 
@@ -165,14 +180,15 @@ def _ajouter_colonne(
     _verifier_nom_colonne_libre(db, id_table, champ.id, champ.name)  # RG-10 (sa propre ligne n'existe pas encore)
     _verifier_types(projet, TableAjout.model_construct(fields=[champ]))  # RG-11
     # P3 : un identifiant déjà utilisé (colonne active ou supprimée, autre projet) est refusé.
-    if db.execute(text("SELECT 1 FROM element_schema WHERE id_element = :i"), {"i": champ.id}).first() is not None:
+    if db.execute(select(ElementSchema.id_element).where(ElementSchema.id_element == champ.id)).first() is not None:
         raise HTTPException(status_code=422, detail=f"Identifiant ChartDB déjà utilisé : {champ.id!r} (P3).")
     rang = db.execute(
-        text("SELECT COALESCE(max(rang), 0) + 1 FROM colonne WHERE id_table = :t"),
-        {"t": id_table},
+        select(func.coalesce(func.max(Colonne.rang), 0) + 1).where(Colonne.id_table == id_table),
     ).scalar_one()  # COALESCE : toujours une ligne et une valeur
-    db.execute(text(_INSERER_ELEMENT), {"id": champ.id, "nature": "COLONNE", "projet": projet.id_projet})
-    db.execute(text(_INSERER_COLONNE), ligne_colonne(champ, rang, id_table))
+    # insert() exécuté par db.execute() : chaque INSERT part tout de suite, dans le try de modifier_table.
+    db.execute(insert(ElementSchema).values(id_element=champ.id, nature="COLONNE", id_projet=projet.id_projet))
+    ligne = ligne_colonne(champ, rang, id_table)
+    db.execute(insert(Colonne).values(id_element=ligne.pop("id"), **ligne))
     return "colonne", champ.id, []
 
 
@@ -185,7 +201,7 @@ def _renommer_colonne(
 ) -> _Resultat:
     _colonne_active(db, id_table, ch.id_colonne)
     _verifier_nom_colonne_libre(db, id_table, ch.id_colonne, ch.name)
-    db.execute(text("UPDATE colonne SET nom = :nom WHERE id_element = :c"), {"nom": ch.name, "c": ch.id_colonne})
+    db.execute(update(Colonne).where(Colonne.id_element == ch.id_colonne).values(nom=ch.name))
     return "colonne", ch.id_colonne, []
 
 
@@ -204,15 +220,12 @@ def _modifier_colonne(
         _verifier_types(projet, TableAjout.model_construct(fields=[champ]))  # RG-11
     if colonne["cle_primaire"] and "nullable" in envoyees and champs.nullable:  # RG-12
         _refuser_cle_primaire_nullable(colonne["nom"])
-    valeurs = {"c": ch.id_colonne}
-    affectations = []
+    # Seules les propriétés envoyées changent ; chacune donne un attribut de Colonne pris dans la liste fermée.
+    valeurs = {}
     for propriete in sorted(envoyees):
         valeur = getattr(champs, propriete)
-        valeurs[propriete] = valeur.id if propriete == "type" else valeur
-        affectations.append(f"{_COLONNES_MODIFIABLES[propriete]} = :{propriete}")  # noms issus de la liste fermée
-    # Seuls des noms de colonnes de _COLONNES_MODIFIABLES (liste fermée) entrent dans le texte ; les valeurs sont
-    # toujours des paramètres nommés. Bandit (B608) ne peut pas le voir.
-    db.execute(text(f"UPDATE colonne SET {', '.join(affectations)} WHERE id_element = :c"), valeurs)  # nosec B608
+        valeurs[_COLONNES_MODIFIABLES[propriete]] = valeur.id if propriete == "type" else valeur
+    db.execute(update(Colonne).where(Colonne.id_element == ch.id_colonne).values(valeurs))
     nouveau_type = champs.type if "type" in envoyees else None  # jamais nul s'il est envoyé (validé par le DTO)
     type_change = nouveau_type is not None and normaliser_type(nouveau_type.id) != normaliser_type(
         colonne["type_donnee"],
@@ -233,7 +246,9 @@ def _supprimer_colonne(
         raise HTTPException(status_code=409, detail={"code": "CONFIRMATION_REQUISE", **liens})
     # RG-15, P4 : suppression logique de la colonne seule ; ses relations et ses index disparaissent du schéma
     # courant avec elle, sans que leurs lignes soient modifiées (comme en CU 2.3).
-    db.execute(text("UPDATE element_schema SET date_suppression = now() WHERE id_element = :c"), {"c": ch.id_colonne})
+    db.execute(
+        update(ElementSchema).where(ElementSchema.id_element == ch.id_colonne).values(date_suppression=func.now()),
+    )
     return "colonne", ch.id_colonne, []
 
 
@@ -254,11 +269,16 @@ def _modifier_cle_primaire(
             status_code=422,
             detail=f"Une colonne de la clé primaire ne peut pas être nullable (RG-12) : {nullables}.",
         )
+    # UPDATE colonne … FROM element_schema : seules les colonnes actives de la table sont touchées. Une liste vide
+    # donne faux partout (la table n'a plus de clé primaire).
     db.execute(
-        text("""UPDATE colonne c SET cle_primaire = (c.id_element = ANY(:ids))
-                FROM element_schema e
-                WHERE e.id_element = c.id_element AND e.date_suppression IS NULL AND c.id_table = :t"""),
-        {"ids": list(ch.ids_colonnes), "t": id_table},
+        update(Colonne)
+        .where(
+            ElementSchema.id_element == Colonne.id_element,
+            ElementSchema.date_suppression.is_(None),
+            Colonne.id_table == id_table,
+        )
+        .values(cle_primaire=Colonne.id_element.in_(list(ch.ids_colonnes))),
     )
     return "table", id_table, []
 
