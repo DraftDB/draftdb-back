@@ -224,12 +224,9 @@ def test_atomicite_si_le_journal_echoue(client_v, monde, db_session, monkeypatch
     """La version est écrite AVANT l'événement : si l'événement échoue, la version est annulée aussi."""
     from app.services import versions as svc
 
-    def casse(nom, *a, **k):
-        if nom == "details":
-            raise svc.DataError("INSERT", {}, Exception("boom"))
-        return real(nom, *a, **k)
-    real = svc.bindparam
-    monkeypatch.setattr(svc, "bindparam", casse)
+    # Événement que PostgreSQL refuse (nature de 41 caractères pour un VARCHAR(40)) : vraie DataError de la base.
+    reel = svc.EvenementJournal
+    monkeypatch.setattr(svc, "EvenementJournal", lambda **k: reel(**{**k, "nature": "X" * 41}))
     assert _poster(client_v, monde).status_code == 422
     assert _ecrit(db_session, monde["projet"])[:2] == (0, 0)
 

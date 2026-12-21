@@ -56,7 +56,7 @@ des fichiers `.sql`.
 | Élément | Choix |
 |---|---|
 | API | Python 3.13+, FastAPI (Swagger sur `/api/docs`, montré en soutenance) |
-| Accès à la base | SQLAlchemy 2 + psycopg 3, **SQL direct** (`text()`), pas de modèles ORM |
+| Accès à la base | SQLAlchemy 2 + psycopg 3 : modèles ORM (`app/modeles/`) et SQL direct (`text()`), qui cohabitent |
 | Validation | Pydantic 2 (DTO dans `app/schemas/`), `pydantic-settings` pour la configuration |
 | Base de l'application | PostgreSQL 16, lancée par `docker-compose.yml` (port hôte **5433**) |
 | Tests | pytest, `httpx`/`TestClient`, vraie base PostgreSQL |
@@ -73,6 +73,7 @@ app/
   routers/           une route par sujet (health, imports, ouverture, projets, relations, tables, versions)
   services/          logique métier (acces, ecritures, importer, lecture, modification_table, projets, relations, tables, versions)
   schemas/           DTO Pydantic : objets ChartDB (chartdb.py), requêtes et réponses
+  modeles/           modèles ORM des 19 tables (un fichier par domaine), décrivent db/01_schema.sql sans le créer
 db/
   01_schema.sql      schéma de la base, SOURCE DE VÉRITÉ (traduction du MLD)
   02_seed.sql        données de test, développement uniquement
@@ -145,6 +146,9 @@ uv run pytest tests/test_x.py -v           # un fichier
 ## Base de données
 
 - `db/01_schema.sql` est la source de vérité : **l'API utilise les tables, elle ne les crée pas.**
+- Les modèles ORM (`app/modeles/`) **décrivent** ces tables : ni `create_all()`, ni Alembic. Toute modification de
+  `01_schema.sql` se reporte dans le modèle, sinon `tests/test_modeles.py` échoue (colonnes, types, nullabilité,
+  défauts, clés). Les `CHECK` et `UNIQUE` restent dans le SQL seulement.
 - 19 tables en 5 domaines : comptes et projets (`utilisateur`, `session`, `projet`, `participation`,
   `evenement_journal`), structure du schéma (`element_schema`, `table_schema`, `colonne`, `index_schema`,
   `colonne_index`, `relation`), historique (`operation`, `version`, `decision`), livraison (`script_sql`,
@@ -173,8 +177,13 @@ uv run pytest tests/test_x.py -v           # un fichier
 
 ## Conventions de code
 
-- Trois niveaux : **route** (reçoit, délègue), **service** (logique métier), **SQL** via `text()` avec
-  paramètres nommés. Jamais de SQL construit par concaténation de valeurs.
+- Trois niveaux : **route** (reçoit, délègue), **service** (logique métier), **accès à la base** par les modèles ORM
+  (`select(Version)`, `db.add(…)`) ou par `text()` avec paramètres nommés. Jamais de SQL construit par concaténation
+  de valeurs. Avec l'ORM, appeler `db.flush()` dans le `try` pour qu'un refus de la base y soit intercepté (sinon
+  il n'arrive qu'au `commit()` de la route).
+- **ORM (décisions de l'équipe, DRAFTDB-130)** : tout **nouveau** service s'écrit avec les modèles ORM, pas avec
+  `text()`. `services/versions.py` est le premier converti ; les autres services passent à l'ORM un par un, dans des
+  commits `[REFACTOR]`. Les relations entre modèles (`relationship()`) ne s'ajoutent que quand un service en a besoin.
 - **Transactions** : `get_db` ne commite jamais. Une route qui écrit regroupe ses écritures dans une seule
   transaction et appelle `db.commit()` **une fois**, à la fin. Le service n'appelle pas `commit()` (l'import,
   plus ancien, le fait lui-même).
