@@ -56,7 +56,7 @@ des fichiers `.sql`.
 | Élément | Choix |
 |---|---|
 | API | Python 3.13+, FastAPI (Swagger sur `/api/docs`, montré en soutenance) |
-| Accès à la base | SQLAlchemy 2 + psycopg 3 : modèles ORM (`app/modeles/`) et SQL direct (`text()`), qui cohabitent |
+| Accès à la base | SQLAlchemy 2 + psycopg 3, **modèles ORM** (`app/modeles/`) dans tous les services |
 | Validation | Pydantic 2 (DTO dans `app/schemas/`), `pydantic-settings` pour la configuration |
 | Base de l'application | PostgreSQL 16, lancée par `docker-compose.yml` (port hôte **5433**) |
 | Tests | pytest, `httpx`/`TestClient`, vraie base PostgreSQL |
@@ -178,12 +178,16 @@ uv run pytest tests/test_x.py -v           # un fichier
 ## Conventions de code
 
 - Trois niveaux : **route** (reçoit, délègue), **service** (logique métier), **accès à la base** par les modèles ORM
-  (`select(Version)`, `db.add(…)`) ou par `text()` avec paramètres nommés. Jamais de SQL construit par concaténation
-  de valeurs. Avec l'ORM, appeler `db.flush()` dans le `try` pour qu'un refus de la base y soit intercepté (sinon
-  il n'arrive qu'au `commit()` de la route).
-- **ORM (décisions de l'équipe, DRAFTDB-130)** : tout **nouveau** service s'écrit avec les modèles ORM, pas avec
-  `text()`. `services/versions.py` est le premier converti ; les autres services passent à l'ORM un par un, dans des
-  commits `[REFACTOR]`. Les relations entre modèles (`relationship()`) ne s'ajoutent que quand un service en a besoin.
+  (`select()`, `insert()`, `update()`, `delete()`, `db.add(…)`). Jamais de SQL construit par concaténation de valeurs.
+- **ORM (décisions de l'équipe, DRAFTDB-130)** : tous les services sont écrits avec les modèles ORM, et tout nouveau
+  service aussi : pas de `text()` (seule exception : le `SELECT 1` de `/api/health`, qui ne lit aucune table). Les
+  relations entre modèles (`relationship()`) ne s'ajoutent que quand un service en a besoin.
+  - `db.add()` n'envoie l'`INSERT` qu'au `flush()` : appeler `db.flush()` **dans le `try`**, pour qu'un refus de la
+    base y soit intercepté (sinon il n'arrive qu'au `commit()` de la route). `db.execute(insert(…))` part tout de suite.
+  - Écritures groupées (`db.execute(insert(Modele), lignes)`) : ajouter `.execution_options(render_nulls=True)`, sinon
+    l'ORM omet les colonnes à `None` (la base appliquerait son défaut) et découpe l'envoi en plusieurs lots.
+  - Lire des colonnes précises (`select(Version.id_version, …)`) plutôt que des objets quand on n'a besoin que de
+    valeurs, et ne jamais charger une grosse colonne JSONB (`instantane`) inutile.
 - **Transactions** : `get_db` ne commite jamais. Une route qui écrit regroupe ses écritures dans une seule
   transaction et appelle `db.commit()` **une fois**, à la fin. Le service n'appelle pas `commit()` (l'import,
   plus ancien, le fait lui-même).
