@@ -10,9 +10,10 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException
-from sqlalchemy import text
+from sqlalchemy import select
 
 from app.database import DBSession
+from app.modeles import Utilisateur
 
 
 def get_current_user(
@@ -26,7 +27,7 @@ def get_current_user(
     except ValueError as err:
         raise HTTPException(status_code=401, detail="Identifiant utilisateur invalide.") from err
 
-    existe = db.execute(text("SELECT 1 FROM utilisateur WHERE id_utilisateur = :id"), {"id": id_utilisateur}).first()
+    existe = db.scalar(select(Utilisateur.id_utilisateur).where(Utilisateur.id_utilisateur == id_utilisateur))
     if existe is None:
         raise HTTPException(status_code=401, detail="Utilisateur inconnu.")
     return id_utilisateur
