@@ -22,7 +22,7 @@ def _refuser(detail: str) -> NoReturn:
     raise HTTPException(status_code=422, detail=detail)
 
 
-def _charger_colonnes(
+async def _charger_colonnes(
     depots: Depots,
     id_projet: UUID,
     relation: RelationAjout,
@@ -40,9 +40,12 @@ def _charger_colonnes(
         ("cible", relation.target_table_id, relation.target_field_id),
     )
     # Identifiants des tables source et cible qui existent, appartiennent au projet et ne sont pas supprimées.
-    tables = depots.relations.tables_actives(id_projet, [relation.source_table_id, relation.target_table_id])
+    tables = await depots.relations.tables_actives(id_projet, [relation.source_table_id, relation.target_table_id])
     # Colonnes source et cible actives du projet, indexées par identifiant, avec ce que RG-13 demande de relire.
-    colonnes = depots.relations.colonnes_pour_relation(id_projet, [relation.source_field_id, relation.target_field_id])
+    colonnes = await depots.relations.colonnes_pour_relation(
+        id_projet,
+        [relation.source_field_id, relation.target_field_id],
+    )
 
     for role, id_table, _ in extremites:
         if id_table not in tables:
@@ -56,7 +59,7 @@ def _charger_colonnes(
     return colonnes[relation.source_field_id], colonnes[relation.target_field_id]
 
 
-def _verifier_regles(depots: Depots, id_projet: UUID, relation: RelationAjout, cible: dict[str, Any]) -> None:
+async def _verifier_regles(depots: Depots, id_projet: UUID, relation: RelationAjout, cible: dict[str, Any]) -> None:
     """Contrôles de la fiche CU 2.4, dans son ordre ; chaque refus est un 422 avec son message.
 
     - P3 : l'identifiant ChartDB est une clé primaire globale, il ne peut pas être réutilisé (pas de restauration).
@@ -68,7 +71,7 @@ def _verifier_regles(depots: Depots, id_projet: UUID, relation: RelationAjout, c
       rattache au projet par sa colonne source. Choix à valider : les relations masquées par la suppression logique de
       leur table comptent aussi, car elles réapparaissent si la table est restaurée (RG-09).
     """
-    if depots.relations.existe(relation.id):
+    if await depots.relations.existe(relation.id):
         _refuser(f"Identifiant ChartDB déjà utilisé : {relation.id!r} (P3).")
 
     if relation.source_field_id == relation.target_field_id:
@@ -82,11 +85,11 @@ def _verifier_regles(depots: Depots, id_projet: UUID, relation: RelationAjout, c
             )
         _refuser(f"La colonne cible {cible['nom']!r} n'est ni clé primaire ni unique (RG-13).")
 
-    if depots.relations.nom_pris(id_projet, relation.name):
+    if await depots.relations.nom_pris(id_projet, relation.name):
         _refuser(f"Une relation du projet porte déjà le nom {relation.name!r} (sans tenir compte de la casse, RG-10).")
 
 
-def ajouter_relation(
+async def ajouter_relation(
     depots: Depots,
     projet: ProjetOuvertComplet,
     id_utilisateur: UUID,
@@ -112,11 +115,11 @@ def ajouter_relation(
 
     try:  # ruff: ignore[too-many-statements-in-try-clause]
         # Les contrôles lisent la base : une valeur qu'elle refuse (NUL) les fait échouer comme une écriture.
-        source, cible = _charger_colonnes(depots, id_projet, relation)
-        _verifier_regles(depots, id_projet, relation, cible)
+        source, cible = await _charger_colonnes(depots, id_projet, relation)
+        await _verifier_regles(depots, id_projet, relation, cible)
 
         # même couple de colonnes, même sens (colonnes actives : elles viennent d'être relues)
-        en_double = depots.relations.en_double(relation.source_field_id, relation.target_field_id)
+        en_double = await depots.relations.en_double(relation.source_field_id, relation.target_field_id)
         avertissements = avertissements_relation(
             relation,
             source["type_donnee"],
@@ -127,19 +130,19 @@ def ajouter_relation(
         )
 
         # La ligne vient de construire_lignes, comme à l'import (importer.py) : mêmes valeurs enregistrées.
-        depots.relations.ajouter(
+        await depots.relations.ajouter(
             ligne,
         )  # l'INSERT part ici, dans le try : un refus de la base donne le 422 avec rollback
         operation = {"cible": "relation", "action": "ajout", "id_entite": relation.id, "apres": enregistree}
-        depots.historique.inscrire_operation(id_projet, id_utilisateur, numero_sequence, operation)
+        await depots.historique.inscrire_operation(id_projet, id_utilisateur, numero_sequence, operation)
     except (ContrainteViolee, ValeurRefusee) as erreur:
         # Valeur refusée par PostgreSQL (NUL), ou contrainte violée : course improbable, le projet est verrouillé.
-        refuser_ecriture(depots, erreur, "Relation refusée")
+        await refuser_ecriture(depots, erreur, "Relation refusée")
 
     return RelationAjoutee(relation=enregistree, numero_sequence=numero_sequence, avertissements=avertissements)
 
 
-def _relation_visible(depots: Depots, id_projet: UUID, id_relation: str) -> dict | None:
+async def _relation_visible(depots: Depots, id_projet: UUID, id_relation: str) -> dict | None:
     """Relit la relation au format ChartDB (P1) si elle est visible dans le schéma courant du projet, sinon None.
 
     Visible : ses deux colonnes et leurs tables appartiennent au projet et ne sont pas supprimées logiquement (RG-15),
@@ -147,7 +150,7 @@ def _relation_visible(depots: Depots, id_projet: UUID, id_relation: str) -> dict
     de sa table ou de sa colonne est donc « introuvable », sans dire laquelle de ces raisons (ne rien révéler d'un
     autre projet).
     """
-    ligne = depots.relations.visible(id_projet, id_relation)
+    ligne = await depots.relations.visible(id_projet, id_relation)
     if ligne is None:
         return None
     # Mêmes champs, dans le même ordre, que la relation enregistrée à l'ajout (donnees_apres) : l'historique se compare.
@@ -163,7 +166,7 @@ def _relation_visible(depots: Depots, id_projet: UUID, id_relation: str) -> dict
     }
 
 
-def supprimer_relation(
+async def supprimer_relation(
     depots: Depots,
     projet: ProjetOuvertComplet,
     id_utilisateur: UUID,
@@ -186,7 +189,7 @@ def supprimer_relation(
 
     # RG-29 (prise de main, CU 2.6) : le contrôle « aucun autre concepteur ne détient la main » viendra ici.
 
-    avant = _relation_visible(depots, id_projet, id_relation)
+    avant = await _relation_visible(depots, id_projet, id_relation)
     if avant is None:
         # Motif métier explicite : le front le distingue du 404 par défaut de FastAPI (« Not Found », route absente).
         raise HTTPException(status_code=404, detail="Relation introuvable dans ce projet.")
@@ -194,11 +197,11 @@ def supprimer_relation(
     numero_sequence = projet.numero_sequence + 1  # le projet est verrouillé : personne d'autre ne le prend (RG-16)
 
     try:
-        depots.relations.supprimer(id_relation)  # part tout de suite
+        await depots.relations.supprimer(id_relation)  # part tout de suite
         operation = {"cible": "relation", "action": "suppression", "id_entite": id_relation, "avant": avant}
-        depots.historique.inscrire_operation(id_projet, id_utilisateur, numero_sequence, operation)
+        await depots.historique.inscrire_operation(id_projet, id_utilisateur, numero_sequence, operation)
     except ErreurBase:  # échec technique : tout est annulé, la relation reste en place
-        depots.rollback()
+        await depots.rollback()
         raise
 
     return RelationSupprimee(id_relation=id_relation, numero_sequence=numero_sequence)

@@ -114,16 +114,21 @@ def annexes_depuis(diagramme: Diagramme) -> dict:
     }
 
 
-def importer_diagramme(depots: Depots, id_projet: UUID, id_utilisateur: UUID, requete: ImportRequest) -> ImportResponse:
-    projet = charger_projet(depots, id_projet, verrouiller=True)  # verrou : un seul import à la fois par projet
-    exiger_participant(depots, projet, id_utilisateur)
+async def importer_diagramme(
+    depots: Depots,
+    id_projet: UUID,
+    id_utilisateur: UUID,
+    requete: ImportRequest,
+) -> ImportResponse:
+    projet = await charger_projet(depots, id_projet, verrouiller=True)  # verrou : un seul import à la fois par projet
+    await exiger_participant(depots, projet, id_utilisateur)
     exiger_responsable(projet, id_utilisateur)
 
     taille_max = get_settings().import_taille_max_octets
     if requete.fichier.taille_octets > taille_max:
         raise HTTPException(status_code=413, detail=f"Fichier trop volumineux (maximum {taille_max} octets).")
 
-    nb_tables_existantes = depots.schema.compter_tables_actives(id_projet)
+    nb_tables_existantes = await depots.schema.compter_tables_actives(id_projet)
     if nb_tables_existantes > 0 and not requete.confirme_remplacement:
         raise HTTPException(
             status_code=409,
@@ -137,10 +142,10 @@ def importer_diagramme(depots: Depots, id_projet: UUID, id_utilisateur: UUID, re
 
     try:  # ruff: ignore[too-many-statements-in-try-clause]
         # Remplacement : suppression logique de l'état précédent, rien n'est effacé (P4).
-        depots.schema.supprimer_logiquement_projet(id_projet)
-        depots.schema.inserer_lignes(lignes)
+        await depots.schema.supprimer_logiquement_projet(id_projet)
+        await depots.schema.inserer_lignes(lignes)
 
-        depots.projets.remplacer_apres_import(
+        await depots.projets.remplacer_apres_import(
             id_projet,
             annexes=annexes_depuis(diagramme),
             type_base=requete.fichier.dialecte,
@@ -153,7 +158,7 @@ def importer_diagramme(depots: Depots, id_projet: UUID, id_utilisateur: UUID, re
             "index": len(lignes.index),
             "relations": len(lignes.relations),
         }
-        depots.historique.inscrire_operation_import(id_projet, id_utilisateur, numero_sequence, resume)
+        await depots.historique.inscrire_operation_import(id_projet, id_utilisateur, numero_sequence, resume)
         # L'import ne crée pas de version (dossier, § 4.2.5 et 4.2.9, RG-17) : si le responsable veut figer
         # l'état importé, il crée lui-même une version nommée (CU 3.1). id_version_produite reste donc vide.
         # Le rapport est complété par le serveur (P2) : il compte lui-même les éléments créés.
@@ -163,7 +168,7 @@ def importer_diagramme(depots: Depots, id_projet: UUID, id_utilisateur: UUID, re
             "avertissements": [a.model_dump() for a in avertissements],
         }
         # RG-24 : seules les caractéristiques du fichier et le rapport sont enregistrés, jamais le contenu du dump.
-        id_import = depots.imports.enregistrer(
+        id_import = await depots.imports.enregistrer(
             id_projet=id_projet,
             id_auteur=id_utilisateur,
             nom_fichier=requete.fichier.nom,
@@ -172,7 +177,7 @@ def importer_diagramme(depots: Depots, id_projet: UUID, id_utilisateur: UUID, re
             nb_elements_crees=lignes.nb_elements,
             rapport=rapport,
         )
-        depots.historique.inscrire_evenement(
+        await depots.historique.inscrire_evenement(
             "IMPORT",
             {
                 "id_import": str(id_import),
@@ -182,9 +187,14 @@ def importer_diagramme(depots: Depots, id_projet: UUID, id_utilisateur: UUID, re
             id_utilisateur,
             id_projet,
         )
-        depots.commit()  # exception historique : l'import valide lui-même sa transaction
+        await depots.commit()  # exception historique : l'import valide lui-même sa transaction
     except (ContrainteViolee, ValeurRefusee) as erreur:  # valeur refusée par PostgreSQL (NUL) ou contrainte violée
-        refuser_ecriture(depots, erreur, "Diagramme refusé", "identifiant déjà utilisé ou contrainte du schéma violée")
+        await refuser_ecriture(
+            depots,
+            erreur,
+            "Diagramme refusé",
+            "identifiant déjà utilisé ou contrainte du schéma violée",
+        )
 
     return ImportResponse(
         id_import=id_import,

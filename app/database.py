@@ -2,44 +2,43 @@
 Le schéma est défini par db/01_schema.sql : l'API utilise les tables existantes,
 elle ne les crée pas.
 
-Deux accès coexistent le temps de la migration vers l'asynchrone :
-
-- l'accès **synchrone** (``get_engine``, ``get_db``), encore utilisé par les services ;
-- l'accès **asynchrone** (``creer_engine_async``, ``get_session_async``), créé au démarrage de l'application
-  (``lifespan``) et utilisé pour l'instant par ``/api/health`` seulement.
+L'accès est **asynchrone** (SQLAlchemy + asyncpg) : ``lifespan`` crée l'engine au démarrage de l'application,
+``get_session_async`` fournit une session par requête (``AsyncDBSession``), que ``get_depots`` confie aux dépôts.
 """
 
-from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
-from functools import lru_cache
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Request
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import event
+from sqlalchemy.engine import ExceptionContext
+from sqlalchemy.exc import DataError, DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 
 
-@lru_cache
-def get_engine() -> Engine:
-    return create_engine(get_settings().database_url, pool_pre_ping=True)
+def _classer_valeur_refusee(contexte: ExceptionContext) -> Exception | None:
+    """Range les refus de valeur du serveur (SQLSTATE 22xxx) parmi les `DataError`, comme le faisait psycopg.
 
-
-def get_db() -> Iterator[Session]:
-    """Dépendance FastAPI : une session par requête.
-    Aucun commit automatique : une route qui écrit appelle db.commit() elle-même,
-    ce qui permet de grouper plusieurs écritures dans une seule transaction.
+    SQLAlchemy ne traduit pas ces erreurs pour asyncpg : un caractère NUL, un texte trop long ou un nombre hors limites
+    arrivent en `DBAPIError` générique, que les services (qui attendent une `DataError`, donc un 422) ne reconnaîtraient
+    pas : ce serait un 500. L'erreur du pilote est dans `__cause__` de l'erreur d'origine.
     """
-    with Session(get_engine()) as session:
-        yield session
-
-
-DBSession = Annotated[Session, Depends(get_db)]
-
-
-# --- Accès asynchrone ---------------------------------------------------------------------------------------------
+    erreur = contexte.sqlalchemy_exception
+    if erreur is None or type(erreur) is not DBAPIError:  # pylint: disable=unidiomatic-typecheck
+        return None  # déjà classée (IntegrityError, ProgrammingError…) : on n'y touche pas
+    origine = contexte.original_exception
+    code = getattr(origine, "sqlstate", None) or getattr(getattr(origine, "__cause__", None), "sqlstate", None)
+    if isinstance(code, str) and code.startswith("22"):
+        return DataError(
+            contexte.statement,
+            contexte.parameters,
+            origine,
+            connection_invalidated=contexte.is_disconnect,
+        )
+    return None
 
 
 def creer_engine_async(reglages: Settings | None = None, **options: object) -> AsyncEngine:
@@ -53,7 +52,9 @@ def creer_engine_async(reglages: Settings | None = None, **options: object) -> A
     if "poolclass" not in options:  # pool_size et max_overflow n'existent pas pour NullPool, par exemple
         arguments |= {"pool_size": reglages.db_pool_size, "max_overflow": reglages.db_max_overflow}
     arguments |= options
-    return create_async_engine(reglages.database_url_async, **arguments)  # type: ignore[arg-type]
+    engine = create_async_engine(reglages.database_url_async, **arguments)  # type: ignore[arg-type]
+    event.listen(engine.sync_engine, "handle_error", _classer_valeur_refusee)
+    return engine
 
 
 def creer_fabrique_sessions(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
@@ -84,7 +85,7 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
 async def get_session_async(request: Request) -> AsyncIterator[AsyncSession]:
     """Dépendance FastAPI : une session asynchrone par requête, fermée à la fin.
 
-    Comme ``get_db``, aucun commit automatique : une route qui écrit appelle ``await db.commit()`` elle-même.
+    Aucun commit automatique : une route qui écrit appelle ``await db.commit()`` elle-même.
     Sans commit, la fermeture de la session annule la transaction (rollback).
     """
     session: AsyncSession = request.app.state.sessions_async()

@@ -20,14 +20,14 @@ from app.services.importer import construire_lignes
 from app.services.lecture import reconstituer_diagramme
 
 
-def _verifier_nom_libre(depots: Depots, id_projet: UUID, table: TableAjout) -> None:
+async def _verifier_nom_libre(depots: Depots, id_projet: UUID, table: TableAjout) -> None:
     """RG-10 : deux tables actives d'un même projet ne portent pas le même nom, sans tenir compte de la casse.
 
     Même règle que l'import : le nom s'apprécie avec le schéma SQL de la table, absent ou vide
     étant équivalents. « Client » et « client » sont la même table pour PostgreSQL et pour MySQL
     sous Windows et macOS.
     """
-    if depots.schema.nom_table_pris(id_projet, table.name, table.schema_sql):
+    if await depots.schema.nom_table_pris(id_projet, table.name, table.schema_sql):
         raise HTTPException(
             status_code=422,
             detail=f"Une table du projet porte déjà le nom {table.name!r} (sans tenir compte de la casse, RG-10).",
@@ -50,14 +50,14 @@ def verifier_types(projet: ProjetOuvertComplet, table: TableAjout) -> None:
         )
 
 
-def _restauration(depots: Depots, id_projet: UUID, table: TableAjout) -> bool:
+async def _restauration(depots: Depots, id_projet: UUID, table: TableAjout) -> bool:
     """P3 et RG-09 précisée : un identifiant ChartDB déjà utilisé est refusé, sauf pour restaurer une table supprimée.
 
     Renvoie True si la table reprend l'identifiant d'une table supprimée logiquement **du même projet** (annuler
     une suppression, par exemple). Ses colonnes et ses index peuvent alors reprendre leurs anciens identifiants ;
     tout autre identifiant déjà présent en base (élément actif, autre projet, autre table) est refusé (422).
     """
-    existants = depots.schema.elements_existants([table.id, *(champ.id for champ in table.fields)])
+    existants = await depots.schema.elements_existants([table.id, *(champ.id for champ in table.fields)])
     ancienne = existants.get(table.id)
     restauration = (
         ancienne is not None
@@ -77,7 +77,7 @@ def _restauration(depots: Depots, id_projet: UUID, table: TableAjout) -> bool:
             refuses.append(champ.id)
     ids_index = [index.id for index in table.indexes]
     if ids_index:
-        for id_index, id_table in depots.schema.index_existants(ids_index):
+        for id_index, id_table in await depots.schema.index_existants(ids_index):
             if not (restauration and id_table == table.id):
                 refuses.append(id_index)
     if refuses:
@@ -89,7 +89,7 @@ def _restauration(depots: Depots, id_projet: UUID, table: TableAjout) -> bool:
     return restauration
 
 
-def ajouter_table(
+async def ajouter_table(
     depots: Depots,
     projet: ProjetOuvertComplet,
     id_utilisateur: UUID,
@@ -117,18 +117,23 @@ def ajouter_table(
     verifier_types(projet, table)
     try:  # ruff: ignore[too-many-statements-in-try-clause]
         # Les vérifications lisent la base : une valeur qu'elle refuse (NUL) les fait échouer comme une écriture.
-        _verifier_nom_libre(depots, id_projet, table)
-        restauree = _restauration(depots, id_projet, table)
+        await _verifier_nom_libre(depots, id_projet, table)
+        restauree = await _restauration(depots, id_projet, table)
 
         if restauree:
-            depots.schema.restaurer(table.id, lignes)
+            await depots.schema.restaurer(table.id, lignes)
         else:
-            depots.schema.inserer_lignes(lignes)  # nouvelle table : la table, ses colonnes et ses index
+            await depots.schema.inserer_lignes(lignes)  # nouvelle table : la table, ses colonnes et ses index
 
         operation = {"cible": "table", "action": "ajout", "id_entite": table.id, "apres": enregistree}
-        depots.historique.inscrire_operation(id_projet, id_utilisateur, numero_sequence, operation)
+        await depots.historique.inscrire_operation(id_projet, id_utilisateur, numero_sequence, operation)
     except (ContrainteViolee, ValeurRefusee) as erreur:  # valeur refusée par PostgreSQL (NUL) ou contrainte violée
-        refuser_ecriture(depots, erreur, "Table refusée", "identifiant déjà utilisé ou contrainte du schéma violée")
+        await refuser_ecriture(
+            depots,
+            erreur,
+            "Table refusée",
+            "identifiant déjà utilisé ou contrainte du schéma violée",
+        )
 
     return TableAjoutee(
         table=enregistree,
@@ -139,7 +144,7 @@ def ajouter_table(
     )
 
 
-def liens_de_la_table(depots: Depots, id_table: str, id_colonne: str | None = None) -> dict:
+async def liens_de_la_table(depots: Depots, id_table: str, id_colonne: str | None = None) -> dict:
     """Clés étrangères et index qui touchent la table (objet métier « Liens de la table », dossier § 4.5.2).
 
     Avec `id_colonne`, seulement ceux qui touchent cette colonne de la table (409 de la suppression d'une
@@ -149,11 +154,11 @@ def liens_de_la_table(depots: Depots, id_table: str, id_colonne: str | None = No
     Les objets reprennent les noms de ChartDB (P1).
     """
     relations = (
-        depots.relations.visibles(id_table=id_table)
+        await depots.relations.visibles(id_table=id_table)
         if id_colonne is None
-        else depots.relations.visibles(id_colonnes=[id_colonne])
+        else await depots.relations.visibles(id_colonnes=[id_colonne])
     )
-    index = depots.schema.index_de_la_table(id_table, id_colonne)
+    index = await depots.schema.index_de_la_table(id_table, id_colonne)
     return {
         "cles_etrangeres": [
             {
@@ -170,7 +175,7 @@ def liens_de_la_table(depots: Depots, id_table: str, id_colonne: str | None = No
     }
 
 
-def supprimer_table(
+async def supprimer_table(
     depots: Depots,
     projet: ProjetOuvertComplet,
     id_utilisateur: UUID,
@@ -188,23 +193,25 @@ def supprimer_table(
     table ou leur colonne (dossier, § 5.7), ce que la lecture du projet fait déjà.
     """
     id_projet = projet.id_projet
-    if not depots.schema.table_active(id_projet, id_table):
+    if not await depots.schema.table_active(id_projet, id_table):
         raise HTTPException(status_code=404, detail="Table introuvable dans ce projet.")
 
-    liens = liens_de_la_table(depots, id_table)
+    liens = await liens_de_la_table(depots, id_table)
     if not confirme_suppression:  # la confirmation est exigée à chaque suppression, même sans lien (diagramme, fig. 34)
         raise HTTPException(status_code=409, detail={"code": "CONFIRMATION_REQUISE", **liens})
 
     # État avant : la table au format ChartDB, comme l'ajout l'a enregistrée, pour pouvoir la restituer (RG-16).
-    avant = next(t for t in reconstituer_diagramme(depots, projet)["tables"] if t["id"] == id_table)
+    avant = next(t for t in (await reconstituer_diagramme(depots, projet))["tables"] if t["id"] == id_table)
     numero_sequence = projet.numero_sequence + 1  # le projet est verrouillé : personne d'autre ne le prend (RG-16)
 
     try:
-        depots.schema.supprimer_logiquement_table(id_table)  # les colonnes déjà supprimées gardent leur date d'origine
+        await depots.schema.supprimer_logiquement_table(
+            id_table,
+        )  # les colonnes déjà supprimées gardent leur date d'origine
         operation = {"cible": "table", "action": "suppression", "id_entite": id_table, "avant": avant}
-        depots.historique.inscrire_operation(id_projet, id_utilisateur, numero_sequence, operation)
+        await depots.historique.inscrire_operation(id_projet, id_utilisateur, numero_sequence, operation)
     except ErreurBase:  # échec technique : tout est annulé, l'état précédent reste intact (dossier, § 4.5.11)
-        depots.rollback()
+        await depots.rollback()
         raise
 
     return TableSupprimee(

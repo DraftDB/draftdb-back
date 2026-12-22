@@ -10,9 +10,9 @@ route ou un service reçoit un seul objet, et ne voit jamais la session. C'est i
 from typing import Annotated
 
 from fastapi import Depends
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import get_db
+from app.database import AsyncDBSession
 from app.repositories.colonnes import ColonneRepository
 from app.repositories.historique import HistoriqueRepository
 from app.repositories.imports import ImportRepository
@@ -26,7 +26,7 @@ from app.repositories.versions import VersionRepository
 class Depots:
     """Tous les dépôts de la requête, sur la même session (donc la même transaction)."""
 
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: AsyncSession) -> None:
         self._session = session
         self.utilisateurs = UtilisateurRepository(session)
         self.projets = ProjetRepository(session)
@@ -37,17 +37,17 @@ class Depots:
         self.versions = VersionRepository(session)
         self.imports = ImportRepository(session)
 
-    def commit(self) -> None:
+    async def commit(self) -> None:
         """Valide la transaction. Une route qui écrit l'appelle une seule fois, à la fin (dossier, § 5.1.1)."""
-        self._session.commit()
+        await self._session.commit()
 
-    def rollback(self) -> None:
+    async def rollback(self) -> None:
         """Annule la transaction en cours."""
-        self._session.rollback()
+        await self._session.rollback()
 
 
-def get_depots(session: Annotated[Session, Depends(get_db)]) -> Depots:
-    """Dépendance FastAPI : les dépôts de la requête, bâtis sur sa session (`get_db`, une par requête)."""
+def get_depots(session: AsyncDBSession) -> Depots:
+    """Dépendance FastAPI : les dépôts de la requête, bâtis sur sa session (`get_session_async`, une par requête)."""
     return Depots(session)
 
 

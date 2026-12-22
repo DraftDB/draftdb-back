@@ -17,12 +17,12 @@ router = APIRouter(tags=["Projets"])
         422: {"description": "Nom absent ou invalide, description trop longue, valeur refusée par la base"},
     },
 )
-def creer(
+async def creer(
     requete: ProjetCreation,
     depots: DepotsRequete,
     id_utilisateur: CurrentUser,
 ) -> ProjetCree:
     """Crée un projet vide ; le créateur en devient le responsable (RG-04) et le concepteur."""
-    projet = creer_projet(depots, id_utilisateur, requete.nom, requete.description)
-    depots.commit()
+    projet = await creer_projet(depots, id_utilisateur, requete.nom, requete.description)
+    await depots.commit()
     return projet

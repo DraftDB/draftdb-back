@@ -23,7 +23,7 @@ router = APIRouter(tags=["Import de dump"])
         422: {"description": "Diagramme ou requête invalide"},
     },
 )
-def importer_dump(
+async def importer_dump(
     id_projet: UUID,
     requete: ImportRequest,
     depots: DepotsRequete,
@@ -35,4 +35,4 @@ def importer_dump(
     sont conservés (RG-24). Remplacer un schéma non vide demande confirme_remplacement (409 sinon). L'import ne crée
     pas de version.
     """
-    return importer_diagramme(depots, id_projet, id_utilisateur, requete)
+    return await importer_diagramme(depots, id_projet, id_utilisateur, requete)

@@ -13,7 +13,7 @@ Le dossier de conception (chapitres 4 et 5, version 1.2) fait foi. Ce document l
 ```mermaid
 flowchart LR
     N["Navigateur<br/>éditeur ChartDB adapté<br/>(dépôt front)"] -- "HTTP, JSON<br/>préfixe /api" --> A["Serveur FastAPI<br/>(ce dépôt)"]
-    A -- "SQL (SQLAlchemy + psycopg)" --> P[("PostgreSQL 16<br/>19 tables")]
+    A -- "SQL (SQLAlchemy asynchrone + asyncpg)" --> P[("PostgreSQL 16<br/>19 tables")]
     N -. "temps réel (sprints suivants)<br/>pycrdt-websocket" .-> A
     A -. "jamais" .-> C["Bases du client<br/>MySQL, PostgreSQL"]
 ```
@@ -32,9 +32,10 @@ flowchart LR
 ```text
 app/
   main.py                création de l'application FastAPI, toutes les routes sous /api
-  config.py              Settings (pydantic-settings) : connexion base (URL synchrone et asynchrone, pool), taille max d'un import
-  database.py            get_engine, get_db : une session SQLAlchemy par requête, AUCUN commit automatique ;
-                         lifespan (engine asynchrone créé au démarrage, fermé à l'arrêt), get_session_async
+  config.py              Settings (pydantic-settings) : connexion base (URL asyncpg, pool ; l'URL psycopg ne sert qu'à
+                         tests/test_modeles.py), taille max d'un import
+  database.py            lifespan (engine asynchrone créé au démarrage, fermé à l'arrêt), get_session_async : une
+                         AsyncSession par requête, AUCUN commit automatique ; redresse les refus de valeur d'asyncpg
   security.py            get_current_user : identification (provisoire, en-tête X-User-Id)
 
   routers/               couche 1 : reçoit la requête HTTP, délègue, renvoie la réponse
@@ -135,13 +136,13 @@ Règles de dépendance : un service peut en appeler un autre (par exemple `table
 parlent à la base : changer la façon de dialoguer avec elle (pilote, requêtes) ne touche pas le code métier.
 
 **Les dépôts et leur injection.** Une requête = une session = une transaction. `get_depots` (`app/repositories/depots.py`)
-bâtit un objet `Depots` sur la session de la requête (`get_db`) ; la route le reçoit par `DepotsRequete` et le passe au
+bâtit un objet `Depots` sur la session de la requête (`get_session_async`) ; la route le reçoit par `DepotsRequete` et le passe au
 service : `depots.projets`, `depots.schema`, `depots.colonnes`, `depots.relations`, `depots.historique`,
 `depots.versions`, `depots.imports`, `depots.utilisateurs`. `Depots` expose aussi `commit()` et `rollback()`, pour que
-ni la route ni le service ne manipulent la session. Dans les tests, remplacer `get_db` (comme avant) suffit : les dépôts
+ni la route ni le service ne manipulent la session. Dans les tests, remplacer `get_session_async` suffit : les dépôts
 suivent. Les dépôts ne font jamais de `commit()`.
 
-Accès à la base : **SQLAlchemy 2 + psycopg 3, avec les modèles ORM** (`app/modeles/`, DRAFTDB-130 ; le dossier, § 5,
+Accès à la base : **SQLAlchemy 2 asynchrone + asyncpg, avec les modèles ORM** (`app/modeles/`, DRAFTDB-130 ; le dossier, § 5,
 laisse ce choix ouvert « sans refonte »). Une classe par table (`Version`, `EvenementJournal`…) ; requêtes avec
 `select()`, écritures avec `db.add()` puis `db.flush()`, ou `insert()`, `update()` et `delete()` exécutés par
 `db.execute()` : **dans les dépôts seulement**. Le seul `text()` restant est le `SELECT 1` de `/api/health`, qui ne lit
@@ -175,24 +176,40 @@ Trois règles d'écriture avec l'ORM :
 
 ## 4. Transactions et concurrence
 
-### Socle asynchrone (en cours de déploiement)
+### Tout est asynchrone
+
+Le serveur est **asynchrone de bout en bout** : routes, dépendances, services et dépôts sont des `async def`, et chaque
+accès à la base est un `await`. Pendant qu'une requête attend PostgreSQL, le serveur traite les autres au lieu de rester
+bloqué sur un fil d'exécution.
 
 L'application crée au démarrage (`lifespan`, `app/database.py`) un **engine asynchrone** (SQLAlchemy + asyncpg, pool réglé
 par `DB_POOL_SIZE` et `DB_MAX_OVERFLOW`) et le ferme à l'arrêt. La dépendance `get_session_async` (`AsyncDBSession`) donne
-une `AsyncSession` par requête, avec les mêmes règles que `get_db` : aucun commit automatique, la fermeture sans commit
-annule la transaction. `expire_on_commit=False` : les objets restent lisibles après `await db.commit()`.
+une `AsyncSession` par requête : aucun commit automatique, la fermeture sans commit annule la transaction.
+`expire_on_commit=False` : les objets restent lisibles après `await db.commit()` (une relecture implicite est interdite en
+asynchrone).
 
-Pour l'instant seule la route `/api/health` l'utilise ; les autres routes et les services restent synchrones (`get_db`)
-et passeront en asynchrone dans une étape suivante.
+Trois différences d'asyncpg avec psycopg, absorbées pour que le comportement de l'API reste le même :
+
+- **Valeur refusée par la base.** psycopg refusait un caractère NUL avant l'envoi (`DataError`) ; asyncpg l'envoie et
+  PostgreSQL répond une erreur de classe 22. SQLAlchemy ne la range pas parmi les `DataError` : l'engine le fait
+  (`_classer_valeur_refusee`, `app/database.py`), sinon les services répondraient 500 au lieu de 422.
+- **Transaction abandonnée.** Comme l'erreur vient maintenant du serveur, la transaction est « avortée » : il faut un
+  `rollback()` avant toute autre requête. Les services l'appelaient déjà (`refuser_ecriture`, `table_active`).
+- **Nom de la contrainte violée.** psycopg le met dans `diag.constraint_name`, asyncpg dans `constraint_name` de l'erreur
+  du pilote : `nom_contrainte` (`services/ecritures.py`) sait lire les deux.
+
+**Règles d'écriture asynchrone.** Tout appel à la base se fait avec `await` ; une fonction qui en contient un est
+elle-même `async def`, et ses appelants aussi, jusqu'à la route. Une relation ORM ne se charge pas toute seule
+(`MissingGreenlet`) : les dépôts lisent des colonnes ou des lignes explicites, comme avant.
 
 ### Une transaction par requête d'écriture
 
-`get_db` fournit une session par requête et **ne commite jamais** (`app/database.py`). Une route qui écrit regroupe
+`get_session_async` fournit une session par requête et **ne commite jamais** (`app/database.py`). Une route qui écrit regroupe
 toutes ses écritures dans la même transaction et appelle `depots.commit()` **une seule fois, à la fin** :
 
 ```python
-projet = creer_projet(depots, id_utilisateur, requete.nom, requete.description)   # 3 INSERT, pas de commit
-depots.commit()                                                                   # tout ou rien
+projet = await creer_projet(depots, id_utilisateur, requete.nom, requete.description)   # 3 INSERT, pas de commit
+await depots.commit()                                                                   # tout ou rien
 return projet
 ```
 
@@ -569,7 +586,7 @@ Troisième niveau, au-dessus des deux familles précédentes : l'API est testée
 
 | | Tests `tests/` | Tests `e2e/` |
 |---|---|---|
-| Serveur | en mémoire (`TestClient`) | vrai `uvicorn`, appelé en HTTP (`httpx`) |
+| Serveur | en mémoire (`httpx.AsyncClient`) | vrai `uvicorn`, appelé en HTTP (`httpx`) |
 | Base | transaction annulée | base jetable (`docker-compose.e2e.yml`), écritures réellement validées |
 | Attendus | contrat du code (`docs/CONTRAT_API.md`) | **dossiers de CU et cahiers de recette** |
 | Code de l'app | importé | **jamais importé** |

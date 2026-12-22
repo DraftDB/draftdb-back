@@ -14,22 +14,22 @@ from app.schemas.versions import VersionConsultee, VersionCreation, VersionCreee
 from app.services.ecritures import refuser_valeur_rejetee
 
 
-def _verifier_nom_libre(depots: Depots, id_projet: UUID, nom: str) -> None:
+async def _verifier_nom_libre(depots: Depots, id_projet: UUID, nom: str) -> None:
     """RG-18 : le nom d'une version est unique dans le projet (la base le garantit aussi : uq_version_nom)."""
-    if depots.versions.nom_pris(id_projet, nom):
+    if await depots.versions.nom_pris(id_projet, nom):
         raise HTTPException(status_code=422, detail=f"Une version du projet porte déjà le nom {nom!r} (RG-18).")
 
 
-def _prochain_numero(depots: Depots, id_projet: UUID) -> int:
+async def _prochain_numero(depots: Depots, id_projet: UUID) -> int:
     """RG-18 : numéro attribué par le serveur, qui ne revient jamais en arrière (aucune version n'est supprimée, P4).
 
     Le projet est verrouillé par l'appelant : deux créations simultanées ne reçoivent pas le même numéro.
     """
-    dernier = depots.versions.dernier_numero_nomme(id_projet)
+    dernier = await depots.versions.dernier_numero_nomme(id_projet)
     return (dernier or 0) + 1  # aucune version nommée : la première porte le numéro 1
 
 
-def _inserer_version(
+async def _inserer_version(
     depots: Depots,
     projet: ProjetOuvertComplet,
     id_utilisateur: UUID,
@@ -40,7 +40,7 @@ def _inserer_version(
 
     Chaque écriture est envoyée tout de suite : un refus de la base remonte chez l'appelant, dans son try.
     """
-    id_version, date_creation = depots.versions.creer_nommee(
+    id_version, date_creation = await depots.versions.creer_nommee(
         id_projet=projet.id_projet,
         id_auteur=id_utilisateur,
         numero=numero,
@@ -49,7 +49,7 @@ def _inserer_version(
         numero_sequence=projet.numero_sequence,  # le numéro courant, sans « + 1 » : aucune opération créée
         instantane=projet.diagramme,  # éléments actifs, au format ChartDB (P1, RG-15)
     )
-    depots.historique.inscrire_evenement(
+    await depots.historique.inscrire_evenement(
         "VERSION",
         {"id_version": str(id_version), "numero": numero, "nom": requete.nom},
         id_utilisateur,
@@ -58,7 +58,7 @@ def _inserer_version(
     return id_version, date_creation
 
 
-def creer_version(
+async def creer_version(
     depots: Depots,
     projet: ProjetOuvertComplet,
     id_utilisateur: UUID,
@@ -74,11 +74,15 @@ def creer_version(
     Lève 422 si le nom est déjà pris ou si la base refuse une valeur (caractère NUL, par exemple) ; tout est annulé.
     """
     try:
-        _verifier_nom_libre(depots, projet.id_projet, requete.nom)  # dans le try : un NUL y lève aussi ValeurRefusee
-        numero = _prochain_numero(depots, projet.id_projet)
-        id_version, date_creation = _inserer_version(depots, projet, id_utilisateur, requete, numero)
+        await _verifier_nom_libre(
+            depots,
+            projet.id_projet,
+            requete.nom,
+        )  # dans le try : un NUL y lève aussi ValeurRefusee
+        numero = await _prochain_numero(depots, projet.id_projet)
+        id_version, date_creation = await _inserer_version(depots, projet, id_utilisateur, requete, numero)
     except (ContrainteViolee, ValeurRefusee) as erreur:
-        refuser_valeur_rejetee(depots, erreur, "Version refusée")  # valeur refusée par PostgreSQL (NUL)
+        await refuser_valeur_rejetee(depots, erreur, "Version refusée")  # valeur refusée par PostgreSQL (NUL)
         raise HTTPException(  # nom ou numéro pris entre-temps : uq_version_nom, uq_version_numero (RG-18)
             status_code=422,
             detail=f"Une version du projet porte déjà le nom {requete.nom!r} (RG-18).",
@@ -97,17 +101,22 @@ def creer_version(
     )
 
 
-def lister_versions(depots: Depots, id_projet: UUID) -> list[VersionResume]:
+async def lister_versions(depots: Depots, id_projet: UUID) -> list[VersionResume]:
     """Liste toutes les versions du projet, nommées et automatiques, sans leur instantané (CU 3.2).
 
     Triées de la plus récente à la plus ancienne : numéro de séquence, puis date (§ 4.10.10). Liste vide si le
     projet n'a aucune version. La participation est contrôlée par l'appelant (EX-08). Ne lit pas la colonne
     instantane (environ 1 Mo par version) et n'écrit rien : la liste n'est pas inscrite au journal.
     """
-    return [VersionResume(**ligne) for ligne in depots.versions.lister(id_projet)]
+    return [VersionResume(**ligne) for ligne in await depots.versions.lister(id_projet)]
 
 
-def consulter_version(depots: Depots, id_projet: UUID, id_version: UUID, id_utilisateur: UUID) -> VersionConsultee:
+async def consulter_version(
+    depots: Depots,
+    id_projet: UUID,
+    id_version: UUID,
+    id_utilisateur: UUID,
+) -> VersionConsultee:
     """Lit une version et son instantané, et inscrit la consultation au journal d'activité (CU 3.2).
 
     La version est cherchée par son identifiant ET son projet : celle d'un autre projet répond 404, comme une
@@ -116,18 +125,18 @@ def consulter_version(depots: Depots, id_projet: UUID, id_version: UUID, id_util
     Une seule écriture : un événement CONSULTATION dans evenement_journal. Cette fonction n'appelle pas commit() :
     c'est la route qui valide la transaction, une seule fois (§ 5.1.1). Si l'inscription échoue, tout est annulé.
     """
-    version = depots.versions.lire(id_projet, id_version)
+    version = await depots.versions.lire(id_projet, id_version)
     if version is None:
         raise HTTPException(status_code=404, detail="Version introuvable.")
     try:
-        depots.historique.inscrire_evenement(
+        await depots.historique.inscrire_evenement(
             "CONSULTATION",
             {"id_version": str(id_version), "numero": version["numero"], "nom": version["nom"]},
             id_utilisateur,
             id_projet,
         )
     except ErreurBase:
-        depots.rollback()  # la lecture et sa trace forment une seule transaction : rien ne reste
+        await depots.rollback()  # la lecture et sa trace forment une seule transaction : rien ne reste
         raise
     diagramme = version.pop("instantane")  # l'instantané devient le diagramme de la réponse (P1)
     return VersionConsultee(**version, diagramme=diagramme)

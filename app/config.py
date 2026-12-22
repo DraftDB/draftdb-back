@@ -37,7 +37,9 @@ class Settings(BaseSettings):
 
     @property
     def database_url(self) -> URL:
-        """URL synchrone (psycopg 3) : utilisée par les services actuels, jusqu'au passage en asynchrone."""
+        """URL synchrone (psycopg 3) : l'application n'en a plus besoin.
+
+        Seul `tests/test_modeles.py` la lit (l'inspecteur de SQLAlchemy est synchrone)."""
         return self._url("postgresql+psycopg")
 
     @property

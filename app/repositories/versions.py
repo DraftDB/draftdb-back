@@ -26,20 +26,20 @@ _COLONNES_RESUME = (
 
 
 class VersionRepository(Repository):
-    def nom_pris(self, id_projet: UUID, nom: str) -> bool:
+    async def nom_pris(self, id_projet: UUID, nom: str) -> bool:
         """RG-18 : une version du projet porte-t-elle déjà ce nom ?"""
-        prise = self._db.scalar(
+        prise = await self._db.scalar(
             select(Version.id_version).where(Version.id_projet == id_projet, Version.nom == nom).limit(1),
         )
         return prise is not None
 
-    def dernier_numero_nomme(self, id_projet: UUID) -> int | None:
+    async def dernier_numero_nomme(self, id_projet: UUID) -> int | None:
         """Plus grand numéro des versions nommées du projet, ou None s'il n'y en a aucune (RG-18)."""
-        return self._db.scalar(
+        return await self._db.scalar(
             select(func.max(Version.numero)).where(Version.id_projet == id_projet, Version.nature == "NOMMEE"),
         )
 
-    def creer_nommee(  # ruff: ignore[too-many-arguments]  # pylint: disable=too-many-arguments
+    async def creer_nommee(  # ruff: ignore[too-many-arguments]  # pylint: disable=too-many-arguments
         self,
         *,
         id_projet: UUID,
@@ -66,32 +66,34 @@ class VersionRepository(Repository):
             id_auteur=id_auteur,
         )
         self._db.add(version)
-        self._db.flush()  # INSERT … RETURNING : la base fournit id_version et date_creation
+        await self._db.flush()  # INSERT … RETURNING : la base fournit id_version et date_creation
         return version.id_version, version.date_creation
 
-    def lister(self, id_projet: UUID) -> list[dict[str, Any]]:
+    async def lister(self, id_projet: UUID) -> list[dict[str, Any]]:
         """Versions du projet, de la plus récente à la plus ancienne, sans leur instantané (§ 4.10.10)."""
         lignes = (
-            self._db
-            .execute(
-                select(*_COLONNES_RESUME)
-                .where(Version.id_projet == id_projet)
-                .order_by(Version.numero_sequence.desc(), Version.date_creation.desc()),
+            (
+                await self._db.execute(
+                    select(*_COLONNES_RESUME)
+                    .where(Version.id_projet == id_projet)
+                    .order_by(Version.numero_sequence.desc(), Version.date_creation.desc()),
+                )
             )
             .mappings()
             .all()
         )
         return [dict(ligne) for ligne in lignes]
 
-    def lire(self, id_projet: UUID, id_version: UUID) -> dict[str, Any] | None:
+    async def lire(self, id_projet: UUID, id_version: UUID) -> dict[str, Any] | None:
         """Version et son instantané, cherchés par identifiant ET projet ; None si elle n'existe pas dans ce projet."""
         ligne = (
-            self._db
-            .execute(
-                select(*_COLONNES_RESUME, Version.instantane).where(
-                    Version.id_version == id_version,
-                    Version.id_projet == id_projet,
-                ),
+            (
+                await self._db.execute(
+                    select(*_COLONNES_RESUME, Version.instantane).where(
+                        Version.id_version == id_version,
+                        Version.id_projet == id_projet,
+                    ),
+                )
             )
             .mappings()
             .first()

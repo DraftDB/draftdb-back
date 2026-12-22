@@ -4,63 +4,23 @@ from uuid import uuid4
 import httpx
 import pytest
 import pytest_asyncio
-from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import text
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
-from app.database import creer_engine_async, get_db, get_engine, get_session_async
+from app.database import creer_engine_async, get_session_async
 from app.main import app
 
 
 class FakeSession:
-    """Session factice : permet de tester sans base PostgreSQL."""
-
-    def execute(self, *args, **kwargs):
-        return None
-
-
-class FakeSessionAsync:
     """Session asynchrone factice : permet de tester sans base PostgreSQL."""
 
     async def execute(self, *args, **kwargs):
         return None
 
 
-@pytest.fixture
-def client():
-    app.dependency_overrides[get_db] = lambda: FakeSession()
-    app.dependency_overrides[get_session_async] = lambda: FakeSessionAsync()
-    yield TestClient(app)
-    app.dependency_overrides.clear()
-
-
-@pytest.fixture
-def db_session():
-    """Vraie session PostgreSQL dans une transaction annulée à la fin du test (rien ne reste en base)."""
-    try:
-        connexion = get_engine().connect()
-    except (OperationalError, ValidationError):
-        pytest.skip("Base PostgreSQL indisponible : lancer docker compose up -d et créer le .env")
-    transaction = connexion.begin()
-    session = Session(bind=connexion, join_transaction_mode="create_savepoint")
-    yield session
-    session.close()
-    transaction.rollback()
-    connexion.close()
-
-
-@pytest.fixture
-def client_db(db_session):
-    app.dependency_overrides[get_db] = lambda: db_session
-    yield TestClient(app)
-    app.dependency_overrides.clear()
-
-
-# --- Accès asynchrone ----------------------------------------------------------------------------------------------
 # Une connexion asyncpg est liée à la boucle d'événements qui l'a ouverte, et pytest-asyncio donne à chaque test sa
 # propre boucle : l'engine est donc créé par test, sans pool (NullPool), au lieu d'être partagé.
 
@@ -75,11 +35,11 @@ async def engine_async() -> AsyncIterator[AsyncEngine]:
 
 
 @pytest_asyncio.fixture
-async def db_session_async(engine_async) -> AsyncIterator[AsyncSession]:
+async def db_session(engine_async) -> AsyncIterator[AsyncSession]:
     """Vraie session PostgreSQL asynchrone, dans une transaction annulée à la fin du test (rien ne reste en base).
 
-    Même principe que `db_session` : la session rejoint une transaction externe avec un point de sauvegarde, donc
-    un `commit()` de la route ne valide rien pour de bon.
+    La session rejoint une transaction externe avec un point de sauvegarde : un `commit()` de la route ne valide donc
+    rien pour de bon.
     """
     try:
         connexion = await engine_async.connect()
@@ -95,42 +55,57 @@ async def db_session_async(engine_async) -> AsyncIterator[AsyncSession]:
         await connexion.close()
 
 
-@pytest_asyncio.fixture
-async def client_async(db_session_async) -> AsyncIterator[httpx.AsyncClient]:
-    """Client HTTP asynchrone de l'application, dont la session est `db_session_async`.
-
-    `httpx.AsyncClient` appelle l'application dans la boucle du test (contrairement à `TestClient`, qui lance la
-    sienne) : la session asynchrone du test et celle de la route restent dans la même boucle.
-    """
-    app.dependency_overrides[get_session_async] = lambda: db_session_async
+async def _client_http() -> AsyncIterator[httpx.AsyncClient]:
+    """`httpx.AsyncClient` appelle l'application dans la boucle du test (contrairement à `TestClient`, qui lance la
+    sienne) : la session asynchrone du test et celle de la route restent dans la même boucle."""
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
         yield http
     app.dependency_overrides.clear()
 
 
+@pytest_asyncio.fixture
+async def client() -> AsyncIterator[httpx.AsyncClient]:
+    """Client HTTP de l'application avec une session factice : pour les tests qui n'ont pas besoin de la base."""
+    app.dependency_overrides[get_session_async] = lambda: FakeSession()
+    async for http in _client_http():
+        yield http
+
+
+@pytest_asyncio.fixture
+async def client_db(db_session) -> AsyncIterator[httpx.AsyncClient]:
+    """Client HTTP de l'application dont la session est `db_session` : les dépôts la reçoivent."""
+    app.dependency_overrides[get_session_async] = lambda: db_session
+    async for http in _client_http():
+        yield http
+
+
 @pytest.fixture
-def monde(db_session):
+async def monde(db_session):
     """Trois utilisateurs et un projet : responsable, relecteur participant, étranger au projet."""
     ids = {nom: uuid4() for nom in ("responsable", "relecteur", "etranger", "projet")}
     for nom in ("responsable", "relecteur", "etranger"):
-        db_session.execute(
+        await db_session.execute(
             text("INSERT INTO utilisateur (id_utilisateur, login, empreinte_mdp) VALUES (:id, :login, 'x')"),
             {"id": ids[nom], "login": f"{nom}-{ids[nom]}"[:50]},
         )
-    db_session.execute(
+    await db_session.execute(
         text("INSERT INTO projet (id_projet, nom, id_responsable) VALUES (:p, 'Projet', :r)"),
         {"p": ids["projet"], "r": ids["responsable"]},
     )
-    db_session.execute(
-        text("INSERT INTO participation (id_utilisateur, id_projet, est_concepteur, est_relecteur) VALUES (:u, :p, true, false)"),
+    await db_session.execute(
+        text(
+            "INSERT INTO participation (id_utilisateur, id_projet, est_concepteur, est_relecteur) VALUES (:u, :p, true, false)"
+        ),
         {"u": ids["responsable"], "p": ids["projet"]},
     )
-    db_session.execute(
-        text("INSERT INTO participation (id_utilisateur, id_projet, est_concepteur, est_relecteur) VALUES (:u, :p, false, true)"),
+    await db_session.execute(
+        text(
+            "INSERT INTO participation (id_utilisateur, id_projet, est_concepteur, est_relecteur) VALUES (:u, :p, false, true)"
+        ),
         {"u": ids["relecteur"], "p": ids["projet"]},
     )
-    db_session.flush()
+    await db_session.flush()
     return ids
 
 
@@ -155,48 +130,113 @@ def _diagramme() -> dict:
         "databaseType": "postgresql",
         "tables": [
             {
-                "id": i("t_client"), "name": "client", "x": 10, "y": 20, "color": "#8eb7ff", "isView": False,
+                "id": i("t_client"),
+                "name": "client",
+                "x": 10,
+                "y": 20,
+                "color": "#8eb7ff",
+                "isView": False,
                 "createdAt": 1700000000000,
                 "fields": [
-                    {"id": i("c_client_id"), "name": "id", "type": {"id": "integer", "name": "integer"},
-                     "primaryKey": True, "unique": True, "nullable": False, "increment": True, "createdAt": 1700000000000},
-                    {"id": i("c_client_nom"), "name": "nom", "type": {"id": "varchar", "name": "varchar"},
-                     "primaryKey": False, "unique": False, "nullable": False, "characterMaximumLength": "100",
-                     "createdAt": 1700000000000},
+                    {
+                        "id": i("c_client_id"),
+                        "name": "id",
+                        "type": {"id": "integer", "name": "integer"},
+                        "primaryKey": True,
+                        "unique": True,
+                        "nullable": False,
+                        "increment": True,
+                        "createdAt": 1700000000000,
+                    },
+                    {
+                        "id": i("c_client_nom"),
+                        "name": "nom",
+                        "type": {"id": "varchar", "name": "varchar"},
+                        "primaryKey": False,
+                        "unique": False,
+                        "nullable": False,
+                        "characterMaximumLength": "100",
+                        "createdAt": 1700000000000,
+                    },
                 ],
-                "indexes": [{"id": i("i_client_pk"), "name": "client_pkey", "unique": True, "fieldIds": [i("c_client_id")],
-                             "isPrimaryKey": True, "createdAt": 1700000000000}],
+                "indexes": [
+                    {
+                        "id": i("i_client_pk"),
+                        "name": "client_pkey",
+                        "unique": True,
+                        "fieldIds": [i("c_client_id")],
+                        "isPrimaryKey": True,
+                        "createdAt": 1700000000000,
+                    }
+                ],
             },
             {
-                "id": i("t_commande"), "name": "commande", "x": 300, "y": 20, "color": "#ffb3ba", "isView": False,
+                "id": i("t_commande"),
+                "name": "commande",
+                "x": 300,
+                "y": 20,
+                "color": "#ffb3ba",
+                "isView": False,
                 "createdAt": 1700000000000,
                 "fields": [
-                    {"id": i("c_cmd_id"), "name": "id", "type": {"id": "integer", "name": "integer"},
-                     "primaryKey": True, "unique": True, "nullable": False, "createdAt": 1700000000000},
-                    {"id": i("c_cmd_client"), "name": "client_id", "type": {"id": "integer", "name": "integer"},
-                     "primaryKey": False, "unique": False, "nullable": False, "createdAt": 1700000000000},
+                    {
+                        "id": i("c_cmd_id"),
+                        "name": "id",
+                        "type": {"id": "integer", "name": "integer"},
+                        "primaryKey": True,
+                        "unique": True,
+                        "nullable": False,
+                        "createdAt": 1700000000000,
+                    },
+                    {
+                        "id": i("c_cmd_client"),
+                        "name": "client_id",
+                        "type": {"id": "integer", "name": "integer"},
+                        "primaryKey": False,
+                        "unique": False,
+                        "nullable": False,
+                        "createdAt": 1700000000000,
+                    },
                 ],
                 "indexes": [],
             },
         ],
         "relationships": [
-            {"id": i("r_cmd_client"), "name": "fk_commande_client", "sourceTableId": i("t_commande"),
-             "targetTableId": i("t_client"), "sourceFieldId": i("c_cmd_client"), "targetFieldId": i("c_client_id"),
-             "sourceCardinality": "many", "targetCardinality": "one", "createdAt": 1700000000000},
+            {
+                "id": i("r_cmd_client"),
+                "name": "fk_commande_client",
+                "sourceTableId": i("t_commande"),
+                "targetTableId": i("t_client"),
+                "sourceFieldId": i("c_cmd_client"),
+                "targetFieldId": i("c_client_id"),
+                "sourceCardinality": "many",
+                "targetCardinality": "one",
+                "createdAt": 1700000000000,
+            },
         ],
-        "areas": [{"id": i("a1"), "name": "Zone clients", "x": 0, "y": 0, "width": 200, "height": 200, "color": "#fff"}],
-        "notes": [], "customTypes": [], "dependencies": [],
+        "areas": [
+            {"id": i("a1"), "name": "Zone clients", "x": 0, "y": 0, "width": 200, "height": 200, "color": "#fff"}
+        ],
+        "notes": [],
+        "customTypes": [],
+        "dependencies": [],
     }
 
 
 def diagramme_autre() -> dict:
     """Un second diagramme, aux identifiants différents (pour tester le remplacement)."""
     return {
-        "id": i("diag2"), "name": "Autre",
-        "tables": [{
-            "id": i("t_autre"), "name": "autre",
-            "fields": [{"id": i("c_autre_id"), "name": "id", "type": {"id": "uuid"}, "primaryKey": True, "nullable": False}],
-        }],
+        "id": i("diag2"),
+        "name": "Autre",
+        "tables": [
+            {
+                "id": i("t_autre"),
+                "name": "autre",
+                "fields": [
+                    {"id": i("c_autre_id"), "name": "id", "type": {"id": "uuid"}, "primaryKey": True, "nullable": False}
+                ],
+            }
+        ],
     }
 
 

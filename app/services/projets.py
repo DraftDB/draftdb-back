@@ -11,22 +11,27 @@ from app.repositories import Depots, ValeurRefusee
 from app.schemas.projets import ProjetCree
 
 
-def _inserer_projet(depots: Depots, id_utilisateur: UUID, nom: str, description: str | None) -> dict:
+async def _inserer_projet(depots: Depots, id_utilisateur: UUID, nom: str, description: str | None) -> dict:
     """Écrit le projet, la participation de son créateur puis l'événement CREATION_PROJET du journal.
 
     Chaque écriture est envoyée tout de suite : un refus de la base remonte chez l'appelant, dans son try.
     """
-    projet = depots.projets.creer(nom, description, id_utilisateur)
+    projet = await depots.projets.creer(nom, description, id_utilisateur)
 
     # RG-05 : le responsable participe à son projet. RG-06 : au moins un rôle -> concepteur,
     # pour pouvoir modifier le schéma (CU 2.1) dès la création.
-    depots.projets.ajouter_participation(id_utilisateur, projet["id_projet"], est_concepteur=True, est_relecteur=False)
+    await depots.projets.ajouter_participation(
+        id_utilisateur,
+        projet["id_projet"],
+        est_concepteur=True,
+        est_relecteur=False,
+    )
 
-    depots.historique.inscrire_evenement("CREATION_PROJET", {"nom": nom}, id_utilisateur, projet["id_projet"])
+    await depots.historique.inscrire_evenement("CREATION_PROJET", {"nom": nom}, id_utilisateur, projet["id_projet"])
     return projet
 
 
-def creer_projet(depots: Depots, id_utilisateur: UUID, nom: str, description: str | None) -> ProjetCree:
+async def creer_projet(depots: Depots, id_utilisateur: UUID, nom: str, description: str | None) -> ProjetCree:
     """Crée un projet vide dont l'utilisateur est le responsable et le concepteur.
 
     Trois écritures forment un bloc indivisible : le projet, la participation du créateur
@@ -40,15 +45,15 @@ def creer_projet(depots: Depots, id_utilisateur: UUID, nom: str, description: st
     Renvoie la ligne du projet créé. Lève 422 si la base refuse une valeur (caractère NUL, par exemple).
     """
     try:
-        if depots.projets.nom_pris(nom):
+        if await depots.projets.nom_pris(nom):
             raise HTTPException(
                 status_code=422,
                 detail="Projet refusé : une valeur n'est pas acceptée par la base (caractère NUL ou nom déjà existant)",
             )
 
-        projet = _inserer_projet(depots, id_utilisateur, nom, description)
+        projet = await _inserer_projet(depots, id_utilisateur, nom, description)
     except ValeurRefusee as err:  # valeur refusée par PostgreSQL : tout est annulé, rien n'est créé
-        depots.rollback()
+        await depots.rollback()
         raise HTTPException(
             status_code=422,
             detail="Projet refusé : une valeur n'est pas acceptée par la base (caractère NUL ou nom déjà existant).",
