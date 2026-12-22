@@ -18,19 +18,32 @@ class Settings(BaseSettings):
     postgres_host: str = "localhost"
     postgres_port: int = 5433
 
+    # Pool de connexions de l'engine asynchrone : connexions gardées ouvertes, et connexions en plus tolérées en pointe.
+    db_pool_size: int = 5
+    db_max_overflow: int = 10
+
     # Taille maximale du dump déclarée par le navigateur (cahier des charges, CU 1.5 : « à fixer »).
     import_taille_max_octets: int = 50 * 1024 * 1024
 
-    @property
-    def database_url(self) -> URL:
+    def _url(self, pilote: str) -> URL:
         return URL.create(
-            "postgresql+psycopg",
+            pilote,
             username=self.postgres_user,
             password=self.postgres_password,
             host=self.postgres_host,
             port=self.postgres_port,
             database=self.postgres_db,
         )
+
+    @property
+    def database_url(self) -> URL:
+        """URL synchrone (psycopg 3) : utilisée par les services actuels, jusqu'au passage en asynchrone."""
+        return self._url("postgresql+psycopg")
+
+    @property
+    def database_url_async(self) -> URL:
+        """URL asynchrone (asyncpg) : celle de l'engine créé au démarrage de l'application (app/database.py)."""
+        return self._url("postgresql+asyncpg")
 
 
 @lru_cache

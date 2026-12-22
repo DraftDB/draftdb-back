@@ -32,8 +32,9 @@ flowchart LR
 ```text
 app/
   main.py                création de l'application FastAPI, toutes les routes sous /api
-  config.py              Settings (pydantic-settings) : connexion base, taille max d'un import
-  database.py            get_engine, get_db : une session SQLAlchemy par requête, AUCUN commit automatique
+  config.py              Settings (pydantic-settings) : connexion base (URL synchrone et asynchrone, pool), taille max d'un import
+  database.py            get_engine, get_db : une session SQLAlchemy par requête, AUCUN commit automatique ;
+                         lifespan (engine asynchrone créé au démarrage, fermé à l'arrêt), get_session_async
   security.py            get_current_user : identification (provisoire, en-tête X-User-Id)
 
   routers/               couche 1 : reçoit la requête HTTP, délègue, renvoie la réponse
@@ -143,6 +144,16 @@ Trois règles d'écriture avec l'ORM :
 ---
 
 ## 4. Transactions et concurrence
+
+### Socle asynchrone (en cours de déploiement)
+
+L'application crée au démarrage (`lifespan`, `app/database.py`) un **engine asynchrone** (SQLAlchemy + asyncpg, pool réglé
+par `DB_POOL_SIZE` et `DB_MAX_OVERFLOW`) et le ferme à l'arrêt. La dépendance `get_session_async` (`AsyncDBSession`) donne
+une `AsyncSession` par requête, avec les mêmes règles que `get_db` : aucun commit automatique, la fermeture sans commit
+annule la transaction. `expire_on_commit=False` : les objets restent lisibles après `await db.commit()`.
+
+Pour l'instant seule la route `/api/health` l'utilise ; les autres routes et les services restent synchrones (`get_db`)
+et passeront en asynchrone dans une étape suivante.
 
 ### Une transaction par requête d'écriture
 

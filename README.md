@@ -72,9 +72,10 @@ sans doute, mais elles n'ont pas été vérifiées.
 | Python | **3.13** ou plus récent (testé en 3.13 et 3.14 ; la CI utilise 3.14) | API |
 | PostgreSQL | **16** | Base de données (image `postgres:16`) |
 | FastAPI / Uvicorn | >=0.165.1 / >=0.55.0 | API et serveur |
-| SQLAlchemy / psycopg | >=2.1.9 / >=3.3.9 | Accès à la base (modèles ORM) |
+| SQLAlchemy / psycopg / asyncpg | >=2.1.9 / >=3.3.9 / >=0.32.0 | Accès à la base (modèles ORM) ; asyncpg est le pilote de l'accès asynchrone (en cours de déploiement) |
 | Pydantic / pydantic-settings | >=2.14.4 / >=2.16.4 | Validation et configuration |
 | pytest / httpx2 | >=9.2.0 / >=2.17.1 | Tests |
+| pytest-asyncio | >=1.5.0 | Tests asynchrones (`async def`) |
 | pytest-cov | >=7.1.0 | Couverture des tests |
 | Git | récent | Clonage |
 | uv | >=0.13.7 | Gestionnaire de paquet et configuration des dépendances de dev |
@@ -247,6 +248,8 @@ jamais versionné. Les variables `POSTGRES_*` servent **à la fois** au conteneu
 | `POSTGRES_DB` | Nom de la base | — (obligatoire) |
 | `POSTGRES_HOST` | Où l'API joint la base | `localhost` |
 | `POSTGRES_PORT` | Port de la base vu depuis la machine | `5433` (port publié par `docker-compose.yml`) |
+| `DB_POOL_SIZE` | Connexions gardées ouvertes par le pool asynchrone | `5` |
+| `DB_MAX_OVERFLOW` | Connexions supplémentaires tolérées en pointe | `10` |
 | `IMPORT_TAILLE_MAX_OCTETS` | Taille maximale déclarée d'un dump importé | `52428800` (50 Mo, valeur provisoire) |
 
 ---
@@ -389,7 +392,7 @@ Puis, dans l'onglet **Releases**, ouvrir la version et la modifier pour complét
 app/
   main.py          création de l'application, toutes les routes sous /api
   config.py        configuration lue dans .env
-  database.py      connexion PostgreSQL, une session par requête (aucun commit automatique)
+  database.py      connexion PostgreSQL, une session par requête (aucun commit automatique) ; engine asynchrone créé au démarrage
   security.py      identification de l'utilisateur (provisoire : en-tête X-User-Id)
   routers/         une route par sujet : health, imports, ouverture, projets, relations, tables
   services/        logique métier : acces, ecritures, importer, lecture, modification_table, projets, relations, tables

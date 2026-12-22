@@ -6,11 +6,12 @@ readme = "README.md"
 requires-python = ">=3.13"
 audit.malware-check = true
 dependencies = [
+    "asyncpg>=0.32.0",
     "fastapi[standard-no-fastapi-cloud-cli]>=0.165.1",
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
-    "sqlalchemy>=2.1.9",
+    "sqlalchemy[asyncio]>=2.1.9",
     "uv>=0.13.13",
 ]
 
@@ -22,6 +23,7 @@ dev = [
     "mypy>=2.4.1",
     "pylint>=4.1.5",
     "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
     "ty>=1.1.0",
@@ -29,6 +31,9 @@ dev = [
 
 [tool.pytest]
 pythonpath = ["."]
+# Tests et fixtures `async def` sont pris en charge sans marqueur ; chacun tourne dans sa propre boucle d'événements.
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 markers = [
     "integration: nécessite la base PostgreSQL du docker-compose (docker compose up -d)",
