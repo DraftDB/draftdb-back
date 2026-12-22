@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path
 
-from app.database import DBSession
+from app.repositories import DepotsRequete
 from app.schemas.avertissements import TableAjoutee
 from app.schemas.modification_table import ModificationTable, SupprimerColonne, TableModifiee
 from app.schemas.projets import ProjetOuvertComplet
@@ -18,7 +18,7 @@ router = APIRouter(tags=["Tables"])
 
 def projet_modifiable(
     id_projet: UUID,
-    db: DBSession,
+    depots: DepotsRequete,
     id_utilisateur: CurrentUser,
 ) -> ProjetOuvertComplet:
     """Charge le projet en le verrouillant (RG-16), puis exige le rôle de concepteur (RG-06, EX-08).
@@ -27,8 +27,8 @@ def projet_modifiable(
     des réponses est 401, 403, puis 422 (dossier, § 4.4.2 et 4.4.11). Le verrou dure jusqu'à la fin
     de la transaction, c'est-à-dire jusqu'au commit() de la route ou à la fermeture de la session.
     """
-    projet = charger_projet(db, id_projet, verrouiller=True)
-    exiger_concepteur(db, projet, id_utilisateur)
+    projet = charger_projet(depots, id_projet, verrouiller=True)
+    exiger_concepteur(depots, projet, id_utilisateur)
     return projet
 
 
@@ -51,13 +51,13 @@ GetProjetModifiable = Annotated[ProjetOuvertComplet, Depends(projet_modifiable)]
 )
 def ajouter(
     table: TableAjout,
-    db: DBSession,
+    depots: DepotsRequete,
     id_utilisateur: CurrentUser,
     projet: GetProjetModifiable,
 ) -> TableAjoutee:
     """Ajoute la table, ses colonnes et ses index. Une table sans clé primaire est acceptée, avec un avertissement."""
-    resultat = ajouter_table(db, projet, id_utilisateur, table)
-    db.commit()
+    resultat = ajouter_table(depots, projet, id_utilisateur, table)
+    depots.commit()
     return resultat
 
 
@@ -77,15 +77,15 @@ def ajouter(
 )
 def supprimer(
     id_utilisateur: CurrentUser,
-    db: DBSession,
+    depots: DepotsRequete,
     projet: GetProjetModifiable,
     id_table: Annotated[str, Path(min_length=1, max_length=25, description="Identifiant ChartDB de la table")],
     confirme_suppression: bool = False,
 ) -> TableSupprimee:
     """Sans confirmation : liste les liens de la table (409), rien n'est supprimé.
     Avec confirmation : suppression logique."""
-    resultat = supprimer_table(db, projet, id_utilisateur, id_table, confirme_suppression)
-    db.commit()
+    resultat = supprimer_table(depots, projet, id_utilisateur, id_table, confirme_suppression)
+    depots.commit()
     return resultat
 
 
@@ -108,7 +108,7 @@ def supprimer(
 )
 def modifier(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]  # pylint: disable=too-many-arguments,too-many-positional-arguments
     changement: ModificationTable,
-    db: DBSession,
+    depots: DepotsRequete,
     id_utilisateur: CurrentUser,
     id_table: Annotated[str, Path(min_length=1, max_length=25, description="Identifiant ChartDB de la table")],
     projet: GetProjetModifiable,
@@ -120,6 +120,6 @@ def modifier(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
     """
     if isinstance(changement, SupprimerColonne) and confirme_suppression:
         changement = changement.model_copy(update={"confirme_suppression": True})
-    resultat = modifier_table(db, projet, id_utilisateur, id_table, changement)
-    db.commit()
+    resultat = modifier_table(depots, projet, id_utilisateur, id_table, changement)
+    depots.commit()
     return resultat

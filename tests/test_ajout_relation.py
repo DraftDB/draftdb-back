@@ -395,12 +395,13 @@ def test_avertissement_relation_reflexive(client_db, schema, db_session):
 @integration
 def test_atomicite_si_l_operation_echoue(client_db, schema, db_session, monkeypatch):
     """La relation est écrite AVANT l'opération : si l'opération échoue, la relation est annulée aussi."""
-    from app.services import ecritures
-    from app.services import relations as svc
+    from sqlalchemy.exc import DataError
+
+    from app.repositories import historique
 
     def casse(*a, **k):
-        raise svc.DataError("INSERT", {}, Exception("boom"))
-    monkeypatch.setattr(ecritures, "insert", casse)  # écriture de l'opération (RG-16)
+        raise DataError("INSERT", {}, Exception("boom"))
+    monkeypatch.setattr(historique, "insert", casse)  # écriture de l'opération (RG-16)
     assert _poster(client_db, schema, _corps()).status_code == 422
     assert _un(db_session, "SELECT count(*) FROM relation WHERE id_relation = :i", i=i("r_cmd_client")) == 0
     assert _nb_operations_relation(db_session, schema) == 0

@@ -395,7 +395,8 @@ app/
   database.py      connexion PostgreSQL, une session par requête (aucun commit automatique) ; engine asynchrone créé au démarrage
   security.py      identification de l'utilisateur (provisoire : en-tête X-User-Id)
   routers/         une route par sujet : health, imports, ouverture, projets, relations, tables
-  services/        logique métier : acces, ecritures, importer, lecture, modification_table, projets, relations, tables
+  services/        logique métier (aucune requête SQL) : acces, ecritures, importer, lecture, modification_table, projets, relations, tables, versions
+  repositories/    persistance : les requêtes SQL, un dépôt par domaine (projets, schéma, colonnes, relations, historique, versions…)
   schemas/         objets Pydantic : format ChartDB, requêtes et réponses
   modeles/         modèles ORM des 19 tables, qui décrivent db/01_schema.sql sans le créer
 db/

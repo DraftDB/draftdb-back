@@ -281,12 +281,12 @@ def test_422_identifiant_invalide(client_db, monde, db_session, chemin):
 @integration
 def test_rollback_si_le_journal_echoue(client_db, monde, db_session, monkeypatch):
     """Si l'inscription au journal échoue, rien n'est validé : la consultation n'est pas tracée."""
-    from app.services import versions as svc
+    from app.repositories import historique
 
     id_version = _version_auto(db_session, monde)
     # Événement que PostgreSQL refuse (nature de 41 caractères pour un VARCHAR(40)) : vraie DataError de la base.
-    reel = svc.EvenementJournal
-    monkeypatch.setattr(svc, "EvenementJournal", lambda **k: reel(**{**k, "nature": "X" * 41}))
+    reel = historique.EvenementJournal
+    monkeypatch.setattr(historique, "EvenementJournal", lambda **k: reel(**{**k, "nature": "X" * 41}))
     with pytest.raises(DataError):
         _get(client_db, monde, id_version)
     assert _consultations(db_session, monde["projet"]) == 0

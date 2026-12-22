@@ -1,11 +1,12 @@
-"""Écritures communes (app/services/ecritures.py) : opération RG-16 et refus de la base."""
+"""Écriture de l'opération (dépôt de l'historique, RG-16) et refus de la base (app/services/ecritures.py)."""
 
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import DataError, IntegrityError
 
-from app.services.ecritures import inscrire_operation, refuser_ecriture, refuser_valeur_rejetee
+from app.repositories.historique import HistoriqueRepository
+from app.services.ecritures import refuser_ecriture, refuser_valeur_rejetee
 
 
 def _operation(db, monde, numero):
@@ -25,8 +26,7 @@ def _operation(db, monde, numero):
 @pytest.mark.integration
 def test_ajout_sans_etat_avant_enregistre_null_sql(db_session, monde):
     """Un état absent est un NULL SQL, pas la valeur JSON « null » (les e2e testent `donnees_avant IS NULL`)."""
-    inscrire_operation(
-        db_session,
+    HistoriqueRepository(db_session).inscrire_operation(
         monde["projet"],
         monde["responsable"],
         1,
@@ -41,8 +41,7 @@ def test_ajout_sans_etat_avant_enregistre_null_sql(db_session, monde):
 
 @pytest.mark.integration
 def test_suppression_sans_etat_apres_enregistre_null_sql(db_session, monde):
-    inscrire_operation(
-        db_session,
+    HistoriqueRepository(db_session).inscrire_operation(
         monde["projet"],
         monde["responsable"],
         1,
@@ -56,8 +55,7 @@ def test_suppression_sans_etat_apres_enregistre_null_sql(db_session, monde):
 @pytest.mark.integration
 def test_le_numero_de_sequence_du_projet_suit_l_operation(db_session, monde):
     """RG-16 : le même numéro est écrit dans `projet` et dans `operation`."""
-    inscrire_operation(
-        db_session,
+    HistoriqueRepository(db_session).inscrire_operation(
         monde["projet"],
         monde["responsable"],
         7,
@@ -72,7 +70,7 @@ def test_le_numero_de_sequence_du_projet_suit_l_operation(db_session, monde):
 
 
 class _Session:
-    """Session factice : seul rollback() est appelé par les fonctions de refus."""
+    """Dépôts factices : seul rollback() est appelé par les fonctions de refus."""
 
     def __init__(self):
         self.rollbacks = 0

@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 
-from app.database import DBSession
+from app.repositories import DepotsRequete
 from app.schemas.projets import ProjetOuvertComplet
 from app.schemas.versions import VersionConsultee, VersionCreation, VersionCreee, VersionResume
 from app.security import CurrentUser
@@ -15,7 +15,7 @@ router = APIRouter(tags=["Versions"])
 
 def projet_versionnable(
     id_projet: UUID,
-    db: DBSession,
+    depots: DepotsRequete,
     id_utilisateur: CurrentUser,
 ) -> ProjetOuvertComplet:
     """Charge le projet en le verrouillant (RG-16), puis exige la participation (EX-08) et le rôle de responsable.
@@ -23,8 +23,8 @@ def projet_versionnable(
     C'est une dépendance pour que les droits soient contrôlés avant la validation du corps : l'ordre
     des réponses est 401, 403, puis 422 (dossier, § 4.9.7). Les deux cas de 403 restent distincts.
     """
-    projet = charger_projet(db, id_projet, verrouiller=True)
-    exiger_participant(db, projet, id_utilisateur)
+    projet = charger_projet(depots, id_projet, verrouiller=True)
+    exiger_participant(depots, projet, id_utilisateur)
     exiger_responsable(projet, id_utilisateur)
     return projet
 
@@ -34,7 +34,7 @@ GetProjetVersionnable = Annotated[ProjetOuvertComplet, Depends(projet_versionnab
 
 def projet_consultable(
     id_projet: UUID,
-    db: DBSession,
+    depots: DepotsRequete,
     id_utilisateur: CurrentUser,
 ) -> ProjetOuvertComplet:
     """Charge le projet (sans verrou : lecture seule), puis exige la participation (EX-08, RG-05).
@@ -42,8 +42,8 @@ def projet_consultable(
     Tout participant peut consulter les versions, quel que soit son rôle (§ 4.10.10). L'ordre des réponses
     est 401, 403, puis 404 pour la version (§ 4.10.7).
     """
-    projet = charger_projet(db, id_projet)
-    exiger_participant(db, projet, id_utilisateur)
+    projet = charger_projet(depots, id_projet)
+    exiger_participant(depots, projet, id_utilisateur)
     return projet
 
 
@@ -66,13 +66,13 @@ GetProjetConsultable = Annotated[ProjetOuvertComplet, Depends(projet_consultable
 )
 def creer(
     requete: VersionCreation,
-    db: DBSession,
+    depots: DepotsRequete,
     id_utilisateur: CurrentUser,
     projet: GetProjetVersionnable,
 ) -> VersionCreee:
     """Fige l'état courant du schéma sous un nom, au statut brouillon. La réponse ne contient pas l'instantané."""
-    version = creer_version(db, projet, id_utilisateur, requete)
-    db.commit()  # un seul commit, ici (dossier, § 5.1.1) : jamais dans le service
+    version = creer_version(depots, projet, id_utilisateur, requete)
+    depots.commit()  # un seul commit, ici (dossier, § 5.1.1) : jamais dans le service
     return version
 
 
@@ -87,14 +87,14 @@ def creer(
     },
 )
 def lister(
-    db: DBSession,
+    depots: DepotsRequete,
     projet: GetProjetConsultable,
 ) -> list[VersionResume]:
     """Renvoie les versions nommées et automatiques, de la plus récente à la plus ancienne, sans instantané.
 
     Liste vide si le projet n'a aucune version. Rien n'est écrit : la liste n'est pas inscrite au journal.
     """
-    return lister_versions(db, projet.id_projet)
+    return lister_versions(depots, projet.id_projet)
 
 
 @router.get(
@@ -109,7 +109,7 @@ def lister(
 )
 def consulter(
     id_version: UUID,
-    db: DBSession,
+    depots: DepotsRequete,
     id_utilisateur: CurrentUser,
     projet: GetProjetConsultable,
 ) -> VersionConsultee:
@@ -118,6 +118,6 @@ def consulter(
     La lecture et l'inscription au journal forment une seule transaction. Le schéma courant, les versions et le
     journal des opérations ne sont jamais modifiés.
     """
-    version = consulter_version(db, projet.id_projet, id_version, id_utilisateur)
-    db.commit()  # un seul commit, ici (dossier, § 5.1.1) : jamais dans le service
+    version = consulter_version(depots, projet.id_projet, id_version, id_utilisateur)
+    depots.commit()  # un seul commit, ici (dossier, § 5.1.1) : jamais dans le service
     return version
