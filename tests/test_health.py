@@ -12,12 +12,24 @@ async def test_health_ok(client):
     assert response.json() == {"status": "ok", "database": "ok"}
 
 
-async def test_health_base_indisponible(client):
-    class SessionEnPanne:
-        async def execute(self, *args, **kwargs):
-            raise OperationalError("SELECT 1", {}, Exception("connexion refusée"))
+class _SessionEnPanne:
+    def __init__(self, erreur: Exception) -> None:
+        self._erreur = erreur
 
-    app.dependency_overrides[get_session_async] = lambda: SessionEnPanne()
+    async def execute(self, *args, **kwargs):
+        raise self._erreur
+
+
+@pytest.mark.parametrize(
+    "erreur",
+    [
+        OperationalError("SELECT 1", {}, Exception("connexion refusée")),
+        ConnectionRefusedError(61, "Connect call failed"),  # ce que lève asyncpg quand la base est arrêtée
+    ],
+    ids=["erreur SQLAlchemy", "connexion refusée (asyncpg)"],
+)
+async def test_health_base_indisponible(client, erreur):
+    app.dependency_overrides[get_session_async] = lambda: _SessionEnPanne(erreur)
 
     response = await client.get("/api/health")
 

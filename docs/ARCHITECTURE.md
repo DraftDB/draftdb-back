@@ -607,6 +607,9 @@ Troisième niveau, au-dessus des deux familles précédentes : l'API est testée
   session ; en local, les tests sont sautés.
 - **Rapport** : `e2e/resultats_recette.md` (un tableau par CU puis le bilan général au format des cahiers : xfail compté
   KO, tests non automatisables en « Manuel ») et `e2e/junit.xml` (`--junitxml`), publiés en artefacts par la CI.
+- **Base arrêtée** : `e2e/test_cu_0_0_sante_base_arretee.py` démarre son propre serveur avec une base injoignable (503 sur
+  `/api/health`, 500 ailleurs, dossier § 5.6.3). Avec asyncpg, « connexion refusée » est une `OSError` et non une erreur
+  SQLAlchemy : la route de santé attrape les deux.
 - **Ajouter un CU** : un fichier `e2e/test_cu_x_y_<sujet>.py` dont la docstring commence par « CU x.y · Titre » ; rien à
   changer dans le socle.
 
