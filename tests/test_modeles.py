@@ -7,9 +7,12 @@ côté base, la clé primaire et les clés étrangères (avec ON DELETE). Les CH
 """
 
 import pytest
-from sqlalchemy import inspect
+from pydantic import ValidationError
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import OperationalError
 
+from app.config import get_settings
 from app.modeles import Base
 
 pytestmark = pytest.mark.integration
@@ -19,8 +22,16 @@ TABLES_DU_SCHEMA = 19  # db/01_schema.sql, 5 domaines
 
 
 @pytest.fixture
-def inspecteur(db_session):
-    return inspect(db_session.connection())
+def inspecteur():
+    """L'inspecteur de SQLAlchemy est synchrone : il lit le catalogue par une connexion psycopg à part (lecture seule)."""
+    try:
+        engine = create_engine(get_settings().database_url)
+        connexion = engine.connect()
+    except (OperationalError, ValidationError):
+        pytest.skip("Base PostgreSQL indisponible : lancer docker compose up -d et créer le .env")
+    yield inspect(connexion)
+    connexion.close()
+    engine.dispose()
 
 
 def _type_pg(type_sql) -> str:

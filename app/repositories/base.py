@@ -3,7 +3,8 @@
 # pylint: disable=too-few-public-methods
 
 from sqlalchemy import inspect
-from sqlalchemy.orm import InstrumentedAttribute, Session
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from app.modeles import Base
 
@@ -24,5 +25,5 @@ class Repository:  # ruff: ignore[class-as-data-structure]
     Tous les dépôts d'une requête partagent la même session, donc la même transaction.
     """
 
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: AsyncSession) -> None:
         self._db = session

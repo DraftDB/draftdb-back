@@ -11,7 +11,7 @@ from app.repositories.base import Repository
 
 
 class ImportRepository(Repository):
-    def enregistrer(  # ruff: ignore[too-many-arguments]  # pylint: disable=too-many-arguments
+    async def enregistrer(  # ruff: ignore[too-many-arguments]  # pylint: disable=too-many-arguments
         self,
         *,
         id_projet: UUID,
@@ -26,16 +26,18 @@ class ImportRepository(Repository):
 
         Renvoie l'identifiant de l'import, fourni par la base.
         """
-        return self._db.execute(
-            insert(ImportDump)
-            .values(
-                nom_fichier=nom_fichier,
-                dialecte=dialecte,
-                taille_octets=taille_octets,
-                nb_elements_crees=nb_elements_crees,
-                rapport=rapport,
-                id_projet=id_projet,
-                id_auteur=id_auteur,
+        return (
+            await self._db.execute(
+                insert(ImportDump)
+                .values(
+                    nom_fichier=nom_fichier,
+                    dialecte=dialecte,
+                    taille_octets=taille_octets,
+                    nb_elements_crees=nb_elements_crees,
+                    rapport=rapport,
+                    id_projet=id_projet,
+                    id_auteur=id_auteur,
+                )
+                .returning(ImportDump.id_import),
             )
-            .returning(ImportDump.id_import),
         ).scalar_one()

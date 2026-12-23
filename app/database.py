@@ -2,61 +2,44 @@
 Le schéma est défini par db/01_schema.sql : l'API utilise les tables existantes,
 elle ne les crée pas.
 
-Deux accès coexistent le temps de la migration vers l'asynchrone :
-
-- l'accès **synchrone** (``get_engine``, ``get_db``), encore utilisé par les services ;
-- l'accès **asynchrone**, utilisé pour l'instant par ``/api/health`` seulement : l'engine est une dépendance FastAPI
-  de portée « lifespan » (``DBEngine``, créée une fois au démarrage, fermée à l'arrêt) et la session une dépendance
-  par requête (``AsyncDBSession``) qui s'appuie sur elle.
+L'accès est **asynchrone** (SQLAlchemy + asyncpg) : l'engine est une dépendance FastAPI de portée « lifespan »
+(``DBEngine``, créée une fois au démarrage, fermée à l'arrêt) ; ``get_session_async`` fournit une session par requête
+(``AsyncDBSession``) qui s'appuie sur elle, et que ``get_depots`` confie aux dépôts.
 """
 
-from collections.abc import AsyncIterator, Generator, Iterator
-from contextlib import contextmanager
-from functools import lru_cache
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import event
+from sqlalchemy.engine import ExceptionContext
+from sqlalchemy.exc import DataError, DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
-from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 
 
-@lru_cache
-def get_engine() -> Engine:
-    return create_engine(get_settings().database_url, pool_pre_ping=True)
+def _classer_valeur_refusee(contexte: ExceptionContext) -> Exception | None:
+    """Range les refus de valeur du serveur (SQLSTATE 22xxx) parmi les `DataError`, comme le faisait psycopg.
 
-
-@contextmanager
-def transaction_de_requete(session: Session) -> Generator[Session]:
-    """Une requête = une transaction : validée une seule fois si la route réussit, annulée si elle échoue.
-
-    Toutes les écritures de la requête (celles des services, d'un ou de plusieurs dépôts) forment donc un bloc : tout ou
-    rien. Les routes et les services n'appellent jamais ``commit()``. Une erreur, y compris un refus (``HTTPException``,
-    422 par exemple), annule tout. Les tests réutilisent ce gestionnaire pour leur session (``tests/conftest.py``).
+    SQLAlchemy ne traduit pas ces erreurs pour asyncpg : un caractère NUL, un texte trop long ou un nombre hors limites
+    arrivent en `DBAPIError` générique, que les services (qui attendent une `DataError`, donc un 422) ne reconnaîtraient
+    pas : ce serait un 500. L'erreur du pilote est dans `__cause__` de l'erreur d'origine.
     """
-    try:
-        yield session
-        session.commit()
-    except BaseException:
-        session.rollback()
-        raise
-
-
-def get_db() -> Iterator[Session]:
-    """Dépendance FastAPI : une session par requête, validée à la fin de la route (``transaction_de_requete``)."""
-    with Session(get_engine()) as session, transaction_de_requete(session):
-        yield session
-
-
-# scope="function" : la validation (après le yield) a lieu juste après la route, AVANT l'envoi de la réponse. Avec la
-# portée par défaut (« request »), le client recevrait le 201 avant que la base ait validé, et un échec du commit
-# resterait invisible pour lui.
-DBSession = Annotated[Session, Depends(get_db, scope="function")]
-
-
-# --- Accès asynchrone ---------------------------------------------------------------------------------------------
+    erreur = contexte.sqlalchemy_exception
+    if erreur is None or type(erreur) is not DBAPIError:  # pylint: disable=unidiomatic-typecheck
+        return None  # déjà classée (IntegrityError, ProgrammingError…) : on n'y touche pas
+    origine = contexte.original_exception
+    code = getattr(origine, "sqlstate", None) or getattr(getattr(origine, "__cause__", None), "sqlstate", None)
+    if isinstance(code, str) and code.startswith("22"):
+        return DataError(
+            contexte.statement,
+            contexte.parameters,
+            origine,
+            connection_invalidated=contexte.is_disconnect,
+        )
+    return None
 
 
 def construire_engine_async(reglages: Settings | None = None, **options: object) -> AsyncEngine:
@@ -70,7 +53,9 @@ def construire_engine_async(reglages: Settings | None = None, **options: object)
     if "poolclass" not in options:  # pool_size et max_overflow n'existent pas pour NullPool, par exemple
         arguments |= {"pool_size": reglages.db_pool_size, "max_overflow": reglages.db_max_overflow}
     arguments |= options
-    return create_async_engine(reglages.database_url_async, **arguments)  # type: ignore[arg-type]
+    engine = create_async_engine(reglages.database_url_async, **arguments)  # type: ignore[arg-type]
+    event.listen(engine.sync_engine, "handle_error", _classer_valeur_refusee)
+    return engine
 
 
 async def creer_engine_async() -> AsyncIterator[AsyncEngine]:
@@ -90,20 +75,34 @@ async def creer_engine_async() -> AsyncIterator[AsyncEngine]:
 DBEngine = Annotated[AsyncEngine, Depends(creer_engine_async, scope="lifespan")]
 
 
-async def get_session_async(engine: DBEngine) -> AsyncIterator[AsyncSession]:
-    """Dépendance FastAPI : une session asynchrone par requête, fermée à la fin.
+@asynccontextmanager
+async def transaction_de_requete(session: AsyncSession) -> AsyncGenerator[AsyncSession]:
+    """Une requête = une transaction : validée une seule fois si la route réussit, annulée si elle échoue.
 
-    Comme ``get_db``, aucun commit automatique : une route qui écrit appelle ``await db.commit()`` elle-même.
-    Sans commit, la fermeture de la session annule la transaction (rollback).
-
-    ``expire_on_commit=False`` : après ``await db.commit()``, les attributs des objets déjà chargés restent lisibles.
-    Sans cela, les relire déclencherait une requête implicite, interdite en asynchrone (erreur MissingGreenlet).
+    Toutes les écritures de la requête (celles des services, d'un ou de plusieurs dépôts) forment donc un bloc : tout ou
+    rien. Les routes et les services n'appellent jamais ``commit()``. Une erreur, y compris un refus (``HTTPException``,
+    422 par exemple), annule tout. Les tests réutilisent ce gestionnaire pour leur session (``tests/conftest.py``).
     """
-    session = AsyncSession(engine, expire_on_commit=False)
     try:
         yield session
-    finally:
-        await session.close()  # rend la connexion au pool ; annule la transaction si rien n'a été validé
+        await session.commit()
+    except BaseException:
+        await session.rollback()
+        raise
 
 
-AsyncDBSession = Annotated[AsyncSession, Depends(get_session_async)]
+async def get_session_async(engine: DBEngine) -> AsyncIterator[AsyncSession]:
+    """Dépendance FastAPI : une session asynchrone par requête, validée à la fin de la route, puis fermée.
+
+    ``expire_on_commit=False`` : après le ``commit``, les attributs des objets déjà chargés restent lisibles. Sans cela,
+    les relire déclencherait une requête implicite, interdite en asynchrone (erreur MissingGreenlet).
+    """
+    async with AsyncSession(engine, expire_on_commit=False) as session, transaction_de_requete(session):
+        # FastAPI referme ce générateur à la fin de la requête ; la fermeture rend alors la connexion au pool.
+        yield session  # ruff: ignore[yield-in-context-manager-in-async-generator]
+
+
+# scope="function" : la validation (après le yield) a lieu juste après la route, AVANT l'envoi de la réponse. Avec la
+# portée par défaut (« request »), le client recevrait le 201 avant que la base ait validé, et un échec du commit
+# resterait invisible pour lui.
+AsyncDBSession = Annotated[AsyncSession, Depends(get_session_async, scope="function")]

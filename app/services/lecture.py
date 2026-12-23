@@ -124,16 +124,16 @@ def _relations(relations: Sequence[Mapping], visibles: dict[str, int]) -> list[d
     ]
 
 
-def reconstituer_diagramme(depots: Depots, projet: ProjetOuvertComplet) -> dict:
+async def reconstituer_diagramme(depots: Depots, projet: ProjetOuvertComplet) -> dict:
     """Diagramme ChartDB (P1) de l'état courant du projet : éléments supprimés logiquement exclus (RG-15)."""
-    tables = depots.schema.lire_tables(projet.id_projet)
-    colonnes = depots.schema.lire_colonnes(projet.id_projet)
+    tables = await depots.schema.lire_tables(projet.id_projet)
+    colonnes = await depots.schema.lire_colonnes(projet.id_projet)
 
     visibles = {t["id_element"]: _ms(t["date_creation"]) for t in tables}
     ids_colonnes = {c["id_element"] for c in colonnes if c["id_table"] in visibles}
     index_par_table = _index_par_table(
-        depots.schema.lire_index(projet.id_projet),
-        depots.schema.lire_colonnes_index(projet.id_projet),
+        await depots.schema.lire_index(projet.id_projet),
+        await depots.schema.lire_colonnes_index(projet.id_projet),
         visibles,
         ids_colonnes,
     )
@@ -145,7 +145,7 @@ def reconstituer_diagramme(depots: Depots, projet: ProjetOuvertComplet) -> dict:
         "name": projet.nom,
         "databaseType": projet.type_base,
         "tables": _tables(tables, visibles, _champs_par_table(colonnes, visibles), index_par_table),
-        "relationships": _relations(depots.relations.visibles(id_projet=projet.id_projet), visibles),
+        "relationships": _relations(await depots.relations.visibles(id_projet=projet.id_projet), visibles),
         "areas": annexes.get("areas", []),
         "notes": annexes.get("notes", []),
         "customTypes": annexes.get("customTypes", []),

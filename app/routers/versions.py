@@ -13,7 +13,7 @@ from app.services.versions import consulter_version, creer_version, lister_versi
 router = APIRouter(tags=["Versions"])
 
 
-def projet_versionnable(
+async def projet_versionnable(
     id_projet: UUID,
     depots: DepotsRequete,
     id_utilisateur: CurrentUser,
@@ -23,8 +23,8 @@ def projet_versionnable(
     C'est une dépendance pour que les droits soient contrôlés avant la validation du corps : l'ordre
     des réponses est 401, 403, puis 422 (dossier, § 4.9.7). Les deux cas de 403 restent distincts.
     """
-    projet = charger_projet(depots, id_projet, verrouiller=True)
-    exiger_participant(depots, projet, id_utilisateur)
+    projet = await charger_projet(depots, id_projet, verrouiller=True)
+    await exiger_participant(depots, projet, id_utilisateur)
     exiger_responsable(projet, id_utilisateur)
     return projet
 
@@ -32,7 +32,7 @@ def projet_versionnable(
 GetProjetVersionnable = Annotated[ProjetOuvertComplet, Depends(projet_versionnable)]
 
 
-def projet_consultable(
+async def projet_consultable(
     id_projet: UUID,
     depots: DepotsRequete,
     id_utilisateur: CurrentUser,
@@ -42,8 +42,8 @@ def projet_consultable(
     Tout participant peut consulter les versions, quel que soit son rôle (§ 4.10.10). L'ordre des réponses
     est 401, 403, puis 404 pour la version (§ 4.10.7).
     """
-    projet = charger_projet(depots, id_projet)
-    exiger_participant(depots, projet, id_utilisateur)
+    projet = await charger_projet(depots, id_projet)
+    await exiger_participant(depots, projet, id_utilisateur)
     return projet
 
 
@@ -64,14 +64,14 @@ GetProjetConsultable = Annotated[ProjetOuvertComplet, Depends(projet_consultable
         },
     },
 )
-def creer(
+async def creer(
     requete: VersionCreation,
     depots: DepotsRequete,
     id_utilisateur: CurrentUser,
     projet: GetProjetVersionnable,
 ) -> VersionCreee:
     """Fige l'état courant du schéma sous un nom, au statut brouillon. La réponse ne contient pas l'instantané."""
-    return creer_version(depots, projet, id_utilisateur, requete)
+    return await creer_version(depots, projet, id_utilisateur, requete)
 
 
 @router.get(
@@ -84,7 +84,7 @@ def creer(
         422: {"description": "Identifiant de projet invalide (pas un UUID)"},
     },
 )
-def lister(
+async def lister(
     depots: DepotsRequete,
     projet: GetProjetConsultable,
 ) -> list[VersionResume]:
@@ -92,7 +92,7 @@ def lister(
 
     Liste vide si le projet n'a aucune version. Rien n'est écrit : la liste n'est pas inscrite au journal.
     """
-    return lister_versions(depots, projet.id_projet)
+    return await lister_versions(depots, projet.id_projet)
 
 
 @router.get(
@@ -105,7 +105,7 @@ def lister(
         422: {"description": "Identifiant de projet ou de version invalide (pas un UUID)"},
     },
 )
-def consulter(
+async def consulter(
     id_version: UUID,
     depots: DepotsRequete,
     id_utilisateur: CurrentUser,
@@ -116,4 +116,4 @@ def consulter(
     La lecture et l'inscription au journal forment une seule transaction. Le schéma courant, les versions et le
     journal des opérations ne sont jamais modifiés.
     """
-    return consulter_version(depots, projet.id_projet, id_version, id_utilisateur)
+    return await consulter_version(depots, projet.id_projet, id_version, id_utilisateur)

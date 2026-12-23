@@ -26,7 +26,7 @@ router = APIRouter(tags=["Relations"])
         },
     },
 )
-def ajouter(
+async def ajouter(
     projet: GetProjetModifiable,
     relation: RelationAjout,
     depots: DepotsRequete,
@@ -37,7 +37,7 @@ def ajouter(
     Les types incompatibles ou différents, une relation en double et une relation d'une table vers elle-même
     sont acceptés (201) avec un avertissement.
     """
-    return ajouter_relation(depots, projet, id_utilisateur, relation)
+    return await ajouter_relation(depots, projet, id_utilisateur, relation)
 
 
 @router.delete(
@@ -53,11 +53,11 @@ def ajouter(
         422: {"description": "Identifiant de relation de plus de 25 caractères"},
     },
 )
-def supprimer(
+async def supprimer(
     projet: GetProjetModifiable,
     id_relation: Annotated[str, Path(min_length=1, max_length=25, description="Identifiant ChartDB de la relation")],
     depots: DepotsRequete,
     id_utilisateur: CurrentUser,
 ) -> RelationSupprimee:
     """Retire la relation du schéma, en un seul appel (pas de confirmation), et inscrit l'opération de suppression."""
-    return supprimer_relation(depots, projet, id_utilisateur, id_relation)
+    return await supprimer_relation(depots, projet, id_utilisateur, id_relation)

@@ -72,7 +72,7 @@ sans doute, mais elles n'ont pas été vérifiées.
 | Python | **3.13** ou plus récent (testé en 3.13 et 3.14 ; la CI utilise 3.14) | API |
 | PostgreSQL | **16** | Base de données (image `postgres:16`) |
 | FastAPI / Uvicorn | >=0.168.4 / >=0.55.0 | API et serveur |
-| SQLAlchemy / psycopg / asyncpg | >=2.1.9 / >=3.3.9 / >=0.32.0 | Accès à la base (modèles ORM) ; asyncpg est le pilote de l'accès asynchrone (en cours de déploiement) |
+| SQLAlchemy / psycopg / asyncpg | >=2.1.9 / >=3.3.9 / >=0.32.0 | Accès à la base (modèles ORM) ; asyncpg est le pilote de l'accès asynchrone ; psycopg ne sert plus que pour `tests/test_modeles.py` et les tests e2e |
 | Pydantic / pydantic-settings | >=2.14.4 / >=2.16.4 | Validation et configuration |
 | pytest / httpx2 | >=9.2.0 / >=2.17.1 | Tests |
 | pytest-asyncio | >=1.5.0 | Tests asynchrones (`async def`) |
@@ -392,7 +392,7 @@ Puis, dans l'onglet **Releases**, ouvrir la version et la modifier pour complét
 app/
   main.py          création de l'application, toutes les routes sous /api
   config.py        configuration lue dans .env
-  database.py      connexion PostgreSQL, une session par requête (aucun commit automatique) ; engine asynchrone créé au démarrage
+  database.py      connexion PostgreSQL asynchrone (asyncpg), une session par requête, validée à la fin de la route ; engine créé au démarrage (dépendance de portée « lifespan »)
   security.py      identification de l'utilisateur (provisoire : en-tête X-User-Id)
   routers/         une route par sujet : health, imports, ouverture, projets, relations, tables
   services/        logique métier (aucune requête SQL) : acces, ecritures, importer, lecture, modification_table, projets, relations, tables, versions

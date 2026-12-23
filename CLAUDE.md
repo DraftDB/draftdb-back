@@ -56,10 +56,10 @@ des fichiers `.sql`.
 | Élément | Choix |
 |---|---|
 | API | Python 3.13+, FastAPI (Swagger sur `/api/docs`, montré en soutenance) |
-| Accès à la base | SQLAlchemy 2 + psycopg 3, **modèles ORM** (`app/modeles/`), dans la couche **repositories** uniquement |
+| Accès à la base | SQLAlchemy 2 **asynchrone** + asyncpg, **modèles ORM** (`app/modeles/`), dans la couche **repositories** uniquement |
 | Validation | Pydantic 2 (DTO dans `app/schemas/`), `pydantic-settings` pour la configuration |
 | Base de l'application | PostgreSQL 16, lancée par `docker-compose.yml` (port hôte **5433**) |
-| Tests | pytest (+ pytest-asyncio), `httpx`/`TestClient`, vraie base PostgreSQL |
+| Tests | pytest (+ pytest-asyncio), `httpx.AsyncClient`, vraie base PostgreSQL |
 | Sprints suivants | `pycrdt-websocket` (temps réel), Argon2 (mots de passe), Docker et Jenkins (livraison) |
 
 ## Structure du dépôt
@@ -68,7 +68,7 @@ des fichiers `.sql`.
 app/
   main.py            création de l'application, toutes les routes sous /api
   config.py          configuration lue dans .env (connexion base, pool, taille max d'un import)
-  database.py        get_db : une session par requête, validée à la fin de la route (annulée sur erreur) ; DBEngine (engine asynchrone, asyncpg, dépendance de portée « lifespan ») + get_session_async
+  database.py        DBEngine (engine asynchrone, asyncpg, dépendance de portée « lifespan ») + get_session_async : une session par requête, validée à la fin de la route (annulée sur erreur)
   security.py        get_current_user : identification (provisoire, en-tête X-User-Id)
   routers/           une route par sujet (health, imports, ouverture, projets, relations, tables, versions)
   services/          logique métier (acces, ecritures, importer, lecture, modification_table, projets, relations, tables, versions) : AUCUNE requête SQL
@@ -112,12 +112,12 @@ uv run pytest tests/test_x.py -v           # un fichier
 
 - Tests marqués `integration` : ils ont besoin de la base démarrée et d'un `.env`, sinon ils sont **sautés**.
 - Chaque test d'intégration tourne dans une **transaction annulée** à la fin : rien ne reste en base.
-- Fixtures de `tests/conftest.py` : `client_db` (remplace `get_db` par une session de la transaction du test : les dépôts suivent), `db_session`, `monde` (3 utilisateurs et un projet),
+- Fixtures de `tests/conftest.py` : `client_db` (`httpx.AsyncClient` dont la session est une session de la transaction du test : les dépôts la suivent), `client` (session factice), `db_session`, `monde` (3 utilisateurs et un projet),
   `en_tete(id)`, et `i("nom")` qui suffixe les identifiants ChartDB pour qu'ils soient uniques à chaque exécution.
 - La requête a sa propre session (dans un SAVEPOINT de la transaction du test) : son `rollback()` n'annule pas les
   données préparées par la fixture. Filtrer quand même sur les identifiants du test, jamais sur des totaux.
-- Tests asynchrones : `async def test_…` (pytest-asyncio, mode auto) avec les fixtures `db_session_async` (transaction
-  annulée à la fin) et `client_async` (`httpx.AsyncClient`, même boucle que le test, pas de `TestClient`).
+- Tous les tests qui touchent l'API ou la base sont `async def` (pytest-asyncio, mode auto) : `await client_db.get(…)`,
+  `await db_session.execute(…)`. Pas de `TestClient` (il lance sa propre boucle : la session du test ne marcherait plus).
 - Le `StarletteDeprecationWarning` sur `httpx` est connu et sans conséquence.
 
 **Tests de bout en bout (`e2e/`)** : `uv run task e2e:up` puis `uv run task e2e:api`, ou `uv run pytest e2e` (jamais inclus dans `uv run pytest`) ; les commandes sans `uv` ni `task` sont dans le README.
@@ -195,10 +195,12 @@ uv run pytest tests/test_x.py -v           # un fichier
     l'ORM omet les colonnes à `None` (la base appliquerait son défaut) et découpe l'envoi en plusieurs lots.
   - Lire des colonnes précises (`select(Version.id_version, …)`) plutôt que des objets quand on n'a besoin que de
     valeurs, et ne jamais charger une grosse colonne JSONB (`instantane`) inutile.
-- **Transactions** : `get_db` valide la transaction **une seule fois, juste après la route** (`scope="function"`) et
-  l'annule si la route s'arrête sur une erreur (refus compris). Ni les routes ni les services n'appellent `commit()` ;
-  une route qui écrit regroupe simplement ses écritures dans la requête. `depots.rollback()` reste pour un service qui
-  refuse une valeur (422).
+- **Asynchrone** : routes, services et dépôts sont des `async def` ; tout accès à la base est un `await` (oublier un
+  `await` ne lève rien tout de suite : la coroutine n'est simplement pas exécutée, `RuntimeWarning` à la clé).
+- **Transactions** : `get_session_async` valide la transaction **une seule fois, juste après la route** (`scope="function"`)
+  et l'annule si la route s'arrête sur une erreur (refus compris). Ni les routes ni les services n'appellent `commit()` ;
+  une route qui écrit regroupe simplement ses écritures dans la requête. `await depots.rollback()` reste pour un service
+  qui refuse une valeur (422).
 - **Numéro de séquence (RG-16)** : charger le projet avec `charger_projet(depots, id, verrouiller=True)`
   (`FOR UPDATE`), prendre `numero_sequence + 1`, l'écrire dans `operation` **et** dans `projet`.
 - Domaine en français (`projet`, `table`, `colonne`, `participation`), commentaires et docstrings en français,

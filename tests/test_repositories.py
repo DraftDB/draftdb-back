@@ -22,10 +22,10 @@ def depots(db_session):
 
 
 @pytest.fixture
-def schema(depots, monde):
+async def schema(depots, monde):
     """Le diagramme d'exemple (client, commande, une relation) écrit dans le projet du monde."""
     lignes = construire_lignes(Diagramme.model_validate(diagramme_exemple()), monde["projet"])
-    depots.schema.inserer_lignes(lignes)
+    await depots.schema.inserer_lignes(lignes)
     return lignes
 
 
@@ -36,15 +36,15 @@ class _SessionFactice:
     def __init__(self):
         self.appels = []
 
-    def rollback(self):
+    async def rollback(self):
         self.appels.append("rollback")
 
 
-def test_depots_partagent_la_meme_session_et_la_pilotent():
+async def test_depots_partagent_la_meme_session_et_la_pilotent():
     session = _SessionFactice()
     depots = Depots(session)
 
-    depots.rollback()
+    await depots.rollback()
 
     assert session.appels == ["rollback"]
     assert depots.projets._db is session  # noqa: SLF001 : tous les dépôts sur la même transaction
@@ -55,55 +55,55 @@ def test_depots_partagent_la_meme_session_et_la_pilotent():
 
 
 @integration
-def test_utilisateur_existe(depots, monde):
-    assert depots.utilisateurs.existe(monde["responsable"]) is True
-    assert depots.utilisateurs.existe(uuid4()) is False
+async def test_utilisateur_existe(depots, monde):
+    assert await depots.utilisateurs.existe(monde["responsable"]) is True
+    assert await depots.utilisateurs.existe(uuid4()) is False
 
 
 @integration
-def test_projet_lire_et_verrouiller(depots, monde):
-    ligne = depots.projets.lire(monde["projet"])
+async def test_projet_lire_et_verrouiller(depots, monde):
+    ligne = await depots.projets.lire(monde["projet"])
     assert ligne is not None
     assert ligne["id_responsable"] == monde["responsable"]
     assert ligne["type_base"] == "generic"
     assert ligne["numero_sequence"] == 0
-    assert depots.projets.lire(monde["projet"], verrouiller=True) == ligne
-    assert depots.projets.lire(uuid4()) is None
+    assert await depots.projets.lire(monde["projet"], verrouiller=True) == ligne
+    assert await depots.projets.lire(uuid4()) is None
 
 
 @integration
-def test_projet_creer_renvoie_les_valeurs_de_la_base(depots, monde):
-    assert depots.projets.nom_pris("Nouveau") is False
-    projet = depots.projets.creer("Nouveau", None, monde["responsable"])
+async def test_projet_creer_renvoie_les_valeurs_de_la_base(depots, monde):
+    assert await depots.projets.nom_pris("Nouveau") is False
+    projet = await depots.projets.creer("Nouveau", None, monde["responsable"])
 
     assert projet["nom"] == "Nouveau"
     assert projet["description"] is None
     assert (projet["type_base"], projet["numero_sequence"]) == ("generic", 0)
-    assert depots.projets.nom_pris("Nouveau") is True
+    assert await depots.projets.nom_pris("Nouveau") is True
 
 
 @integration
-def test_participation_et_roles(depots, monde):
+async def test_participation_et_roles(depots, monde):
     p = monde["projet"]
-    assert depots.projets.est_participant(monde["relecteur"], p) is True
-    assert depots.projets.est_participant(monde["etranger"], p) is False
-    assert depots.projets.est_concepteur(monde["responsable"], p) is True
-    assert depots.projets.est_concepteur(monde["relecteur"], p) is False  # participe, mais n'est que relecteur
-    assert depots.projets.est_concepteur(monde["etranger"], p) is False  # ne participe pas
+    assert await depots.projets.est_participant(monde["relecteur"], p) is True
+    assert await depots.projets.est_participant(monde["etranger"], p) is False
+    assert await depots.projets.est_concepteur(monde["responsable"], p) is True
+    assert await depots.projets.est_concepteur(monde["relecteur"], p) is False  # participe, mais n'est que relecteur
+    assert await depots.projets.est_concepteur(monde["etranger"], p) is False  # ne participe pas
 
-    depots.projets.ajouter_participation(monde["etranger"], p, est_concepteur=True, est_relecteur=False)
-    assert depots.projets.est_concepteur(monde["etranger"], p) is True
+    await depots.projets.ajouter_participation(monde["etranger"], p, est_concepteur=True, est_relecteur=False)
+    assert await depots.projets.est_concepteur(monde["etranger"], p) is True
 
 
 @integration
-def test_remplacer_apres_import(depots, monde, db_session):
-    depots.projets.remplacer_apres_import(
+async def test_remplacer_apres_import(depots, monde, db_session):
+    await depots.projets.remplacer_apres_import(
         monde["projet"],
         annexes={"notes": [1]},
         type_base="postgresql",
         numero_sequence=3,
     )
-    ligne = depots.projets.lire(monde["projet"])
+    ligne = await depots.projets.lire(monde["projet"])
     assert (ligne["annexes"], ligne["type_base"], ligne["numero_sequence"]) == ({"notes": [1]}, "postgresql", 3)
 
 
@@ -111,22 +111,24 @@ def test_remplacer_apres_import(depots, monde, db_session):
 
 
 @integration
-def test_evenement_du_journal(depots, monde, db_session):
-    depots.historique.inscrire_evenement("CONSULTATION", {"a": 1}, monde["responsable"], monde["projet"])
-    nb = db_session.execute(
-        text("SELECT count(*) FROM evenement_journal WHERE id_projet = :p AND nature = 'CONSULTATION'"),
-        {"p": monde["projet"]},
+async def test_evenement_du_journal(depots, monde, db_session):
+    await depots.historique.inscrire_evenement("CONSULTATION", {"a": 1}, monde["responsable"], monde["projet"])
+    nb = (
+        await db_session.execute(
+            text("SELECT count(*) FROM evenement_journal WHERE id_projet = :p AND nature = 'CONSULTATION'"),
+            {"p": monde["projet"]},
+        )
     ).scalar_one()
     assert nb == 1
 
 
 @integration
-def test_versions_creer_lister_lire(depots, monde):
+async def test_versions_creer_lister_lire(depots, monde):
     p, auteur = monde["projet"], monde["responsable"]
-    assert depots.versions.dernier_numero_nomme(p) is None
-    assert depots.versions.nom_pris(p, "V1") is False
+    assert await depots.versions.dernier_numero_nomme(p) is None
+    assert await depots.versions.nom_pris(p, "V1") is False
 
-    id_version, date = depots.versions.creer_nommee(
+    id_version, date = await depots.versions.creer_nommee(
         id_projet=p,
         id_auteur=auteur,
         numero=1,
@@ -137,18 +139,20 @@ def test_versions_creer_lister_lire(depots, monde):
     )
 
     assert date is not None
-    assert depots.versions.nom_pris(p, "V1") is True
-    assert depots.versions.dernier_numero_nomme(p) == 1
-    resume = depots.versions.lister(p)
+    assert await depots.versions.nom_pris(p, "V1") is True
+    assert await depots.versions.dernier_numero_nomme(p) == 1
+    resume = await depots.versions.lister(p)
     assert [v["id_version"] for v in resume] == [id_version]
     assert "instantane" not in resume[0]  # jamais lu pour la liste (environ 1 Mo par version)
-    assert depots.versions.lire(p, id_version)["instantane"] == {"tables": []}
-    assert depots.versions.lire(uuid4(), id_version) is None  # chercher la version d'un autre projet : introuvable
+    assert (await depots.versions.lire(p, id_version))["instantane"] == {"tables": []}
+    assert (
+        await depots.versions.lire(uuid4(), id_version) is None
+    )  # chercher la version d'un autre projet : introuvable
 
 
 @integration
-def test_import_enregistre_le_rapport_sans_le_dump(depots, monde):
-    id_import = depots.imports.enregistrer(
+async def test_import_enregistre_le_rapport_sans_le_dump(depots, monde):
+    id_import = await depots.imports.enregistrer(
         id_projet=monde["projet"],
         id_auteur=monde["responsable"],
         nom_fichier="dump.sql",
@@ -164,99 +168,101 @@ def test_import_enregistre_le_rapport_sans_le_dump(depots, monde):
 
 
 @integration
-def test_inserer_puis_lire_le_schema(depots, monde, schema):
+async def test_inserer_puis_lire_le_schema(depots, monde, schema):
     p = monde["projet"]
-    assert {t["id_element"] for t in depots.schema.lire_tables(p)} == {i("t_client"), i("t_commande")}
-    assert len(depots.schema.lire_colonnes(p)) == 4
-    assert [x["id_index"] for x in depots.schema.lire_index(p)] == [i("i_client_pk")]
-    assert [x["id_colonne"] for x in depots.schema.lire_colonnes_index(p)] == [i("c_client_id")]
-    assert depots.schema.compter_tables_actives(p) == 2
-    assert [r["id_relation"] for r in depots.relations.visibles(id_projet=p)] == [i("r_cmd_client")]
+    assert {t["id_element"] for t in await depots.schema.lire_tables(p)} == {i("t_client"), i("t_commande")}
+    assert len(await depots.schema.lire_colonnes(p)) == 4
+    assert [x["id_index"] for x in await depots.schema.lire_index(p)] == [i("i_client_pk")]
+    assert [x["id_colonne"] for x in await depots.schema.lire_colonnes_index(p)] == [i("c_client_id")]
+    assert await depots.schema.compter_tables_actives(p) == 2
+    assert [r["id_relation"] for r in await depots.relations.visibles(id_projet=p)] == [i("r_cmd_client")]
 
 
 @integration
-def test_nom_de_table_sans_tenir_compte_de_la_casse(depots, monde, schema):
+async def test_nom_de_table_sans_tenir_compte_de_la_casse(depots, monde, schema):
     p = monde["projet"]
-    assert depots.schema.nom_table_pris(p, "CLIENT", None) is True  # RG-10
-    assert depots.schema.nom_table_pris(p, "client", "autre_schema") is False
-    assert depots.schema.nom_table_pris(p, "client", None, sauf=i("t_client")) is False  # on la renomme elle-même
+    assert await depots.schema.nom_table_pris(p, "CLIENT", None) is True  # RG-10
+    assert await depots.schema.nom_table_pris(p, "client", "autre_schema") is False
+    assert await depots.schema.nom_table_pris(p, "client", None, sauf=i("t_client")) is False  # on la renomme elle-même
 
 
 @integration
-def test_suppression_logique_d_une_table(depots, monde, schema):
+async def test_suppression_logique_d_une_table(depots, monde, schema):
     p = monde["projet"]
-    assert depots.schema.table_active(p, i("t_client")) is True
+    assert await depots.schema.table_active(p, i("t_client")) is True
 
-    depots.schema.supprimer_logiquement_table(i("t_client"))
+    await depots.schema.supprimer_logiquement_table(i("t_client"))
 
-    assert depots.schema.table_active(p, i("t_client")) is False
-    assert depots.schema.compter_tables_actives(p) == 1
-    assert depots.relations.visibles(id_projet=p) == []  # RG-15 : la relation disparaît avec sa table
-    ancien = depots.schema.elements_existants([i("t_client")])[i("t_client")]
+    assert await depots.schema.table_active(p, i("t_client")) is False
+    assert await depots.schema.compter_tables_actives(p) == 1
+    assert await depots.relations.visibles(id_projet=p) == []  # RG-15 : la relation disparaît avec sa table
+    ancien = (await depots.schema.elements_existants([i("t_client")]))[i("t_client")]
     assert ancien["date_suppression"] is not None  # P4 : rien n'est effacé
 
 
 @integration
-def test_table_active_refuse_un_identifiant_que_la_base_rejette(depots, monde):
-    assert depots.schema.table_active(monde["projet"], "a\x00b") is False
+async def test_table_active_refuse_un_identifiant_que_la_base_rejette(depots, monde):
+    assert await depots.schema.table_active(monde["projet"], "a\x00b") is False
 
 
 @integration
-def test_liens_et_index_d_une_table(depots, monde, schema):
-    assert [x["id_index"] for x in depots.schema.index_de_la_table(i("t_client"))] == [i("i_client_pk")]
-    assert depots.schema.index_de_la_table(i("t_client"), i("c_client_nom")) == []  # aucun index sur cette colonne
-    assert [r["id_relation"] for r in depots.relations.visibles(id_table=i("t_client"))] == [i("r_cmd_client")]
-    assert depots.schema.index_masques(i("t_client")) == set()
+async def test_liens_et_index_d_une_table(depots, monde, schema):
+    assert [x["id_index"] for x in await depots.schema.index_de_la_table(i("t_client"))] == [i("i_client_pk")]
+    assert (
+        await depots.schema.index_de_la_table(i("t_client"), i("c_client_nom")) == []
+    )  # aucun index sur cette colonne
+    assert [r["id_relation"] for r in await depots.relations.visibles(id_table=i("t_client"))] == [i("r_cmd_client")]
+    assert await depots.schema.index_masques(i("t_client")) == set()
 
-    depots.colonnes.supprimer_logiquement(i("c_client_id"))
-    assert depots.schema.index_masques(i("t_client")) == {i("i_client_pk")}  # RG-15
+    await depots.colonnes.supprimer_logiquement(i("c_client_id"))
+    assert await depots.schema.index_masques(i("t_client")) == {i("i_client_pk")}  # RG-15
 
 
 @integration
-def test_colonnes_lire_modifier_supprimer(depots, monde, schema):
+async def test_colonnes_lire_modifier_supprimer(depots, monde, schema):
     t = i("t_client")
-    assert depots.colonnes.colonne_active(t, i("c_client_nom"))["nom"] == "nom"
-    assert depots.colonnes.colonne_active(i("t_commande"), i("c_client_nom")) is None  # autre table
-    assert depots.colonnes.nom_colonne_pris(t, i("c_client_id"), "NOM") is True
-    assert depots.colonnes.element_existe(i("c_client_nom")) is True
-    assert depots.colonnes.prochain_rang(t) == 3
+    assert (await depots.colonnes.colonne_active(t, i("c_client_nom")))["nom"] == "nom"
+    assert await depots.colonnes.colonne_active(i("t_commande"), i("c_client_nom")) is None  # autre table
+    assert await depots.colonnes.nom_colonne_pris(t, i("c_client_id"), "NOM") is True
+    assert await depots.colonnes.element_existe(i("c_client_nom")) is True
+    assert await depots.colonnes.prochain_rang(t) == 3
 
-    depots.colonnes.renommer(i("c_client_nom"), "libelle")
-    depots.colonnes.modifier(i("c_client_nom"), {"unique": True, "comments": "ok"})
-    colonne = depots.colonnes.colonne_active(t, i("c_client_nom"))
+    await depots.colonnes.renommer(i("c_client_nom"), "libelle")
+    await depots.colonnes.modifier(i("c_client_nom"), {"unique": True, "comments": "ok"})
+    colonne = await depots.colonnes.colonne_active(t, i("c_client_nom"))
     assert (colonne["nom"], colonne["est_unique"], colonne["commentaire"]) == ("libelle", True, "ok")
 
-    depots.colonnes.definir_cle_primaire(t, [i("c_client_nom")])
-    assert depots.colonnes.colonne_active(t, i("c_client_id"))["cle_primaire"] is False
-    assert depots.colonnes.colonne_active(t, i("c_client_nom"))["cle_primaire"] is True
+    await depots.colonnes.definir_cle_primaire(t, [i("c_client_nom")])
+    assert (await depots.colonnes.colonne_active(t, i("c_client_id")))["cle_primaire"] is False
+    assert (await depots.colonnes.colonne_active(t, i("c_client_nom")))["cle_primaire"] is True
 
-    depots.colonnes.supprimer_logiquement(i("c_client_nom"))
-    assert depots.colonnes.colonne_active(t, i("c_client_nom")) is None
+    await depots.colonnes.supprimer_logiquement(i("c_client_nom"))
+    assert await depots.colonnes.colonne_active(t, i("c_client_nom")) is None
 
 
 @integration
-def test_seules_les_proprietes_de_la_liste_fermee_sont_modifiables(depots, monde, schema):
+async def test_seules_les_proprietes_de_la_liste_fermee_sont_modifiables(depots, monde, schema):
     assert "nom" not in PROPRIETES_MODIFIABLES  # le renommage a sa propre méthode
     with pytest.raises(KeyError):
-        depots.colonnes.modifier(i("c_client_nom"), {"id_table": "x"})  # jamais de nom venu de la requête
+        await depots.colonnes.modifier(i("c_client_nom"), {"id_table": "x"})  # jamais de nom venu de la requête
 
 
 @integration
-def test_relations_controles_et_suppression(depots, monde, schema):
+async def test_relations_controles_et_suppression(depots, monde, schema):
     p = monde["projet"]
-    assert depots.relations.existe(i("r_cmd_client")) is True
-    assert depots.relations.nom_pris(p, "FK_COMMANDE_CLIENT") is True
-    assert depots.relations.en_double(i("c_cmd_client"), i("c_client_id")) is True
-    assert depots.relations.en_double(i("c_client_id"), i("c_cmd_client")) is False  # l'autre sens
-    assert depots.relations.tables_actives(p, [i("t_client"), "inconnue"]) == {i("t_client")}
-    colonnes = depots.relations.colonnes_pour_relation(p, [i("c_client_id")])
+    assert await depots.relations.existe(i("r_cmd_client")) is True
+    assert await depots.relations.nom_pris(p, "FK_COMMANDE_CLIENT") is True
+    assert await depots.relations.en_double(i("c_cmd_client"), i("c_client_id")) is True
+    assert await depots.relations.en_double(i("c_client_id"), i("c_cmd_client")) is False  # l'autre sens
+    assert await depots.relations.tables_actives(p, [i("t_client"), "inconnue"]) == {i("t_client")}
+    colonnes = await depots.relations.colonnes_pour_relation(p, [i("c_client_id")])
     assert colonnes[i("c_client_id")]["nom_table"] == "client"
     assert colonnes[i("c_client_id")]["nb_cles"] == 1
-    assert depots.relations.visible(p, i("r_cmd_client"))["id_table_source"] == i("t_commande")
+    assert (await depots.relations.visible(p, i("r_cmd_client")))["id_table_source"] == i("t_commande")
 
-    depots.relations.supprimer(i("r_cmd_client"))
-    assert depots.relations.visible(p, i("r_cmd_client")) is None
-    assert depots.relations.existe(i("r_cmd_client")) is False
+    await depots.relations.supprimer(i("r_cmd_client"))
+    assert await depots.relations.visible(p, i("r_cmd_client")) is None
+    assert await depots.relations.existe(i("r_cmd_client")) is False
 
 
 # --- Fin de requête : transaction_de_requete (app/database.py) -----------------------------------------------------
@@ -266,26 +272,27 @@ class _SessionEspion:
     def __init__(self):
         self.appels = []
 
-    def commit(self):
+    async def commit(self):
         self.appels.append("commit")
 
-    def rollback(self):
+    async def rollback(self):
         self.appels.append("rollback")
 
 
-def test_la_requete_qui_reussit_est_validee_une_seule_fois():
+async def test_la_requete_qui_reussit_est_validee_une_seule_fois():
     session = _SessionEspion()
 
-    with transaction_de_requete(session):
+    async with transaction_de_requete(session):
         pass
 
     assert session.appels == ["commit"]
 
 
-def test_la_requete_qui_echoue_est_annulee_sans_validation():
+async def test_la_requete_qui_echoue_est_annulee_sans_validation():
     session = _SessionEspion()
 
-    with pytest.raises(HTTPException), transaction_de_requete(session):
-        raise HTTPException(status_code=422)  # un refus de la route annule tout, comme une erreur technique
+    with pytest.raises(HTTPException):
+        async with transaction_de_requete(session):
+            raise HTTPException(status_code=422)  # un refus de la route annule tout, comme une erreur technique
 
     assert session.appels == ["rollback"]

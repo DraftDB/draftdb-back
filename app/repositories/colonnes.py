@@ -26,84 +26,90 @@ PROPRIETES_MODIFIABLES = frozenset(_COLONNES_MODIFIABLES)
 
 
 class ColonneRepository(Repository):
-    def colonne_active(self, id_table: str, id_colonne: str) -> dict[str, Any] | None:
+    async def colonne_active(self, id_table: str, id_colonne: str) -> dict[str, Any] | None:
         """La colonne (toutes ses valeurs) si elle est active dans cette table, sinon None (inconnue, supprimée…).
 
         Renvoie une ligne et non un objet Colonne de la session : une mise à jour de la colonne ne la modifie pas,
         elle garde donc l'état avant le changement (utile à l'alerte RG-13).
         """
         ligne = (
-            self._db
-            .execute(
-                select(*Colonne.__table__.columns)
-                .join(ElementSchema, ElementSchema.id_element == Colonne.id_element)
-                .where(
-                    Colonne.id_element == id_colonne,
-                    Colonne.id_table == id_table,
-                    ElementSchema.date_suppression.is_(None),
-                ),
+            (
+                await self._db.execute(
+                    select(*Colonne.__table__.columns)
+                    .join(ElementSchema, ElementSchema.id_element == Colonne.id_element)
+                    .where(
+                        Colonne.id_element == id_colonne,
+                        Colonne.id_table == id_table,
+                        ElementSchema.date_suppression.is_(None),
+                    ),
+                )
             )
             .mappings()
             .first()
         )
         return None if ligne is None else dict(ligne)
 
-    def nom_colonne_pris(self, id_table: str, id_colonne: str, nom: str) -> bool:
+    async def nom_colonne_pris(self, id_table: str, id_colonne: str, nom: str) -> bool:
         """RG-10 : une autre colonne active de la table porte-t-elle ce nom (casse ignorée) ?"""
-        prise = self._db.execute(
-            select(Colonne.id_element)
-            .join(ElementSchema, ElementSchema.id_element == Colonne.id_element)
-            .where(
-                Colonne.id_table == id_table,
-                ElementSchema.date_suppression.is_(None),
-                Colonne.id_element != id_colonne,
-                func.lower(Colonne.nom) == func.lower(nom),
-            ),
+        prise = (
+            await self._db.execute(
+                select(Colonne.id_element)
+                .join(ElementSchema, ElementSchema.id_element == Colonne.id_element)
+                .where(
+                    Colonne.id_table == id_table,
+                    ElementSchema.date_suppression.is_(None),
+                    Colonne.id_element != id_colonne,
+                    func.lower(Colonne.nom) == func.lower(nom),
+                ),
+            )
         ).first()
         return prise is not None
 
-    def element_existe(self, id_element: str) -> bool:
+    async def element_existe(self, id_element: str) -> bool:
         """Cet identifiant ChartDB est-il déjà utilisé (élément actif ou supprimé, de n'importe quel projet) ? (P3)"""
         return (
-            self._db.execute(select(ElementSchema.id_element).where(ElementSchema.id_element == id_element)).first()
-            is not None
-        )
+            await self._db.execute(select(ElementSchema.id_element).where(ElementSchema.id_element == id_element))
+        ).first() is not None
 
-    def prochain_rang(self, id_table: str) -> int:
+    async def prochain_rang(self, id_table: str) -> int:
         """Rang de la prochaine colonne de la table : le plus grand rang existant + 1 (1 si aucune colonne)."""
-        return self._db.execute(
-            select(func.coalesce(func.max(Colonne.rang), 0) + 1).where(Colonne.id_table == id_table),
+        return (
+            await self._db.execute(
+                select(func.coalesce(func.max(Colonne.rang), 0) + 1).where(Colonne.id_table == id_table),
+            )
         ).scalar_one()  # COALESCE : toujours une ligne et une valeur
 
-    def ajouter(self, id_projet: UUID, ligne: dict[str, Any]) -> None:
+    async def ajouter(self, id_projet: UUID, ligne: dict[str, Any]) -> None:
         """Insère l'élément et la colonne. `ligne` vient de `services.importer.ligne_colonne` (clé « id » en tête)."""
         valeurs = dict(ligne)
         id_colonne = valeurs.pop("id")
         # insert() exécuté par execute() : chaque INSERT part tout de suite, dans le try de l'appelant.
-        self._db.execute(insert(ElementSchema).values(id_element=id_colonne, nature="COLONNE", id_projet=id_projet))
-        self._db.execute(insert(Colonne).values(id_element=id_colonne, **valeurs))
+        await self._db.execute(
+            insert(ElementSchema).values(id_element=id_colonne, nature="COLONNE", id_projet=id_projet),
+        )
+        await self._db.execute(insert(Colonne).values(id_element=id_colonne, **valeurs))
 
-    def renommer(self, id_colonne: str, nom: str) -> None:
-        self._db.execute(update(Colonne).where(Colonne.id_element == id_colonne).values(nom=nom))
+    async def renommer(self, id_colonne: str, nom: str) -> None:
+        await self._db.execute(update(Colonne).where(Colonne.id_element == id_colonne).values(nom=nom))
 
-    def modifier(self, id_colonne: str, valeurs: dict[str, Any]) -> None:
+    async def modifier(self, id_colonne: str, valeurs: dict[str, Any]) -> None:
         """Change les propriétés données de la colonne. Les clés sont celles de `PROPRIETES_MODIFIABLES`."""
         attributs = {_COLONNES_MODIFIABLES[propriete]: valeur for propriete, valeur in valeurs.items()}
-        self._db.execute(update(Colonne).where(Colonne.id_element == id_colonne).values(attributs))
+        await self._db.execute(update(Colonne).where(Colonne.id_element == id_colonne).values(attributs))
 
-    def supprimer_logiquement(self, id_colonne: str) -> None:
+    async def supprimer_logiquement(self, id_colonne: str) -> None:
         """RG-15, P4 : la colonne seule ; ses relations et ses index disparaissent du schéma courant avec elle."""
-        self._db.execute(
+        await self._db.execute(
             update(ElementSchema).where(ElementSchema.id_element == id_colonne).values(date_suppression=func.now()),
         )
 
-    def definir_cle_primaire(self, id_table: str, ids_colonnes: list[str]) -> None:
+    async def definir_cle_primaire(self, id_table: str, ids_colonnes: list[str]) -> None:
         """Les colonnes données forment la clé primaire de la table ; les autres colonnes actives ne le sont plus.
 
         UPDATE colonne … FROM element_schema : seules les colonnes actives de la table sont touchées. Une liste vide
         donne faux partout (la table n'a plus de clé primaire).
         """
-        self._db.execute(
+        await self._db.execute(
             update(Colonne)
             .where(
                 ElementSchema.id_element == Colonne.id_element,

@@ -14,7 +14,7 @@ from fastapi import Depends, Header, HTTPException
 from app.repositories import DepotsRequete
 
 
-def get_current_user(
+async def get_current_user(
     depots: DepotsRequete,
     x_user_id: str | None = Header(default=None, description="Provisoire : UUID de l'utilisateur"),
 ) -> UUID:
@@ -25,7 +25,7 @@ def get_current_user(
     except ValueError as err:
         raise HTTPException(status_code=401, detail="Identifiant utilisateur invalide.") from err
 
-    if not depots.utilisateurs.existe(id_utilisateur):
+    if not await depots.utilisateurs.existe(id_utilisateur):
         raise HTTPException(status_code=401, detail="Utilisateur inconnu.")
     return id_utilisateur
 

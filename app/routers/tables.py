@@ -16,7 +16,7 @@ from app.services.tables import ajouter_table, supprimer_table
 router = APIRouter(tags=["Tables"])
 
 
-def projet_modifiable(
+async def projet_modifiable(
     id_projet: UUID,
     depots: DepotsRequete,
     id_utilisateur: CurrentUser,
@@ -25,10 +25,10 @@ def projet_modifiable(
 
     C'est une dépendance pour que les droits soient contrôlés avant la validation du corps : l'ordre
     des réponses est 401, 403, puis 422 (dossier, § 4.4.2 et 4.4.11). Le verrou dure jusqu'à la fin
-    de la transaction, c'est-à-dire jusqu'à la validation de la requête (`get_db`) ou à son annulation.
+    de la transaction, c'est-à-dire jusqu'à la validation de la requête (`get_session_async`) ou à son annulation.
     """
-    projet = charger_projet(depots, id_projet, verrouiller=True)
-    exiger_concepteur(depots, projet, id_utilisateur)
+    projet = await charger_projet(depots, id_projet, verrouiller=True)
+    await exiger_concepteur(depots, projet, id_utilisateur)
     return projet
 
 
@@ -49,14 +49,14 @@ GetProjetModifiable = Annotated[ProjetOuvertComplet, Depends(projet_modifiable)]
         },
     },
 )
-def ajouter(
+async def ajouter(
     table: TableAjout,
     depots: DepotsRequete,
     id_utilisateur: CurrentUser,
     projet: GetProjetModifiable,
 ) -> TableAjoutee:
     """Ajoute la table, ses colonnes et ses index. Une table sans clé primaire est acceptée, avec un avertissement."""
-    return ajouter_table(depots, projet, id_utilisateur, table)
+    return await ajouter_table(depots, projet, id_utilisateur, table)
 
 
 @router.delete(
@@ -73,7 +73,7 @@ def ajouter(
         422: {"description": "Identifiant de table ou paramètre invalide"},
     },
 )
-def supprimer(
+async def supprimer(
     id_utilisateur: CurrentUser,
     depots: DepotsRequete,
     projet: GetProjetModifiable,
@@ -82,7 +82,7 @@ def supprimer(
 ) -> TableSupprimee:
     """Sans confirmation : liste les liens de la table (409), rien n'est supprimé.
     Avec confirmation : suppression logique."""
-    return supprimer_table(depots, projet, id_utilisateur, id_table, confirme_suppression)
+    return await supprimer_table(depots, projet, id_utilisateur, id_table, confirme_suppression)
 
 
 @router.patch(
@@ -102,7 +102,7 @@ def supprimer(
         },
     },
 )
-def modifier(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]  # pylint: disable=too-many-arguments,too-many-positional-arguments
+async def modifier(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]  # pylint: disable=too-many-arguments,too-many-positional-arguments
     changement: ModificationTable,
     depots: DepotsRequete,
     id_utilisateur: CurrentUser,
@@ -116,4 +116,4 @@ def modifier(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
     """
     if isinstance(changement, SupprimerColonne) and confirme_suppression:
         changement = changement.model_copy(update={"confirme_suppression": True})
-    return modifier_table(depots, projet, id_utilisateur, id_table, changement)
+    return await modifier_table(depots, projet, id_utilisateur, id_table, changement)

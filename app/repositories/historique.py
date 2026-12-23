@@ -9,16 +9,18 @@ from app.repositories.base import Repository
 
 
 class HistoriqueRepository(Repository):
-    def inscrire_operation(self, id_projet: UUID, id_auteur: UUID, numero_sequence: int, details: dict) -> None:
+    async def inscrire_operation(self, id_projet: UUID, id_auteur: UUID, numero_sequence: int, details: dict) -> None:
         """RG-16 : numéro de séquence écrit dans `projet` et dans `operation`, dans la même transaction.
 
         `details` : `cible`, `action` et `id_entite` de l'opération, avec `avant` et/ou `apres` (état au format
         ChartDB, P1) ; une clé absente est enregistrée à NULL. Le projet doit avoir été chargé avec verrou.
         Les deux écritures passent par execute() : elles partent tout de suite, dans le try de l'appelant.
         """
-        self._db.execute(update(Projet).where(Projet.id_projet == id_projet).values(numero_sequence=numero_sequence))
+        await self._db.execute(
+            update(Projet).where(Projet.id_projet == id_projet).values(numero_sequence=numero_sequence),
+        )
         # Les colonnes JSONB des modèles ont none_as_null : un état absent (None) est un NULL SQL, pas un JSON « null ».
-        self._db.execute(
+        await self._db.execute(
             insert(Operation).values(
                 numero_sequence=numero_sequence,
                 cible=details["cible"],
@@ -31,7 +33,13 @@ class HistoriqueRepository(Repository):
             ),
         )
 
-    def inscrire_operation_import(self, id_projet: UUID, id_auteur: UUID, numero_sequence: int, resume: dict) -> None:
+    async def inscrire_operation_import(
+        self,
+        id_projet: UUID,
+        id_auteur: UUID,
+        numero_sequence: int,
+        resume: dict,
+    ) -> None:
         """Opération « import » du projet (CU 1.5) : seul le résumé des éléments créés est conservé (RG-24).
 
         Le numéro de séquence du projet est mis à jour à part, par `ProjetRepository.remplacer_apres_import`.
@@ -47,9 +55,9 @@ class HistoriqueRepository(Repository):
                 id_auteur=id_auteur,
             ),
         )
-        self._db.flush()
+        await self._db.flush()
 
-    def inscrire_evenement(self, nature: str, details: dict, id_utilisateur: UUID, id_projet: UUID) -> None:
+    async def inscrire_evenement(self, nature: str, details: dict, id_utilisateur: UUID, id_projet: UUID) -> None:
         """Ajoute un événement au journal d'activité (CREATION_PROJET, VERSION, IMPORT, CONSULTATION…).
 
         L'INSERT part tout de suite (flush) : un refus de la base remonte chez l'appelant, dans son try.
@@ -57,4 +65,4 @@ class HistoriqueRepository(Repository):
         self._db.add(
             EvenementJournal(nature=nature, details=details, id_utilisateur=id_utilisateur, id_projet=id_projet),
         )
-        self._db.flush()
+        await self._db.flush()

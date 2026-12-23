@@ -19,7 +19,7 @@ router = APIRouter(tags=["Projets"])
         404: {"description": "Projet introuvable"},
     },
 )
-def ouvrir_projet(
+async def ouvrir_projet(
     id_projet: UUID,
     depots: DepotsRequete,
     id_utilisateur: CurrentUser,
@@ -29,6 +29,6 @@ def ouvrir_projet(
     Les tables et colonnes supprimées (suppression logique, P4) ne sont pas renvoyées. Lecture seule : rien n'est
     écrit et le projet n'est pas verrouillé.
     """
-    projet = charger_projet(depots, id_projet)
-    exiger_participant(depots, projet, id_utilisateur)
+    projet = await charger_projet(depots, id_projet)
+    await exiger_participant(depots, projet, id_utilisateur)
     return projet

@@ -78,7 +78,7 @@ def _attributs_relation(r: dict) -> dict:
 class SchemaRepository(Repository):
     # --- Lecture de l'état courant (reconstitution du diagramme, CU 1.6) ---------------------------------------
 
-    def lire_tables(self, id_projet: UUID) -> list[dict[str, Any]]:
+    async def lire_tables(self, id_projet: UUID) -> list[dict[str, Any]]:
         """Tables actives du projet, avec la date de création de leur élément, dans l'ordre de création."""
         requete = (
             select(*toutes_les_colonnes(TableSchema), ElementSchema.date_creation)
@@ -87,9 +87,9 @@ class SchemaRepository(Repository):
             .where(ElementSchema.id_projet == id_projet, ElementSchema.date_suppression.is_(None))
             .order_by(ElementSchema.date_creation, TableSchema.id_element)
         )
-        return [dict(ligne) for ligne in self._db.execute(requete).mappings()]
+        return [dict(ligne) for ligne in (await self._db.execute(requete)).mappings()]
 
-    def lire_colonnes(self, id_projet: UUID) -> list[dict[str, Any]]:
+    async def lire_colonnes(self, id_projet: UUID) -> list[dict[str, Any]]:
         """Colonnes actives du projet, avec la date de création de leur élément, par table et par rang."""
         requete = (
             select(*toutes_les_colonnes(Colonne), ElementSchema.date_creation)
@@ -98,9 +98,9 @@ class SchemaRepository(Repository):
             .where(ElementSchema.id_projet == id_projet, ElementSchema.date_suppression.is_(None))
             .order_by(Colonne.id_table, Colonne.rang)
         )
-        return [dict(ligne) for ligne in self._db.execute(requete).mappings()]
+        return [dict(ligne) for ligne in (await self._db.execute(requete)).mappings()]
 
-    def lire_index(self, id_projet: UUID) -> list[dict[str, Any]]:
+    async def lire_index(self, id_projet: UUID) -> list[dict[str, Any]]:
         """Index des tables actives du projet : sa visibilité est celle de sa table."""
         requete = (
             select(*toutes_les_colonnes(IndexSchema))
@@ -108,9 +108,9 @@ class SchemaRepository(Repository):
             .where(ElementSchema.id_projet == id_projet, ElementSchema.date_suppression.is_(None))
             .order_by(IndexSchema.id_index)
         )
-        return [dict(ligne) for ligne in self._db.execute(requete).mappings()]
+        return [dict(ligne) for ligne in (await self._db.execute(requete)).mappings()]
 
-    def lire_colonnes_index(self, id_projet: UUID) -> list[dict[str, Any]]:
+    async def lire_colonnes_index(self, id_projet: UUID) -> list[dict[str, Any]]:
         """Colonnes des index des tables actives du projet, par index et par rang."""
         requete = (
             select(*toutes_les_colonnes(ColonneIndex))
@@ -119,23 +119,32 @@ class SchemaRepository(Repository):
             .where(ElementSchema.id_projet == id_projet, ElementSchema.date_suppression.is_(None))
             .order_by(ColonneIndex.id_index, ColonneIndex.rang)
         )
-        return [dict(ligne) for ligne in self._db.execute(requete).mappings()]
+        return [dict(ligne) for ligne in (await self._db.execute(requete)).mappings()]
 
-    def compter_tables_actives(self, id_projet: UUID) -> int:
+    async def compter_tables_actives(self, id_projet: UUID) -> int:
         """Nombre de tables non supprimées du projet (l'import demande confirmation pour remplacer un schéma)."""
-        return self._db.execute(
-            select(func.count())
-            .select_from(ElementSchema)
-            .where(
-                ElementSchema.id_projet == id_projet,
-                ElementSchema.nature == "TABLE",
-                ElementSchema.date_suppression.is_(None),
-            ),
+        return (
+            await self._db.execute(
+                select(func.count())
+                .select_from(ElementSchema)
+                .where(
+                    ElementSchema.id_projet == id_projet,
+                    ElementSchema.nature == "TABLE",
+                    ElementSchema.date_suppression.is_(None),
+                ),
+            )
         ).scalar_one()
 
     # --- Contrôles de l'ajout d'une table (CU 2.1) et de la modification (CU 2.2) --------------------------------
 
-    def nom_table_pris(self, id_projet: UUID, nom: str, schema_sql: str | None, *, sauf: str | None = None) -> bool:
+    async def nom_table_pris(
+        self,
+        id_projet: UUID,
+        nom: str,
+        schema_sql: str | None,
+        *,
+        sauf: str | None = None,
+    ) -> bool:
         """RG-10 : une table active du projet porte-t-elle ce nom, dans le même schéma SQL, casse ignorée ?
 
         Le schéma SQL absent ou vide sont équivalents. `sauf` écarte une table (celle qu'on renomme).
@@ -153,36 +162,38 @@ class SchemaRepository(Repository):
         )
         if sauf is not None:
             requete = requete.where(TableSchema.id_element != sauf)
-        return self._db.execute(requete).first() is not None
+        return (await self._db.execute(requete)).first() is not None
 
-    def elements_existants(self, ids: list[str]) -> dict[str, dict[str, Any]]:
+    async def elements_existants(self, ids: list[str]) -> dict[str, dict[str, Any]]:
         """Éléments (tables et colonnes) déjà en base parmi ces identifiants, tous projets confondus (P3).
 
         Pour une colonne, `id_table` donne sa table ; pour une table, il est vide.
         """
-        lignes = self._db.execute(
-            select(
-                ElementSchema.id_element,
-                ElementSchema.nature,
-                ElementSchema.id_projet,
-                ElementSchema.date_suppression,
-                Colonne.id_table,
+        lignes = (
+            await self._db.execute(
+                select(
+                    ElementSchema.id_element,
+                    ElementSchema.nature,
+                    ElementSchema.id_projet,
+                    ElementSchema.date_suppression,
+                    Colonne.id_table,
+                )
+                .outerjoin(Colonne, Colonne.id_element == ElementSchema.id_element)
+                .where(ElementSchema.id_element.in_(ids)),
             )
-            .outerjoin(Colonne, Colonne.id_element == ElementSchema.id_element)
-            .where(ElementSchema.id_element.in_(ids)),
         ).mappings()
         return {ligne["id_element"]: dict(ligne) for ligne in lignes}
 
-    def index_existants(self, ids_index: list[str]) -> list[tuple[str, str]]:
+    async def index_existants(self, ids_index: list[str]) -> list[tuple[str, str]]:
         """(identifiant de l'index, identifiant de sa table) pour ceux qui existent déjà en base (P3)."""
         requete = select(IndexSchema.id_index, IndexSchema.id_table).where(IndexSchema.id_index.in_(ids_index))
-        return list(self._db.execute(requete).all())
+        return list((await self._db.execute(requete)).all())
 
-    def table_active(self, id_projet: UUID, id_table: str) -> bool:
+    async def table_active(self, id_projet: UUID, id_table: str) -> bool:
         """La table figure-t-elle dans le schéma courant du projet (non supprimée) ?"""
         try:
             return (
-                self._db.scalar(
+                await self._db.scalar(
                     select(TableSchema.id_element)
                     .join(ElementSchema, ElementSchema.id_element == TableSchema.id_element)
                     .where(
@@ -194,22 +205,22 @@ class SchemaRepository(Repository):
                 is not None
             )
         except DataError:  # identifiant que la base refuse (NUL, par exemple) : aucune table n'en porte un
-            self._db.rollback()
+            await self._db.rollback()
             return False
 
-    def index_de_la_table(self, id_table: str, id_colonne: str | None = None) -> list[dict[str, Any]]:
+    async def index_de_la_table(self, id_table: str, id_colonne: str | None = None) -> list[dict[str, Any]]:
         """Index de la table, ou seulement ceux qui contiennent cette colonne. Chaque ligne : id_index et nom."""
         requete = select(IndexSchema.id_index, IndexSchema.nom).where(IndexSchema.id_table == id_table)
         if id_colonne is not None:  # seulement les index qui contiennent la colonne
             requete = requete.where(
                 exists().where(ColonneIndex.id_index == IndexSchema.id_index, ColonneIndex.id_colonne == id_colonne),
             )
-        return [dict(ligne) for ligne in self._db.execute(requete.order_by(IndexSchema.id_index)).mappings()]
+        return [dict(ligne) for ligne in (await self._db.execute(requete.order_by(IndexSchema.id_index))).mappings()]
 
-    def index_masques(self, id_table: str) -> set[str]:
+    async def index_masques(self, id_table: str) -> set[str]:
         """Index de la table qui portent une colonne supprimée : ils disparaissent du schéma avec elle (RG-15)."""
         return set(
-            self._db.scalars(
+            await self._db.scalars(
                 select(IndexSchema.id_index)
                 .distinct()
                 .join(ColonneIndex, ColonneIndex.id_index == IndexSchema.id_index)
@@ -220,7 +231,7 @@ class SchemaRepository(Repository):
 
     # --- Écritures : import, ajout et restauration d'une table ---------------------------------------------------
 
-    def _executer(self, instruction: Executable, lignes: list[dict]) -> None:
+    async def _executer(self, instruction: Executable, lignes: list[dict]) -> None:
         """Exécute un insert() ou un update() de l'ORM pour toutes les lignes d'un coup (rien si la liste est vide).
 
         Les lignes sont envoyées tout de suite (pas au flush) : un refus de la base remonte ici, dans le try de
@@ -228,28 +239,28 @@ class SchemaRepository(Repository):
         laisserait la base appliquer son défaut et couperait l'envoi en plusieurs lots).
         """
         if lignes:
-            self._db.execute(instruction, lignes, execution_options={"render_nulls": True})
+            await self._db.execute(instruction, lignes, execution_options={"render_nulls": True})
 
-    def inserer_lignes(self, lignes: LignesSchema) -> None:
+    async def inserer_lignes(self, lignes: LignesSchema) -> None:
         """Insère les éléments, tables, colonnes, index, colonnes d'index et relations d'un coup (INSERT groupés)."""
-        self._executer(insert(ElementSchema), [_attributs_element(e) for e in lignes.elements])
-        self._executer(insert(TableSchema), [_attributs_table(t) for t in lignes.tables])
-        self._executer(insert(Colonne), [_attributs_colonne(c) for c in lignes.colonnes])
-        self._executer(insert(IndexSchema), [_attributs_index(i) for i in lignes.index])
-        self._executer(insert(ColonneIndex), lignes.colonnes_index)  # mêmes noms que les attributs du modèle
-        self._executer(insert(Relation), [_attributs_relation(r) for r in lignes.relations])
+        await self._executer(insert(ElementSchema), [_attributs_element(e) for e in lignes.elements])
+        await self._executer(insert(TableSchema), [_attributs_table(t) for t in lignes.tables])
+        await self._executer(insert(Colonne), [_attributs_colonne(c) for c in lignes.colonnes])
+        await self._executer(insert(IndexSchema), [_attributs_index(i) for i in lignes.index])
+        await self._executer(insert(ColonneIndex), lignes.colonnes_index)  # mêmes noms que les attributs du modèle
+        await self._executer(insert(Relation), [_attributs_relation(r) for r in lignes.relations])
 
-    def supprimer_logiquement_projet(self, id_projet: UUID) -> None:
+    async def supprimer_logiquement_projet(self, id_projet: UUID) -> None:
         """Supprime logiquement tous les éléments actifs du projet (remplacement par un import, P4)."""
         # synchronize_session=False : aucun élément n'est chargé dans la session, inutile de relire.
-        self._db.execute(
+        await self._db.execute(
             update(ElementSchema)
             .where(ElementSchema.id_projet == id_projet, ElementSchema.date_suppression.is_(None))
             .values(date_suppression=func.now())
             .execution_options(synchronize_session=False),
         )
 
-    def restaurer(self, id_table: str, lignes: LignesSchema) -> None:
+    async def restaurer(self, id_table: str, lignes: LignesSchema) -> None:
         """Table supprimée reprise (RG-09, RG-15 précisées) : le corps reçu devient l'état de la table.
 
         - La table et les colonnes reprises redeviennent actives (date_suppression vidée) et prennent les valeurs
@@ -263,45 +274,48 @@ class SchemaRepository(Repository):
         """
         ids_colonnes = [c["id"] for c in lignes.colonnes]
         reprises = set(
-            self._db.scalars(
+            await self._db.scalars(
                 select(Colonne.id_element).where(Colonne.id_table == id_table, Colonne.id_element.in_(ids_colonnes)),
             ),
         )
-        self._db.execute(
+        await self._db.execute(
             update(ElementSchema)
             .where(ElementSchema.id_element.in_([id_table, *reprises]))
             .values(date_suppression=None),
         )
-        self._executer(update(TableSchema), [_attributs_table(t) for t in lignes.tables])
-        self._executer(
+        await self._executer(update(TableSchema), [_attributs_table(t) for t in lignes.tables])
+        await self._executer(
             update(Colonne),
             [_attributs_colonne(c, avec_table=False) for c in lignes.colonnes if c["id"] in reprises],
         )
-        self._executer(
+        await self._executer(
             insert(ElementSchema),
             [_attributs_element(e) for e in lignes.elements if e["nature"] == "COLONNE" and e["id"] not in reprises],
         )
-        self._executer(insert(Colonne), [_attributs_colonne(c) for c in lignes.colonnes if c["id"] not in reprises])
+        await self._executer(
+            insert(Colonne),
+            [_attributs_colonne(c) for c in lignes.colonnes if c["id"] not in reprises],
+        )
 
         ids_index = [i["id"] for i in lignes.index]
-        self._db.execute(  # anciens index absents du corps (colonne_index suit par ON DELETE CASCADE)
+        await self._db.execute(  # anciens index absents du corps (colonne_index suit par ON DELETE CASCADE)
             delete(IndexSchema).where(IndexSchema.id_table == id_table, IndexSchema.id_index.not_in(ids_index)),
         )
-        anciens = set(self._db.scalars(select(IndexSchema.id_index).where(IndexSchema.id_table == id_table)))
+        anciens = set(await self._db.scalars(select(IndexSchema.id_index).where(IndexSchema.id_table == id_table)))
         if anciens:
-            self._db.execute(delete(ColonneIndex).where(ColonneIndex.id_index.in_(anciens)))
-        self._executer(
+            await self._db.execute(delete(ColonneIndex).where(ColonneIndex.id_index.in_(anciens)))
+        await self._executer(
             update(IndexSchema),
             [_attributs_index(i, avec_table=False) for i in lignes.index if i["id"] in anciens],
         )
-        self._executer(insert(IndexSchema), [_attributs_index(i) for i in lignes.index if i["id"] not in anciens])
-        self._executer(insert(ColonneIndex), lignes.colonnes_index)
+        await self._executer(insert(IndexSchema), [_attributs_index(i) for i in lignes.index if i["id"] not in anciens])
+        await self._executer(insert(ColonneIndex), lignes.colonnes_index)
 
     # --- Écritures : suppression d'une table (CU 2.3) -----------------------------------------------------------
 
-    def supprimer_logiquement_table(self, id_table: str) -> None:
+    async def supprimer_logiquement_table(self, id_table: str) -> None:
         """Supprime logiquement la table et ses colonnes (RG-15, P4). Les colonnes déjà supprimées gardent leur date."""
-        self._db.execute(
+        await self._db.execute(
             update(ElementSchema)
             .where(
                 ElementSchema.date_suppression.is_(None),
@@ -315,5 +329,5 @@ class SchemaRepository(Repository):
 
     # --- Modification d'une table (CU 2.2) ---------------------------------------------------------------------
 
-    def renommer_table(self, id_table: str, nom: str) -> None:
-        self._db.execute(update(TableSchema).where(TableSchema.id_element == id_table).values(nom=nom))
+    async def renommer_table(self, id_table: str, nom: str) -> None:
+        await self._db.execute(update(TableSchema).where(TableSchema.id_element == id_table).values(nom=nom))
