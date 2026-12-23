@@ -96,7 +96,7 @@ def ajouter_relation(
 
     `projet` est la ligne du projet, chargée avec verrou et dont le rôle de concepteur de l'utilisateur
     a déjà été contrôlé (routers/relations.py, dépendance projet_modifiable). Les écritures forment un bloc
-    indivisible ; cette fonction n'appelle pas commit() : c'est la route qui valide la transaction, une seule fois.
+    indivisible ; cette fonction n'appelle pas commit() : `get_db` valide la transaction, une seule fois.
 
     Renvoie la relation telle qu'elle est enregistrée (P1), le numéro de séquence de l'opération et les
     avertissements non bloquants (EX-05).
@@ -180,7 +180,7 @@ def supprimer_relation(
     (`donnees_avant`, P4 : l'historique est conservé). Le nom redevient libre (RG-10) et l'identifiant aussi : annuler
     la suppression dans l'éditeur renvoie la même relation par POST …/relations.
 
-    Les écritures forment un bloc indivisible ; cette fonction n'appelle pas commit() : c'est la route qui valide.
+    Les écritures forment un bloc indivisible ; cette fonction n'appelle pas commit() : `get_db` valide.
     """
     id_projet = projet.id_projet
 

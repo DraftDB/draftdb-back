@@ -3,8 +3,10 @@
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import text
 
+from app.database import transaction_de_requete
 from app.repositories import Depots
 from app.repositories.colonnes import PROPRIETES_MODIFIABLES
 from app.schemas.chartdb import Diagramme
@@ -34,9 +36,6 @@ class _SessionFactice:
     def __init__(self):
         self.appels = []
 
-    def commit(self):
-        self.appels.append("commit")
-
     def rollback(self):
         self.appels.append("rollback")
 
@@ -45,10 +44,9 @@ def test_depots_partagent_la_meme_session_et_la_pilotent():
     session = _SessionFactice()
     depots = Depots(session)
 
-    depots.commit()
     depots.rollback()
 
-    assert session.appels == ["commit", "rollback"]
+    assert session.appels == ["rollback"]
     assert depots.projets._db is session  # noqa: SLF001 : tous les dépôts sur la même transaction
     assert depots.schema._db is session  # noqa: SLF001
 
@@ -259,3 +257,35 @@ def test_relations_controles_et_suppression(depots, monde, schema):
     depots.relations.supprimer(i("r_cmd_client"))
     assert depots.relations.visible(p, i("r_cmd_client")) is None
     assert depots.relations.existe(i("r_cmd_client")) is False
+
+
+# --- Fin de requête : transaction_de_requete (app/database.py) -----------------------------------------------------
+
+
+class _SessionEspion:
+    def __init__(self):
+        self.appels = []
+
+    def commit(self):
+        self.appels.append("commit")
+
+    def rollback(self):
+        self.appels.append("rollback")
+
+
+def test_la_requete_qui_reussit_est_validee_une_seule_fois():
+    session = _SessionEspion()
+
+    with transaction_de_requete(session):
+        pass
+
+    assert session.appels == ["commit"]
+
+
+def test_la_requete_qui_echoue_est_annulee_sans_validation():
+    session = _SessionEspion()
+
+    with pytest.raises(HTTPException), transaction_de_requete(session):
+        raise HTTPException(status_code=422)  # un refus de la route annule tout, comme une erreur technique
+
+    assert session.appels == ["rollback"]

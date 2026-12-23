@@ -9,8 +9,8 @@ Deux accès coexistent le temps de la migration vers l'asynchrone :
   (``lifespan``) et utilisé pour l'instant par ``/api/health`` seulement.
 """
 
-from collections.abc import AsyncGenerator, AsyncIterator, Iterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, AsyncIterator, Generator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from functools import lru_cache
 from typing import Annotated
 
@@ -27,16 +27,32 @@ def get_engine() -> Engine:
     return create_engine(get_settings().database_url, pool_pre_ping=True)
 
 
-def get_db() -> Iterator[Session]:
-    """Dépendance FastAPI : une session par requête.
-    Aucun commit automatique : une route qui écrit appelle db.commit() elle-même,
-    ce qui permet de grouper plusieurs écritures dans une seule transaction.
+@contextmanager
+def transaction_de_requete(session: Session) -> Generator[Session]:
+    """Une requête = une transaction : validée une seule fois si la route réussit, annulée si elle échoue.
+
+    Toutes les écritures de la requête (celles des services, d'un ou de plusieurs dépôts) forment donc un bloc : tout ou
+    rien. Les routes et les services n'appellent jamais ``commit()``. Une erreur, y compris un refus (``HTTPException``,
+    422 par exemple), annule tout. Les tests réutilisent ce gestionnaire pour leur session (``tests/conftest.py``).
     """
-    with Session(get_engine()) as session:
+    try:
+        yield session
+        session.commit()
+    except BaseException:
+        session.rollback()
+        raise
+
+
+def get_db() -> Iterator[Session]:
+    """Dépendance FastAPI : une session par requête, validée à la fin de la route (``transaction_de_requete``)."""
+    with Session(get_engine()) as session, transaction_de_requete(session):
         yield session
 
 
-DBSession = Annotated[Session, Depends(get_db)]
+# scope="function" : la validation (après le yield) a lieu juste après la route, AVANT l'envoi de la réponse. Avec la
+# portée par défaut (« request »), le client recevrait le 201 avant que la base ait validé, et un échec du commit
+# resterait invisible pour lui.
+DBSession = Annotated[Session, Depends(get_db, scope="function")]
 
 
 # --- Accès asynchrone ---------------------------------------------------------------------------------------------

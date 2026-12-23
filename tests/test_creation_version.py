@@ -16,7 +16,7 @@ from app.config import API_PREFIX
 from app.database import get_db
 from app.routers import ouverture, tables, versions
 from app.schemas.versions import VersionCreation
-from tests.conftest import en_tete, i
+from tests.conftest import en_tete, i, session_de_la_requete
 
 integration = pytest.mark.integration
 
@@ -28,7 +28,7 @@ def client_v(db_session):
     for module in (versions, tables, ouverture):
         api.include_router(module.router)
     application.include_router(api)
-    application.dependency_overrides[get_db] = lambda: db_session
+    application.dependency_overrides[get_db] = session_de_la_requete(db_session)
     return TestClient(application)
 
 

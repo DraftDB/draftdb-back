@@ -99,7 +99,7 @@ def ajouter_table(
 
     `projet` est la ligne du projet, chargée avec verrou et dont le rôle de concepteur de l'utilisateur
     a déjà été contrôlé (routers/tables.py). Les écritures forment un bloc indivisible ; cette fonction
-    n'appelle pas commit() : c'est la route qui valide la transaction, une seule fois, à la fin.
+    n'appelle pas commit() : `get_db` valide la transaction, une seule fois, à la fin de la requête.
 
     Si la table reprend l'identifiant d'une table supprimée du même projet, elle est restaurée (RG-09 précisée).
 
@@ -182,7 +182,7 @@ def supprimer_table(
     `projet` est la ligne du projet, chargée avec verrou et dont le rôle de concepteur de l'utilisateur
     a déjà été contrôlé (routers/tables.py). Sans confirmation, rien n'est écrit : le 409 liste les liens
     de la table. Avec confirmation, la suppression, le numéro de séquence et l'opération forment un bloc
-    indivisible ; cette fonction n'appelle pas commit() : c'est la route qui valide, une seule fois.
+    indivisible ; cette fonction n'appelle pas commit() : `get_db` valide, une seule fois, à la fin de la requête.
 
     Les relations et les index liés ne sont pas touchés : ils disparaissent du schéma courant avec leur
     table ou leur colonne (dossier, § 5.7), ce que la lecture du projet fait déjà.

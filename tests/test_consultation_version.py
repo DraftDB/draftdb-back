@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.exc import DataError
+from sqlalchemy.orm import Session
 
 from tests.conftest import en_tete, i
 
@@ -211,8 +212,8 @@ def test_consultation_n_ecrit_que_dans_le_journal(client_db, monde, db_session):
 def test_consultation_un_seul_commit(client_db, monde, db_session, monkeypatch):
     nommee = _version_nommee(client_db, monde)
     appels = []
-    reel = db_session.commit
-    monkeypatch.setattr(db_session, "commit", lambda: (appels.append(1), reel())[1])
+    reel = Session.commit  # la requête a sa propre session (get_db) : on compte sur la classe
+    monkeypatch.setattr(Session, "commit", lambda self: (appels.append(1), reel(self))[1])
     assert _get(client_db, monde, nommee["id_version"]).status_code == 200
     assert appels == [1]
 

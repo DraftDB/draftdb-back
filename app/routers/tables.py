@@ -25,7 +25,7 @@ def projet_modifiable(
 
     C'est une dépendance pour que les droits soient contrôlés avant la validation du corps : l'ordre
     des réponses est 401, 403, puis 422 (dossier, § 4.4.2 et 4.4.11). Le verrou dure jusqu'à la fin
-    de la transaction, c'est-à-dire jusqu'au commit() de la route ou à la fermeture de la session.
+    de la transaction, c'est-à-dire jusqu'à la validation de la requête (`get_db`) ou à son annulation.
     """
     projet = charger_projet(depots, id_projet, verrouiller=True)
     exiger_concepteur(depots, projet, id_utilisateur)
@@ -56,9 +56,7 @@ def ajouter(
     projet: GetProjetModifiable,
 ) -> TableAjoutee:
     """Ajoute la table, ses colonnes et ses index. Une table sans clé primaire est acceptée, avec un avertissement."""
-    resultat = ajouter_table(depots, projet, id_utilisateur, table)
-    depots.commit()
-    return resultat
+    return ajouter_table(depots, projet, id_utilisateur, table)
 
 
 @router.delete(
@@ -84,9 +82,7 @@ def supprimer(
 ) -> TableSupprimee:
     """Sans confirmation : liste les liens de la table (409), rien n'est supprimé.
     Avec confirmation : suppression logique."""
-    resultat = supprimer_table(depots, projet, id_utilisateur, id_table, confirme_suppression)
-    depots.commit()
-    return resultat
+    return supprimer_table(depots, projet, id_utilisateur, id_table, confirme_suppression)
 
 
 @router.patch(
@@ -120,6 +116,4 @@ def modifier(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
     """
     if isinstance(changement, SupprimerColonne) and confirme_suppression:
         changement = changement.model_copy(update={"confirme_suppression": True})
-    resultat = modifier_table(depots, projet, id_utilisateur, id_table, changement)
-    depots.commit()
-    return resultat
+    return modifier_table(depots, projet, id_utilisateur, id_table, changement)

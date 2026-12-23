@@ -182,7 +182,6 @@ def importer_diagramme(depots: Depots, id_projet: UUID, id_utilisateur: UUID, re
             id_utilisateur,
             id_projet,
         )
-        depots.commit()  # exception historique : l'import valide lui-même sa transaction
     except (ContrainteViolee, ValeurRefusee) as erreur:  # valeur refusée par PostgreSQL (NUL) ou contrainte violée
         refuser_ecriture(depots, erreur, "Diagramme refusé", "identifiant déjà utilisé ou contrainte du schéma violée")
 

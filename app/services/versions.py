@@ -69,7 +69,7 @@ def creer_version(
     Le projet doit avoir été chargé avec verrouiller=True (RG-16) : son diagramme est alors celui du numéro de
     séquence courant. Écrit une ligne dans version et un événement VERSION dans evenement_journal, sans toucher
     à projet, operation ni element_schema : une version est une étiquette, pas une opération (RG-16, RG-17).
-    Cette fonction n'appelle pas commit() : c'est la route qui valide la transaction, une seule fois (§ 5.1.1).
+    Cette fonction n'appelle pas commit() : `get_db` valide la transaction, une seule fois, à la fin (§ 5.1.1).
 
     Lève 422 si le nom est déjà pris ou si la base refuse une valeur (caractère NUL, par exemple) ; tout est annulé.
     """
@@ -114,7 +114,7 @@ def consulter_version(depots: Depots, id_projet: UUID, id_version: UUID, id_util
     version inexistante, sans révéler son existence (§ 4.10.10). La participation est contrôlée par l'appelant.
     L'instantané est lu tel quel (RG-17) ; le schéma courant, version, operation et projet ne sont pas écrits.
     Une seule écriture : un événement CONSULTATION dans evenement_journal. Cette fonction n'appelle pas commit() :
-    c'est la route qui valide la transaction, une seule fois (§ 5.1.1). Si l'inscription échoue, tout est annulé.
+    `get_db` valide la transaction, une seule fois, à la fin (§ 5.1.1). Si l'inscription échoue, tout est annulé.
     """
     version = depots.versions.lire(id_projet, id_version)
     if version is None:
