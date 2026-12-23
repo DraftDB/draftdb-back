@@ -34,8 +34,9 @@ app/
   main.py                création de l'application FastAPI, toutes les routes sous /api
   config.py              Settings (pydantic-settings) : connexion base (URL asyncpg, pool ; l'URL psycopg ne sert qu'à
                          tests/test_modeles.py), taille max d'un import
-  database.py            lifespan (engine asynchrone créé au démarrage, fermé à l'arrêt), get_session_async : une
-                         AsyncSession par requête, AUCUN commit automatique ; redresse les refus de valeur d'asyncpg
+  database.py            DBEngine (engine asynchrone : dépendance de portée « lifespan », créé au démarrage, fermé à
+                         l'arrêt), get_session_async : une AsyncSession par requête, validée à la fin de la route ;
+                         redresse les refus de valeur d'asyncpg
   security.py            get_current_user : identification (provisoire, en-tête X-User-Id)
 
   routers/               couche 1 : reçoit la requête HTTP, délègue, renvoie la réponse
@@ -65,7 +66,7 @@ app/
     versions.py          creer_version (CU 3.1), lister_versions et consulter_version (CU 3.2)
 
   repositories/          couche 3 : persistance. Seule couche qui écrit du SQL (SQLAlchemy, modèles ORM)
-    depots.py            Depots (tous les dépôts d'une requête, sur la même session ; commit() et rollback())
+    depots.py            Depots (tous les dépôts d'une requête, sur la même session ; rollback())
                          et get_depots / DepotsRequete (l'injection FastAPI)
     base.py              Repository (garde la session), toutes_les_colonnes
     erreurs.py           ValeurRefusee, ContrainteViolee, ErreurBase : les erreurs de la base, vues des services
@@ -117,7 +118,7 @@ Pour ajouter une fonctionnalité : créer un fichier dans `app/routers/` (avec l
 
 ```mermaid
 flowchart TD
-    R["routers/<br/>HTTP : paramètres, codes de retour, commit"] --> S["services/<br/>règles métier"]
+    R["routers/<br/>HTTP : paramètres, codes de retour"] --> S["services/<br/>règles métier"]
     R --> D["schemas/<br/>validation Pydantic"]
     S --> D
     S --> P["repositories/<br/>persistance : requêtes SQL"]
@@ -126,8 +127,8 @@ flowchart TD
 
 | Couche | Elle fait | Elle ne fait **pas** |
 |---|---|---|
-| **Route** (`routers/`) | Déclare l'URL, les paramètres et les codes de retour (Swagger), injecte les dépendances (dépôts, utilisateur), appelle **un** service, appelle `depots.commit()` une fois si elle écrit | Pas de SQL, pas de règle métier |
-| **Service** (`services/`) | Applique les règles du dossier, appelle les dépôts, lève `HTTPException` pour les refus | Aucune requête, aucune session, aucun import de SQLAlchemy ni des modèles ORM (`tests/test_architecture.py`). N'appelle pas `commit()` (sauf l'import, plus ancien, voir § 4), ne connaît pas l'objet requête HTTP |
+| **Route** (`routers/`) | Déclare l'URL, les paramètres et les codes de retour (Swagger), injecte les dépendances (dépôts, utilisateur), appelle **un** service. Elle ne valide rien : la transaction est validée à la fin de la requête (`get_session_async`) | Pas de SQL, pas de règle métier |
+| **Service** (`services/`) | Applique les règles du dossier, appelle les dépôts, lève `HTTPException` pour les refus | Aucune requête, aucune session, aucun import de SQLAlchemy ni des modèles ORM (`tests/test_architecture.py`). N'appelle jamais `commit()` (voir § 4), ne connaît pas l'objet requête HTTP |
 | **Dépôt** (`repositories/`) | Écrit les requêtes (`select()`, `insert()`…) avec les modèles ORM, renvoie des valeurs simples (dictionnaires, listes, nombres, booléens) | Aucune règle métier, aucune `HTTPException` : il ne décide pas, il lit et écrit |
 | **Schéma** (`schemas/`) | Décrit et valide les objets échangés (types, tailles, règles internes d'un objet) | Aucun accès à la base |
 
@@ -138,9 +139,9 @@ parlent à la base : changer la façon de dialoguer avec elle (pilote, requêtes
 **Les dépôts et leur injection.** Une requête = une session = une transaction. `get_depots` (`app/repositories/depots.py`)
 bâtit un objet `Depots` sur la session de la requête (`get_session_async`) ; la route le reçoit par `DepotsRequete` et le passe au
 service : `depots.projets`, `depots.schema`, `depots.colonnes`, `depots.relations`, `depots.historique`,
-`depots.versions`, `depots.imports`, `depots.utilisateurs`. `Depots` expose aussi `commit()` et `rollback()`, pour que
-ni la route ni le service ne manipulent la session. Dans les tests, remplacer `get_session_async` suffit : les dépôts
-suivent. Les dépôts ne font jamais de `commit()`.
+`depots.versions`, `depots.imports`, `depots.utilisateurs`. `Depots` expose aussi `rollback()` (un service qui refuse une
+valeur annule tout avant de répondre 422), pour que ni la route ni le service ne manipulent la session. Dans les tests,
+remplacer `get_session_async` suffit : les dépôts suivent. Les dépôts ne font jamais de `commit()`.
 
 Accès à la base : **SQLAlchemy 2 asynchrone + asyncpg, avec les modèles ORM** (`app/modeles/`, DRAFTDB-130 ; le dossier, § 5,
 laisse ce choix ouvert « sans refonte »). Une classe par table (`Version`, `EvenementJournal`…) ; requêtes avec
@@ -182,11 +183,17 @@ Le serveur est **asynchrone de bout en bout** : routes, dépendances, services e
 accès à la base est un `await`. Pendant qu'une requête attend PostgreSQL, le serveur traite les autres au lieu de rester
 bloqué sur un fil d'exécution.
 
-L'application crée au démarrage (`lifespan`, `app/database.py`) un **engine asynchrone** (SQLAlchemy + asyncpg, pool réglé
-par `DB_POOL_SIZE` et `DB_MAX_OVERFLOW`) et le ferme à l'arrêt. La dépendance `get_session_async` (`AsyncDBSession`) donne
-une `AsyncSession` par requête : aucun commit automatique, la fermeture sans commit annule la transaction.
-`expire_on_commit=False` : les objets restent lisibles après `await db.commit()` (une relecture implicite est interdite en
-asynchrone).
+L'**engine asynchrone** (SQLAlchemy + asyncpg, pool réglé par `DB_POOL_SIZE` et `DB_MAX_OVERFLOW`) est une
+**dépendance FastAPI de portée « lifespan »** (`DBEngine`, `app/database.py`) : `creer_engine_async` le crée une seule fois
+au démarrage de l'application, le `yield` le donne à toutes les requêtes, et le `finally` appelle `dispose()` à l'arrêt
+pour rendre les connexions. Il n'est stocké nulle part (ni variable globale, ni `app.state`) : une dépendance se déclare
+dans la signature de ce qui en a besoin. La dépendance `get_session_async` (`AsyncDBSession`) la reçoit et donne une
+`AsyncSession` par requête, fermée dans son `finally`, et validée à la fin de la route (voir « Une transaction par
+requête d'écriture »). `expire_on_commit=False` : les objets restent lisibles après le `commit` (une relecture implicite
+est interdite en asynchrone).
+
+Cette portée demande FastAPI 0.168 ou plus. Dans les tests, elle n'est démarrée que si le lifespan de l'application tourne
+(`TestClient` comme gestionnaire de contexte) ; les tests de routes remplacent `get_session_async` et n'en ont pas besoin.
 
 Trois différences d'asyncpg avec psycopg, absorbées pour que le comportement de l'API reste le même :
 
@@ -204,24 +211,26 @@ elle-même `async def`, et ses appelants aussi, jusqu'à la route. Une relation 
 
 ### Une transaction par requête d'écriture
 
-`get_session_async` fournit une session par requête et **ne commite jamais** (`app/database.py`). Une route qui écrit regroupe
-toutes ses écritures dans la même transaction et appelle `depots.commit()` **une seule fois, à la fin** :
+`get_session_async` (`app/database.py`) fournit **une session par requête** et gère la fin de la transaction : elle est
+**validée une seule fois, juste après la route** si celle-ci réussit, et **annulée** si elle s'arrête sur une erreur (y
+compris un refus : 403, 404, 409, 422). Ni les routes ni les services n'appellent `commit()` :
 
 ```python
 projet = await creer_projet(depots, id_utilisateur, requete.nom, requete.description)   # 3 INSERT, pas de commit
-await depots.commit()                                                                   # tout ou rien
-return projet
+return projet                                                                      # get_session_async valide : tout ou rien
 ```
 
-Si une écriture échoue, ou si la route s'arrête sur une erreur, la session est fermée sans commit : **tout est annulé**
-(rollback). Il n'existe donc pas de projet à moitié créé ni de table à moitié ajoutée.
+Il n'existe donc pas de projet à moitié créé ni de table à moitié ajoutée. La dépendance est déclarée avec
+`scope="function"` (`AsyncDBSession`) : la validation a lieu **avant** l'envoi de la réponse. Avec la portée par défaut, le
+client recevrait le 201 avant que la base ait validé, et un échec du `commit` lui resterait invisible.
 
 Une valeur que PostgreSQL refuse (par exemple un caractère NUL dans un texte) est interceptée (`DataError`), la
 transaction est annulée explicitement, et la réponse est un **422**, jamais un 500. Les services passent par
 `refuser_ecriture` ou `refuser_valeur_rejetee` (`services/ecritures.py`) : message « <Objet> refusé(e) : <cause>. ».
 
-> **Exception historique :** `importer_diagramme` (`services/importer.py`) appelle `depots.commit()` lui-même. Les autres
-> services laissent la route le faire.
+> **Écart avec le dossier (§ 5.1.1)** : le dossier fait appeler le `commit()` par la route, une fois, à la fin. Il est
+> maintenant fait par la dépendance de session, à la même place (une fois, à la fin, tout ou rien) : seule la ligne
+> `commit()` a changé de couche. L'import, qui validait lui-même sa transaction, ne le fait plus.
 
 ### Verrou du projet et numéro de séquence (RG-16)
 
@@ -572,13 +581,13 @@ et concepteur, relecteur, étranger ; plus un projet), `en_tete(id)` (en-tête `
 
 ### Pièges connus
 
-- La route et la fixture **partagent la même session** : un `rollback()` provoqué par la route annule aussi les données
-  de préparation. Pour vérifier qu'un échec n'a rien écrit, **filtrer sur les identifiants du test** plutôt que comparer
-  des totaux avant et après.
+- La requête a **sa propre session** (comme en production), dans un SAVEPOINT de la transaction du test : elle voit les
+  données préparées par la fixture, et son `rollback()` n'annule que ce qu'elle a écrit. Pour compter les validations,
+  patcher `AsyncSession.commit` sur la classe, pas sur `db_session`.
 - Les tests ne doivent pas dépendre du contenu de la base (seed, essais manuels) : tout filtre porte sur le projet ou
   les identifiants du test.
 - Chaque test d'une règle « rien n'est écrit en cas d'erreur » doit pouvoir **échouer** : vérifier en cassant volontairement
-  le code (par exemple un `commit()` en trop au milieu des écritures).
+  le code (par exemple un `commit()` en trop au milieu des écritures, qui validerait une écriture que la suite annule).
 
 ### Tests de bout en bout (`e2e/`)
 
@@ -621,7 +630,7 @@ Troisième niveau, au-dessus des deux familles précédentes : l'API est testée
 - Domaine et commentaires **en français** (`projet`, `table`, `colonne`, `participation`), avec la référence de la règle
   appliquée : `RG-10`, `P3`, `EX-05`…
 - Valeurs SQL toujours en **paramètres nommés**.
-- Une écriture = une transaction, un seul `commit()` dans la route.
+- Une écriture = une transaction, validée une seule fois par `get_session_async` ; ni route ni service n'appelle `commit()`.
 - Une route documente ses codes de retour (`responses={…}`) pour que Swagger soit complet.
 - Pas de refactor hors ticket ; un refactor important se fait dans un commit à part, préfixé `[REFACTOR]`.
 - Toute nouvelle route met à jour [`CONTRAT_API.md`](CONTRAT_API.md) et [`API.md`](API.md).

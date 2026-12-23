@@ -17,7 +17,7 @@ from app.config import API_PREFIX
 from app.database import get_session_async
 from app.routers import ouverture, tables, versions
 from app.schemas.versions import VersionCreation
-from tests.conftest import en_tete, i
+from tests.conftest import en_tete, i, session_de_la_requete
 
 integration = pytest.mark.integration
 
@@ -29,7 +29,7 @@ async def client_v(db_session):
     for module in (versions, tables, ouverture):
         api.include_router(module.router)
     application.include_router(api)
-    application.dependency_overrides[get_session_async] = lambda: db_session
+    application.dependency_overrides[get_session_async] = session_de_la_requete(db_session)
     transport = httpx.ASGITransport(app=application)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
         yield http

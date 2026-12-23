@@ -6,6 +6,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.modification_table import ModificationTable
 from tests.conftest import en_tete, i
@@ -49,7 +50,7 @@ def table_commande() -> dict:
 
 
 async def _ajouter(client, monde, table, projet=None):
-    """Ajoute une table par la route de CU 2.1 (prépare le test). Cette route commite : les données de départ sont donc validées dans la transaction du test."""
+    """Ajoute une table par la route de CU 2.1 (prépare le test). Les données de départ sont validées à la fin de la requête, dans la transaction du test."""
     r = await client.post(
         f"/api/projets/{projet or monde['projet']}/tables", json=table, headers=en_tete(monde["responsable"])
     )
@@ -826,13 +827,18 @@ async def test_une_erreur_de_controle_n_ecrit_rien_et_ne_consomme_pas_de_numero(
 
 
 async def test_un_seul_commit_par_requete(base, monde, db_session, monkeypatch):
-    """La route appelle commit() une seule fois, à la fin."""
+    """La requête valide la transaction une seule fois, à la fin (`get_session_async`)."""
     # On compte les appels à commit().
     appels = []
-    reel = db_session.commit
-    monkeypatch.setattr(db_session, "commit", lambda: (appels.append(1), reel())[1])
+    reel = AsyncSession.commit  # la requête a sa propre session (get_session_async) : on compte sur la classe
+
+    async def compter(self):
+        appels.append(1)
+        await reel(self)
+
+    monkeypatch.setattr(AsyncSession, "commit", compter)
     assert (await _client(base, monde, {"nature": "renommer_table", "name": "clients"})).status_code == 200
-    # Un seul, à la fin de la route.
+    # Un seul, à la fin de la requête.
     assert len(appels) == 1
 
 

@@ -51,12 +51,12 @@ Ajouter, après `services/`, le dossier `app/repositories/` :
 
 | Fichier | Rôle |
 |---|---|
-| `app/repositories/depots.py` | `Depots` (tous les dépôts d'une requête, sur la même session, avec `commit()` et `rollback()`) et son injection |
+| `app/repositories/depots.py` | `Depots` (tous les dépôts d'une requête, sur la même session, avec `rollback()` ; plus de `commit()`) et son injection |
 | `app/repositories/erreurs.py` | Erreurs de la base vues par les services (`ValeurRefusee`, `ContrainteViolee`, `ErreurBase`) |
 | `app/repositories/projets.py`, `schema.py`, `colonnes.py`, `relations.py`, `historique.py`, `versions.py`, `imports.py`, `utilisateurs.py` | Un dépôt par domaine |
 
-Mettre à jour `app/database.py` : « moteur asynchrone créé au démarrage, une session par requête, aucun commit
-automatique ».
+Mettre à jour `app/database.py` : « moteur asynchrone (dépendance FastAPI de portée lifespan : créé au démarrage, fermé
+à l'arrêt), une session par requête, validée à la fin de la route et annulée sur erreur ».
 
 ## 4. § 5.2 Services fonctionnels (tableaux des méthodes, p. 74-77)
 
@@ -67,8 +67,12 @@ que toutes les méthodes sont des coroutines (`async`). `inscrire_operation` et 
 
 ## 5. § 5.1.1 Transactions (une transaction par requête)
 
-Remplacer `db.commit()` par `await depots.commit()` dans les exemples. Le principe ne change pas : une session par
-requête, un seul `commit` à la fin de la route, rollback si la route s'arrête sur une erreur.
+**Écart à signaler : le `commit` quitte la route.** Le dossier fait appeler `db.commit()` par la route, une fois, à la
+fin. Sur demande de la relecture, il est maintenant dans la dépendance de session (`get_session_async`, déclarée avec
+`scope="function"`) : elle valide une seule fois, juste après la route et avant l'envoi de la réponse, et annule si la
+route s'arrête sur une erreur (y compris un refus 403, 404, 409 ou 422). Supprimer `db.commit()` des exemples de routes ;
+le principe (une session par requête, tout ou rien, un seul `commit`) ne change pas. L'import ne valide plus lui-même sa
+transaction. Conséquence : une route de lecture (GET) valide aussi, sans effet quand elle n'a rien écrit.
 
 ## 6. § 5.6.2 Tests
 

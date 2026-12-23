@@ -25,7 +25,7 @@ async def projet_modifiable(
 
     C'est une dépendance pour que les droits soient contrôlés avant la validation du corps : l'ordre
     des réponses est 401, 403, puis 422 (dossier, § 4.4.2 et 4.4.11). Le verrou dure jusqu'à la fin
-    de la transaction, c'est-à-dire jusqu'au commit() de la route ou à la fermeture de la session.
+    de la transaction, c'est-à-dire jusqu'à la validation de la requête (`get_session_async`) ou à son annulation.
     """
     projet = await charger_projet(depots, id_projet, verrouiller=True)
     await exiger_concepteur(depots, projet, id_utilisateur)
@@ -56,9 +56,7 @@ async def ajouter(
     projet: GetProjetModifiable,
 ) -> TableAjoutee:
     """Ajoute la table, ses colonnes et ses index. Une table sans clé primaire est acceptée, avec un avertissement."""
-    resultat = await ajouter_table(depots, projet, id_utilisateur, table)
-    await depots.commit()
-    return resultat
+    return await ajouter_table(depots, projet, id_utilisateur, table)
 
 
 @router.delete(
@@ -84,9 +82,7 @@ async def supprimer(
 ) -> TableSupprimee:
     """Sans confirmation : liste les liens de la table (409), rien n'est supprimé.
     Avec confirmation : suppression logique."""
-    resultat = await supprimer_table(depots, projet, id_utilisateur, id_table, confirme_suppression)
-    await depots.commit()
-    return resultat
+    return await supprimer_table(depots, projet, id_utilisateur, id_table, confirme_suppression)
 
 
 @router.patch(
@@ -120,6 +116,4 @@ async def modifier(  # ruff: ignore[too-many-arguments, too-many-positional-argu
     """
     if isinstance(changement, SupprimerColonne) and confirme_suppression:
         changement = changement.model_copy(update={"confirme_suppression": True})
-    resultat = await modifier_table(depots, projet, id_utilisateur, id_table, changement)
-    await depots.commit()
-    return resultat
+    return await modifier_table(depots, projet, id_utilisateur, id_table, changement)

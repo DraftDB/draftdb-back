@@ -6,8 +6,8 @@ après (au format ChartDB, P1), calculé par le serveur à partir de la base lue
 
 `projet` est la ligne du projet, chargée avec verrou (`FOR UPDATE`) et dont le rôle de concepteur a déjà été
 contrôlé (routers/tables.py). Les contrôles précèdent toute écriture ; les écritures, le numéro de séquence et
-l'opération forment un bloc indivisible. Ce module n'appelle pas commit() : c'est la route qui valide la transaction,
-une seule fois, à la fin.
+l'opération forment un bloc indivisible. Ce module n'appelle pas commit() : `get_session_async` valide la transaction,
+une seule fois, à la fin de la requête.
 
 Les lectures et écritures passent par les dépôts (app/repositories) : ce module ne contient aucune requête.
 """

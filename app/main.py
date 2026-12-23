@@ -1,7 +1,6 @@
 from fastapi import APIRouter, FastAPI
 
 from app.config import API_PREFIX
-from app.database import lifespan
 from app.routers import health, imports, ouverture, projets, relations, tables, versions
 
 
@@ -12,7 +11,6 @@ def create_app() -> FastAPI:
         docs_url=f"{API_PREFIX}/docs",
         redoc_url=f"{API_PREFIX}/redoc",
         openapi_url=f"{API_PREFIX}/openapi.json",
-        lifespan=lifespan,
     )
 
     # Toutes les routes sont sous /api. Pour ajouter une route : créer

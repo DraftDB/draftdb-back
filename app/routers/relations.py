@@ -37,9 +37,7 @@ async def ajouter(
     Les types incompatibles ou différents, une relation en double et une relation d'une table vers elle-même
     sont acceptés (201) avec un avertissement.
     """
-    resultat = await ajouter_relation(depots, projet, id_utilisateur, relation)
-    await depots.commit()  # un seul commit, ici (dossier, § 5.1.1) : jamais dans le service
-    return resultat
+    return await ajouter_relation(depots, projet, id_utilisateur, relation)
 
 
 @router.delete(
@@ -62,6 +60,4 @@ async def supprimer(
     id_utilisateur: CurrentUser,
 ) -> RelationSupprimee:
     """Retire la relation du schéma, en un seul appel (pas de confirmation), et inscrit l'opération de suppression."""
-    resultat = await supprimer_relation(depots, projet, id_utilisateur, id_relation)
-    await depots.commit()  # un seul commit, ici (dossier, § 5.1.1) : jamais dans le service
-    return resultat
+    return await supprimer_relation(depots, projet, id_utilisateur, id_relation)

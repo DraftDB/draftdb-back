@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.exc import DataError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.conftest import en_tete, i
 
@@ -245,8 +246,12 @@ async def test_consultation_n_ecrit_que_dans_le_journal(client_db, monde, db_ses
 async def test_consultation_un_seul_commit(client_db, monde, db_session, monkeypatch):
     nommee = await _version_nommee(client_db, monde)
     appels = []
-    reel = db_session.commit
-    monkeypatch.setattr(db_session, "commit", lambda: (appels.append(1), reel())[1])
+    reel = AsyncSession.commit  # la requête a sa propre session (get_session_async) : on compte sur la classe
+    async def compter(self):
+        appels.append(1)
+        await reel(self)
+
+    monkeypatch.setattr(AsyncSession, "commit", compter)
     assert (await _get(client_db, monde, nommee["id_version"])).status_code == 200
     assert appels == [1]
 

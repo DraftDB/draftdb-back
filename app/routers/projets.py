@@ -23,6 +23,4 @@ async def creer(
     id_utilisateur: CurrentUser,
 ) -> ProjetCree:
     """Crée un projet vide ; le créateur en devient le responsable (RG-04) et le concepteur."""
-    projet = await creer_projet(depots, id_utilisateur, requete.nom, requete.description)
-    await depots.commit()
-    return projet
+    return await creer_projet(depots, id_utilisateur, requete.nom, requete.description)

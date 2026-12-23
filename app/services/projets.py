@@ -35,8 +35,8 @@ async def creer_projet(depots: Depots, id_utilisateur: UUID, nom: str, descripti
     """Crée un projet vide dont l'utilisateur est le responsable et le concepteur.
 
     Trois écritures forment un bloc indivisible : le projet, la participation du créateur
-    et l'événement du journal (P4). Cette fonction n'appelle pas commit() : c'est la route
-    qui valide la transaction, une seule fois, à la fin (dossier, § 5.1.1).
+    et l'événement du journal (P4). Cette fonction n'appelle pas commit() : la transaction
+    est validée une seule fois, à la fin de la requête, par `get_session_async` (dossier, § 5.1.1).
 
     Le projet est « generic » (RG-11, P5) avec un numéro de séquence à 0 : ces valeurs sont les
     défauts de la table projet. Aucune ligne n'est écrite dans element_schema (RG-08) : un schéma

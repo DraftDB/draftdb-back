@@ -71,9 +71,7 @@ async def creer(
     projet: GetProjetVersionnable,
 ) -> VersionCreee:
     """Fige l'état courant du schéma sous un nom, au statut brouillon. La réponse ne contient pas l'instantané."""
-    version = await creer_version(depots, projet, id_utilisateur, requete)
-    await depots.commit()  # un seul commit, ici (dossier, § 5.1.1) : jamais dans le service
-    return version
+    return await creer_version(depots, projet, id_utilisateur, requete)
 
 
 @router.get(
@@ -118,6 +116,4 @@ async def consulter(
     La lecture et l'inscription au journal forment une seule transaction. Le schéma courant, les versions et le
     journal des opérations ne sont jamais modifiés.
     """
-    version = await consulter_version(depots, projet.id_projet, id_version, id_utilisateur)
-    await depots.commit()  # un seul commit, ici (dossier, § 5.1.1) : jamais dans le service
-    return version
+    return await consulter_version(depots, projet.id_projet, id_version, id_utilisateur)

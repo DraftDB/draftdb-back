@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.pool import NullPool
 
-from app.database import creer_engine_async, get_session_async
+from app.database import construire_engine_async, get_session_async, transaction_de_requete
 from app.main import app
 
 
@@ -27,7 +27,7 @@ class FakeSession:
 
 @pytest_asyncio.fixture
 async def engine_async() -> AsyncIterator[AsyncEngine]:
-    engine = creer_engine_async(poolclass=NullPool)
+    engine = construire_engine_async(poolclass=NullPool)
     try:
         yield engine
     finally:
@@ -72,10 +72,28 @@ async def client() -> AsyncIterator[httpx.AsyncClient]:
         yield http
 
 
+def session_de_la_requete(session_du_test: AsyncSession):
+    """Remplace `get_session_async` : une session par requête, comme en production, avec la même fin de requête
+    (validée si la route réussit, annulée si elle échoue : `transaction_de_requete`).
+
+    Cette session partage la connexion et la transaction externe du test (`db_session`), dans son propre SAVEPOINT : la
+    route voit ce que le test a préparé, et son rollback n'annule que ce qu'elle a écrit (les données préparées par le
+    test restent). Rien n'est validé pour de bon : la transaction externe est annulée à la fin du test."""
+
+    async def dependance() -> AsyncIterator[AsyncSession]:
+        async with AsyncSession(
+            bind=session_du_test.bind, join_transaction_mode="create_savepoint", expire_on_commit=False
+        ) as session:
+            async with transaction_de_requete(session):
+                yield session
+
+    return dependance
+
+
 @pytest_asyncio.fixture
 async def client_db(db_session) -> AsyncIterator[httpx.AsyncClient]:
-    """Client HTTP de l'application dont la session est `db_session` : les dépôts la reçoivent."""
-    app.dependency_overrides[get_session_async] = lambda: db_session
+    """Client HTTP de l'application dont la session est une session de la transaction de `db_session`."""
+    app.dependency_overrides[get_session_async] = session_de_la_requete(db_session)
     async for http in _client_http():
         yield http
 

@@ -187,7 +187,6 @@ async def importer_diagramme(
             id_utilisateur,
             id_projet,
         )
-        await depots.commit()  # exception historique : l'import valide lui-même sa transaction
     except (ContrainteViolee, ValeurRefusee) as erreur:  # valeur refusée par PostgreSQL (NUL) ou contrainte violée
         await refuser_ecriture(
             depots,
