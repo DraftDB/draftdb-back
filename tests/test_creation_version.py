@@ -16,7 +16,7 @@ from app.config import API_PREFIX
 from app.database import get_db
 from app.routers import ouverture, tables, versions
 from app.schemas.versions import VersionCreation
-from tests.conftest import en_tete, i
+from tests.conftest import en_tete, i, session_de_la_requete
 
 integration = pytest.mark.integration
 
@@ -28,7 +28,7 @@ def client_v(db_session):
     for module in (versions, tables, ouverture):
         api.include_router(module.router)
     application.include_router(api)
-    application.dependency_overrides[get_db] = lambda: db_session
+    application.dependency_overrides[get_db] = session_de_la_requete(db_session)
     return TestClient(application)
 
 
@@ -222,11 +222,11 @@ def test_aucune_ecriture_sur_projet_operation_element_schema(client_v, monde, db
 @integration
 def test_atomicite_si_le_journal_echoue(client_v, monde, db_session, monkeypatch):
     """La version est écrite AVANT l'événement : si l'événement échoue, la version est annulée aussi."""
-    from app.services import versions as svc
+    from app.repositories import historique
 
     # Événement que PostgreSQL refuse (nature de 41 caractères pour un VARCHAR(40)) : vraie DataError de la base.
-    reel = svc.EvenementJournal
-    monkeypatch.setattr(svc, "EvenementJournal", lambda **k: reel(**{**k, "nature": "X" * 41}))
+    reel = historique.EvenementJournal
+    monkeypatch.setattr(historique, "EvenementJournal", lambda **k: reel(**{**k, "nature": "X" * 41}))
     assert _poster(client_v, monde).status_code == 422
     assert _ecrit(db_session, monde["projet"])[:2] == (0, 0)
 

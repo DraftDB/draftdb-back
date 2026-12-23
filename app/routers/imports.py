@@ -2,7 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
-from app.database import DBSession
+from app.repositories import DepotsRequete
 from app.schemas.imports import ImportRequest, ImportResponse
 from app.security import CurrentUser
 from app.services.importer import importer_diagramme
@@ -26,7 +26,7 @@ router = APIRouter(tags=["Import de dump"])
 def importer_dump(
     id_projet: UUID,
     requete: ImportRequest,
-    db: DBSession,
+    depots: DepotsRequete,
     id_utilisateur: CurrentUser,
 ) -> ImportResponse:
     """Enregistre le diagramme tiré d'un dump, réservé au responsable du projet. Le dump lui-même n'est jamais reçu.
@@ -35,4 +35,4 @@ def importer_dump(
     sont conservés (RG-24). Remplacer un schéma non vide demande confirme_remplacement (409 sinon). L'import ne crée
     pas de version.
     """
-    return importer_diagramme(db, id_projet, id_utilisateur, requete)
+    return importer_diagramme(depots, id_projet, id_utilisateur, requete)

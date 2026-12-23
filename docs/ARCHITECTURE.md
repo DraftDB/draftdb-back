@@ -51,17 +51,32 @@ app/
     versions.py          POST et GET /api/projets/{id_projet}/versions, GET …/versions/{id_version}
                          + les dépendances projet_versionnable (responsable) et projet_consultable (participant)
 
-  services/              couche 2 : logique métier et accès à la base (modèles ORM)
+  services/              couche 2 : logique métier. Aucune requête, aucune session : ils appellent les dépôts
     acces.py             charger_projet, exiger_participant, exiger_responsable, exiger_concepteur
     projets.py           creer_projet
-    ecritures.py         inscrire_operation (RG-16), refuser_ecriture et refuser_valeur_rejetee (422 + rollback)
+    ecritures.py         refuser_ecriture et refuser_valeur_rejetee (422 + rollback)
     importer.py          construire_lignes, ligne_colonne, annexes_depuis, importer_diagramme
-    lecture.py           reconstituer_diagramme, relations_visibles (seule définition d'une relation visible, RG-15)
-    tables.py            ajouter_table (ajout ou restauration), supprimer_table, _liens_de_la_table (liens d'une
+    lecture.py           reconstituer_diagramme : met en forme (P1) ce que les dépôts ont lu
+    tables.py            ajouter_table (ajout ou restauration), supprimer_table, liens_de_la_table (liens d'une
                          table, ou d'une de ses colonnes : 409 de CU 2.2 et 2.3) (+ vérifications privées)
     modification_table.py  modifier_table (CU 2.2) : six changements, un par requête, état avant et après
     relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles), supprimer_relation (+ _relation_visible)
     versions.py          creer_version (CU 3.1), lister_versions et consulter_version (CU 3.2)
+
+  repositories/          couche 3 : persistance. Seule couche qui écrit du SQL (SQLAlchemy, modèles ORM)
+    depots.py            Depots (tous les dépôts d'une requête, sur la même session ; rollback())
+                         et get_depots / DepotsRequete (l'injection FastAPI)
+    base.py              Repository (garde la session), toutes_les_colonnes
+    erreurs.py           ValeurRefusee, ContrainteViolee, ErreurBase : les erreurs de la base, vues des services
+    utilisateurs.py      UtilisateurRepository : l'utilisateur existe-t-il (identification)
+    projets.py           ProjetRepository : projet (lecture, verrou FOR UPDATE, création), participations et rôles
+    historique.py        HistoriqueRepository : opérations numérotées (RG-16) et journal d'activité
+    schema.py            SchemaRepository : tables et index (lecture du schéma, contrôles, ajout, restauration,
+                         suppression logique), et LignesSchema
+    colonnes.py          ColonneRepository : colonnes d'une table (CU 2.2)
+    relations.py         RelationRepository : relations visibles (RG-15), contrôles de RG-13, ajout, suppression
+    versions.py          VersionRepository : versions du schéma
+    imports.py           ImportRepository : imports de dump (RG-24)
 
   modeles/               modèles ORM SQLAlchemy des 19 tables : ils décrivent db/01_schema.sql, sans le créer
     base.py              Base (DeclarativeBase) : dates en TIMESTAMPTZ, dictionnaires en JSONB
@@ -101,29 +116,43 @@ Pour ajouter une fonctionnalité : créer un fichier dans `app/routers/` (avec l
 
 ```mermaid
 flowchart TD
-    R["routers/<br/>HTTP : paramètres, codes de retour, commit"] --> S["services/<br/>règles métier, SQL"]
+    R["routers/<br/>HTTP : paramètres, codes de retour"] --> S["services/<br/>règles métier"]
     R --> D["schemas/<br/>validation Pydantic"]
     S --> D
-    S --> DB[("PostgreSQL")]
+    S --> P["repositories/<br/>persistance : requêtes SQL"]
+    P --> DB[("PostgreSQL")]
 ```
 
 | Couche | Elle fait | Elle ne fait **pas** |
 |---|---|---|
-| **Route** (`routers/`) | Déclare l'URL, les paramètres et les codes de retour (Swagger), injecte les dépendances (session, utilisateur), appelle **un** service, appelle `db.commit()` une fois si elle écrit | Pas de SQL, pas de règle métier |
-| **Service** (`services/`) | Applique les règles du dossier, lit et écrit par les modèles ORM (`app/modeles/`), lève `HTTPException` pour les refus | N'appelle pas `commit()` (sauf l'import, plus ancien, voir § 4), ne connaît pas l'objet requête HTTP |
+| **Route** (`routers/`) | Déclare l'URL, les paramètres et les codes de retour (Swagger), injecte les dépendances (dépôts, utilisateur), appelle **un** service. Elle ne valide rien : la transaction est validée à la fin de la requête (`get_db`) | Pas de SQL, pas de règle métier |
+| **Service** (`services/`) | Applique les règles du dossier, appelle les dépôts, lève `HTTPException` pour les refus | Aucune requête, aucune session, aucun import de SQLAlchemy ni des modèles ORM (`tests/test_architecture.py`). N'appelle jamais `commit()` (voir § 4), ne connaît pas l'objet requête HTTP |
+| **Dépôt** (`repositories/`) | Écrit les requêtes (`select()`, `insert()`…) avec les modèles ORM, renvoie des valeurs simples (dictionnaires, listes, nombres, booléens) | Aucune règle métier, aucune `HTTPException` : il ne décide pas, il lit et écrit |
 | **Schéma** (`schemas/`) | Décrit et valide les objets échangés (types, tailles, règles internes d'un objet) | Aucun accès à la base |
 
 Règles de dépendance : un service peut en appeler un autre (par exemple `tables.py` réutilise
-`importer.construire_lignes` et `lecture.reconstituer_diagramme`), jamais l'inverse avec une route.
+`importer.construire_lignes` et `lecture.reconstituer_diagramme`), jamais l'inverse avec une route. Seuls les dépôts
+parlent à la base : changer la façon de dialoguer avec elle (pilote, requêtes) ne touche pas le code métier.
+
+**Les dépôts et leur injection.** Une requête = une session = une transaction. `get_depots` (`app/repositories/depots.py`)
+bâtit un objet `Depots` sur la session de la requête (`get_db`) ; la route le reçoit par `DepotsRequete` et le passe au
+service : `depots.projets`, `depots.schema`, `depots.colonnes`, `depots.relations`, `depots.historique`,
+`depots.versions`, `depots.imports`, `depots.utilisateurs`. `Depots` expose aussi `rollback()` (un service qui refuse une valeur annule
+tout avant de répondre 422), pour que ni la route ni le service ne manipulent la session. Dans les tests, remplacer
+`get_db` suffit : les dépôts suivent. Les dépôts ne font jamais de `commit()`.
 
 Accès à la base : **SQLAlchemy 2 + psycopg 3, avec les modèles ORM** (`app/modeles/`, DRAFTDB-130 ; le dossier, § 5,
 laisse ce choix ouvert « sans refonte »). Une classe par table (`Version`, `EvenementJournal`…) ; requêtes avec
 `select()`, écritures avec `db.add()` puis `db.flush()`, ou `insert()`, `update()` et `delete()` exécutés par
-`db.execute()`. Tous les services sont écrits ainsi ; le seul `text()` restant est le `SELECT 1` de `/api/health`, qui
-ne lit aucune table. Les valeurs sont toujours passées en paramètres : aucun SQL n'est assemblé à partir de valeurs.
+`db.execute()` : **dans les dépôts seulement**. Le seul `text()` restant est le `SELECT 1` de `/api/health`, qui ne lit
+aucune table (la route le fait elle-même). Les valeurs sont toujours passées en paramètres : aucun SQL n'est assemblé
+à partir de valeurs.
 
-Décisions de l'équipe : tout nouveau service s'écrit avec l'ORM ; les relations entre modèles (`relationship()`) ne
-s'ajoutent que quand un service en a besoin (il n'y en a aucune aujourd'hui).
+Les services interceptent les erreurs de la base sous les noms de `app/repositories/erreurs.py` (`ValeurRefusee`,
+`ContrainteViolee`, `ErreurBase`), qui sont les erreurs de SQLAlchemy : ils n'importent pas SQLAlchemy.
+
+Décisions de l'équipe : tout nouveau service s'écrit avec l'ORM, dans un dépôt ; les relations entre modèles
+(`relationship()`) ne s'ajoutent que quand un dépôt en a besoin (il n'y en a aucune aujourd'hui).
 
 Les modèles **décrivent** les tables de `db/01_schema.sql`, qui reste la source de vérité : l'API ne crée jamais les
 tables (ni `create_all()`, ni Alembic), et les `CHECK` et `UNIQUE` ne sont écrits que dans le SQL.
@@ -132,14 +161,15 @@ défaut, clé primaire, clés étrangères avec `ON DELETE`) : modifier `01_sche
 
 Trois règles d'écriture avec l'ORM :
 
-- `db.add()` n'envoie l'`INSERT` qu'au `flush()` (ou au `commit()`) : un service appelle donc `db.flush()` **dans son
-  `try`**, pour qu'un refus de la base (`IntegrityError`, `DataError`) soit intercepté là et donne un 422 avec rollback.
+- `db.add()` n'envoie l'`INSERT` qu'au `flush()` (ou au `commit()`) : un dépôt appelle donc `flush()` dans la méthode
+  d'écriture, que le service appelle **dans son `try`**, pour qu'un refus de la base (`ContrainteViolee`,
+  `ValeurRefusee`) soit intercepté là et donne un 422 avec rollback.
   `db.execute(insert(…))`, `update(…)` et `delete(…)` partent tout de suite.
 - Écritures groupées (import, ajout d'une table, `db.execute(insert(Modele), lignes)`) : avec
   `.execution_options(render_nulls=True)`, une valeur `None` est écrite NULL ; sans elle, l'ORM omettrait la colonne
   (la base appliquerait son défaut) et découperait l'envoi en plusieurs lots.
-- Les lectures renvoient des valeurs (colonnes choisies, `.mappings()`) plutôt que des objets quand le service n'en a
-  pas besoin : pas de grosse colonne JSONB lue pour rien, et pas d'objet périmé dans la session après un `update()`.
+- Les lectures renvoient des valeurs (colonnes choisies, `.mappings()` puis `dict`) plutôt que des objets quand le service
+  n'en a pas besoin : pas de grosse colonne JSONB lue pour rien, et pas d'objet périmé dans la session après un `update()`.
 
 ---
 
@@ -164,34 +194,36 @@ et passeront en asynchrone dans une étape suivante.
 
 ### Une transaction par requête d'écriture
 
-`get_db` fournit une session par requête et **ne commite jamais** (`app/database.py`). Une route qui écrit regroupe
-toutes ses écritures dans la même transaction et appelle `db.commit()` **une seule fois, à la fin** :
+`get_db` (`app/database.py`) fournit **une session par requête** et gère la fin de la transaction : elle est **validée
+une seule fois, juste après la route** si celle-ci réussit, et **annulée** si elle s'arrête sur une erreur (y compris un
+refus : 403, 404, 409, 422). Ni les routes ni les services n'appellent `commit()` :
 
 ```python
-projet = creer_projet(db, id_utilisateur, requete.nom, requete.description)   # 3 INSERT, pas de commit
-db.commit()                                                                   # tout ou rien
-return projet
+projet = creer_projet(depots, id_utilisateur, requete.nom, requete.description)   # 3 INSERT, pas de commit
+return projet                                                                      # get_db valide : tout ou rien
 ```
 
-Si une écriture échoue, ou si la route s'arrête sur une erreur, la session est fermée sans commit : **tout est annulé**
-(rollback). Il n'existe donc pas de projet à moitié créé ni de table à moitié ajoutée.
+Il n'existe donc pas de projet à moitié créé ni de table à moitié ajoutée. La dépendance est déclarée avec
+`scope="function"` (`DBSession`) : la validation a lieu **avant** l'envoi de la réponse. Avec la portée par défaut, le
+client recevrait le 201 avant que la base ait validé, et un échec du `commit` lui resterait invisible.
 
 Une valeur que PostgreSQL refuse (par exemple un caractère NUL dans un texte) est interceptée (`DataError`), la
 transaction est annulée explicitement, et la réponse est un **422**, jamais un 500. Les services passent par
 `refuser_ecriture` ou `refuser_valeur_rejetee` (`services/ecritures.py`) : message « <Objet> refusé(e) : <cause>. ».
 
-> **Exception historique :** `importer_diagramme` (`services/importer.py`) appelle `db.commit()` lui-même. Les autres
-> services laissent la route le faire.
+> **Écart avec le dossier (§ 5.1.1)** : le dossier fait appeler le `commit()` par la route, une fois, à la fin. Il est
+> maintenant fait par la dépendance de session, à la même place (une fois, à la fin, tout ou rien) : seule la ligne
+> `commit()` a changé de couche. L'import, qui validait lui-même sa transaction, ne le fait plus.
 
 ### Verrou du projet et numéro de séquence (RG-16)
 
 Chaque modification du schéma est une **opération** numérotée par projet. Pour que deux requêtes simultanées ne
 reçoivent jamais le même numéro :
 
-1. `charger_projet(db, id_projet, verrouiller=True)` fait `SELECT … FOR UPDATE` sur la ligne du projet ;
+1. `charger_projet(depots, id_projet, verrouiller=True)` fait `SELECT … FOR UPDATE` sur la ligne du projet ;
 2. le service calcule `numero_sequence = projet["numero_sequence"] + 1` ;
 3. il écrit ce numéro **à la fois** dans `operation` et dans `projet.numero_sequence`, par
-   `inscrire_operation` (`services/ecritures.py`). Un état absent (`donnees_avant` d'un ajout, `donnees_apres` d'une
+   `depots.historique.inscrire_operation` (`repositories/historique.py`). Un état absent (`donnees_avant` d'un ajout, `donnees_apres` d'une
    suppression) est enregistré à NULL.
 
 La base ajoute une garantie : `UNIQUE (id_projet, numero_sequence)` sur `operation`. Le verrou dure jusqu'à la fin de
@@ -333,13 +365,17 @@ sequenceDiagram
     participant F as Front
     participant R as route POST /api/projets
     participant S as services/projets.py
+    participant P as repositories/
     participant DB as PostgreSQL
     F->>R: {nom, description} + X-User-Id
     R->>R: get_current_user (401) puis validation Pydantic (422)
-    R->>S: creer_projet(db, utilisateur, nom, description)
-    S->>DB: INSERT projet (generic, séquence 0)
-    S->>DB: INSERT participation (concepteur)
-    S->>DB: INSERT evenement_journal (CREATION_PROJET)
+    R->>S: creer_projet(depots, utilisateur, nom, description)
+    S->>P: projets.creer (generic, séquence 0)
+    P->>DB: INSERT projet
+    S->>P: projets.ajouter_participation (concepteur)
+    P->>DB: INSERT participation
+    S->>P: historique.inscrire_evenement (CREATION_PROJET)
+    P->>DB: INSERT evenement_journal
     S-->>R: le projet créé
     R->>DB: COMMIT (une seule fois)
     R-->>F: 201 {id_projet, nom, description, type_base, numero_sequence}
@@ -528,13 +564,13 @@ et concepteur, relecteur, étranger ; plus un projet), `en_tete(id)` (en-tête `
 
 ### Pièges connus
 
-- La route et la fixture **partagent la même session** : un `rollback()` provoqué par la route annule aussi les données
-  de préparation. Pour vérifier qu'un échec n'a rien écrit, **filtrer sur les identifiants du test** plutôt que comparer
-  des totaux avant et après.
+- La requête a **sa propre session** (comme en production), dans un SAVEPOINT de la transaction du test : elle voit les
+  données préparées par la fixture, et son `rollback()` n'annule que ce qu'elle a écrit. Pour compter les validations,
+  patcher `Session.commit` sur la classe, pas sur `db_session`.
 - Les tests ne doivent pas dépendre du contenu de la base (seed, essais manuels) : tout filtre porte sur le projet ou
   les identifiants du test.
 - Chaque test d'une règle « rien n'est écrit en cas d'erreur » doit pouvoir **échouer** : vérifier en cassant volontairement
-  le code (par exemple un `commit()` en trop au milieu des écritures).
+  le code (par exemple un `commit()` en trop au milieu des écritures, qui validerait une écriture que la suite annule).
 
 ### Tests de bout en bout (`e2e/`)
 
@@ -574,7 +610,7 @@ Troisième niveau, au-dessus des deux familles précédentes : l'API est testée
 - Domaine et commentaires **en français** (`projet`, `table`, `colonne`, `participation`), avec la référence de la règle
   appliquée : `RG-10`, `P3`, `EX-05`…
 - Valeurs SQL toujours en **paramètres nommés**.
-- Une écriture = une transaction, un seul `commit()` dans la route.
+- Une écriture = une transaction, validée une seule fois par `get_db` ; ni route ni service n'appelle `commit()`.
 - Une route documente ses codes de retour (`responses={…}`) pour que Swagger soit complet.
 - Pas de refactor hors ticket ; un refactor important se fait dans un commit à part, préfixé `[REFACTOR]`.
 - Toute nouvelle route met à jour [`CONTRAT_API.md`](CONTRAT_API.md) et [`API.md`](API.md).

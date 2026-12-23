@@ -1,23 +1,20 @@
 """Ajout (CU 2.4, DRAFTDB-17) et suppression (suite du CU 2.4) d'une relation, c'est-à-dire d'une clé étrangère entre
 deux colonnes.
 
-Requêtes écrites avec les modèles ORM de app/modeles (DRAFTDB-130) : select(), delete() et la session, sans text().
+Les lectures et écritures passent par les dépôts (app/repositories) : ce module ne contient aucune requête.
 """
 
-from typing import NoReturn
+from typing import Any, NoReturn
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import RowMapping, delete, func, select
-from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import Session, aliased
 
-from app.modeles import Colonne, ElementSchema, Relation, TableSchema
+from app.repositories import ContrainteViolee, Depots, ErreurBase, ValeurRefusee
 from app.schemas.avertissements import avertissements_relation
 from app.schemas.chartdb import Diagramme
 from app.schemas.projets import ProjetOuvertComplet
 from app.schemas.relations import RelationAjout, RelationAjoutee, RelationSupprimee
-from app.services.ecritures import inscrire_operation, refuser_ecriture
+from app.services.ecritures import refuser_ecriture
 from app.services.importer import construire_lignes
 
 
@@ -25,7 +22,11 @@ def _refuser(detail: str) -> NoReturn:
     raise HTTPException(status_code=422, detail=detail)
 
 
-def _charger_colonnes(db: Session, id_projet: UUID, relation: RelationAjout) -> tuple[RowMapping, RowMapping]:
+def _charger_colonnes(
+    depots: Depots,
+    id_projet: UUID,
+    relation: RelationAjout,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Relit les deux colonnes dans la base, sous verrou (P2, EX-05) : type, clé primaire, unicité, nom de la table.
 
     Une table ou une colonne est « introuvable » si elle est inconnue, d'un autre projet ou supprimée logiquement
@@ -39,51 +40,9 @@ def _charger_colonnes(db: Session, id_projet: UUID, relation: RelationAjout) -> 
         ("cible", relation.target_table_id, relation.target_field_id),
     )
     # Identifiants des tables source et cible qui existent, appartiennent au projet et ne sont pas supprimées.
-    tables = set(
-        db.scalars(
-            select(TableSchema.id_element)
-            .join(ElementSchema, ElementSchema.id_element == TableSchema.id_element)
-            .where(
-                TableSchema.id_element.in_([relation.source_table_id, relation.target_table_id]),
-                ElementSchema.id_projet == id_projet,
-                ElementSchema.date_suppression.is_(None),
-            ),
-        ),
-    )
-    # Colonnes source et cible actives du projet, indexées par identifiant, avec ce que RG-13 demande de relire :
-    # leur table (id_table, nom_table), leur type, clé primaire et unicité, et nb_cles, le nombre de colonnes clé
-    # primaire actives de leur table (plus d'une = clé primaire composite).
-    cle, element_cle = aliased(Colonne), aliased(ElementSchema)
-    nb_cles = (  # sous-requête corrélée à la colonne lue (Colonne.id_table)
-        select(func.count())
-        .select_from(cle)
-        .join(element_cle, element_cle.id_element == cle.id_element)
-        .where(cle.id_table == Colonne.id_table, cle.cle_primaire, element_cle.date_suppression.is_(None))
-        .scalar_subquery()
-        .label("nb_cles")
-    )
-    colonnes = {
-        c["id_element"]: c
-        for c in db.execute(
-            select(
-                Colonne.id_element,
-                Colonne.id_table,
-                Colonne.nom,
-                Colonne.type_donnee,
-                Colonne.cle_primaire,
-                Colonne.est_unique,
-                TableSchema.nom.label("nom_table"),
-                nb_cles,
-            )
-            .join(ElementSchema, ElementSchema.id_element == Colonne.id_element)
-            .join(TableSchema, TableSchema.id_element == Colonne.id_table)
-            .where(
-                Colonne.id_element.in_([relation.source_field_id, relation.target_field_id]),
-                ElementSchema.id_projet == id_projet,
-                ElementSchema.date_suppression.is_(None),
-            ),
-        ).mappings()
-    }
+    tables = depots.relations.tables_actives(id_projet, [relation.source_table_id, relation.target_table_id])
+    # Colonnes source et cible actives du projet, indexées par identifiant, avec ce que RG-13 demande de relire.
+    colonnes = depots.relations.colonnes_pour_relation(id_projet, [relation.source_field_id, relation.target_field_id])
 
     for role, id_table, _ in extremites:
         if id_table not in tables:
@@ -97,7 +56,7 @@ def _charger_colonnes(db: Session, id_projet: UUID, relation: RelationAjout) -> 
     return colonnes[relation.source_field_id], colonnes[relation.target_field_id]
 
 
-def _verifier_regles(db: Session, id_projet: UUID, relation: RelationAjout, cible: RowMapping) -> None:
+def _verifier_regles(depots: Depots, id_projet: UUID, relation: RelationAjout, cible: dict[str, Any]) -> None:
     """Contrôles de la fiche CU 2.4, dans son ordre ; chaque refus est un 422 avec son message.
 
     - P3 : l'identifiant ChartDB est une clé primaire globale, il ne peut pas être réutilisé (pas de restauration).
@@ -109,7 +68,7 @@ def _verifier_regles(db: Session, id_projet: UUID, relation: RelationAjout, cibl
       rattache au projet par sa colonne source. Choix à valider : les relations masquées par la suppression logique de
       leur table comptent aussi, car elles réapparaissent si la table est restaurée (RG-09).
     """
-    if db.scalar(select(Relation.id_relation).where(Relation.id_relation == relation.id)) is not None:
+    if depots.relations.existe(relation.id):
         _refuser(f"Identifiant ChartDB déjà utilisé : {relation.id!r} (P3).")
 
     if relation.source_field_id == relation.target_field_id:
@@ -123,19 +82,12 @@ def _verifier_regles(db: Session, id_projet: UUID, relation: RelationAjout, cibl
             )
         _refuser(f"La colonne cible {cible['nom']!r} n'est ni clé primaire ni unique (RG-13).")
 
-    nom_pris = db.scalar(
-        select(Relation.id_relation)
-        .join(Colonne, Colonne.id_element == Relation.id_colonne_source)
-        .join(ElementSchema, ElementSchema.id_element == Colonne.id_element)
-        .where(ElementSchema.id_projet == id_projet, func.lower(Relation.nom) == func.lower(relation.name))
-        .limit(1),
-    )
-    if nom_pris is not None:
+    if depots.relations.nom_pris(id_projet, relation.name):
         _refuser(f"Une relation du projet porte déjà le nom {relation.name!r} (sans tenir compte de la casse, RG-10).")
 
 
 def ajouter_relation(
-    db: Session,
+    depots: Depots,
     projet: ProjetOuvertComplet,
     id_utilisateur: UUID,
     relation: RelationAjout,
@@ -144,7 +96,7 @@ def ajouter_relation(
 
     `projet` est la ligne du projet, chargée avec verrou et dont le rôle de concepteur de l'utilisateur
     a déjà été contrôlé (routers/relations.py, dépendance projet_modifiable). Les écritures forment un bloc
-    indivisible ; cette fonction n'appelle pas commit() : c'est la route qui valide la transaction, une seule fois.
+    indivisible ; cette fonction n'appelle pas commit() : `get_db` valide la transaction, une seule fois.
 
     Renvoie la relation telle qu'elle est enregistrée (P1), le numéro de séquence de l'opération et les
     avertissements non bloquants (EX-05).
@@ -160,20 +112,11 @@ def ajouter_relation(
 
     try:  # ruff: ignore[too-many-statements-in-try-clause]
         # Les contrôles lisent la base : une valeur qu'elle refuse (NUL) les fait échouer comme une écriture.
-        source, cible = _charger_colonnes(db, id_projet, relation)
-        _verifier_regles(db, id_projet, relation, cible)
+        source, cible = _charger_colonnes(depots, id_projet, relation)
+        _verifier_regles(depots, id_projet, relation, cible)
 
-        en_double = (
-            db.scalar(  # même couple de colonnes, même sens (colonnes actives : elles viennent d'être relues)
-                select(Relation.id_relation)
-                .where(
-                    Relation.id_colonne_source == relation.source_field_id,
-                    Relation.id_colonne_cible == relation.target_field_id,
-                )
-                .limit(1),
-            )
-            is not None
-        )
+        # même couple de colonnes, même sens (colonnes actives : elles viennent d'être relues)
+        en_double = depots.relations.en_double(relation.source_field_id, relation.target_field_id)
         avertissements = avertissements_relation(
             relation,
             source["type_donnee"],
@@ -184,27 +127,19 @@ def ajouter_relation(
         )
 
         # La ligne vient de construire_lignes, comme à l'import (importer.py) : mêmes valeurs enregistrées.
-        db.add(
-            Relation(
-                id_relation=ligne["id"],
-                nom=ligne["nom"],
-                cardinalite_source=ligne["cardinalite_source"],
-                cardinalite_cible=ligne["cardinalite_cible"],
-                id_colonne_source=ligne["id_colonne_source"],
-                id_colonne_cible=ligne["id_colonne_cible"],
-            ),
-        )
-        db.flush()  # l'INSERT part ici, dans le try : un refus de la base donne le 422 avec rollback
+        depots.relations.ajouter(
+            ligne,
+        )  # l'INSERT part ici, dans le try : un refus de la base donne le 422 avec rollback
         operation = {"cible": "relation", "action": "ajout", "id_entite": relation.id, "apres": enregistree}
-        inscrire_operation(db, id_projet, id_utilisateur, numero_sequence, operation)
-    except (IntegrityError, DataError) as erreur:
+        depots.historique.inscrire_operation(id_projet, id_utilisateur, numero_sequence, operation)
+    except (ContrainteViolee, ValeurRefusee) as erreur:
         # Valeur refusée par PostgreSQL (NUL), ou contrainte violée : course improbable, le projet est verrouillé.
-        refuser_ecriture(db, erreur, "Relation refusée")
+        refuser_ecriture(depots, erreur, "Relation refusée")
 
     return RelationAjoutee(relation=enregistree, numero_sequence=numero_sequence, avertissements=avertissements)
 
 
-def _relation_visible(db: Session, id_projet: UUID, id_relation: str) -> dict | None:
+def _relation_visible(depots: Depots, id_projet: UUID, id_relation: str) -> dict | None:
     """Relit la relation au format ChartDB (P1) si elle est visible dans le schéma courant du projet, sinon None.
 
     Visible : ses deux colonnes et leurs tables appartiennent au projet et ne sont pas supprimées logiquement (RG-15),
@@ -212,41 +147,7 @@ def _relation_visible(db: Session, id_projet: UUID, id_relation: str) -> dict | 
     de sa table ou de sa colonne est donc « introuvable », sans dire laquelle de ces raisons (ne rien révéler d'un
     autre projet).
     """
-    # Colonnes source (cs) et cible (cc), leurs éléments (es, ec) et les éléments de leurs tables (ets, etc_).
-    cs, cc = aliased(Colonne), aliased(Colonne)
-    es, ec, ets, etc_ = (aliased(ElementSchema) for _ in range(4))
-    ligne = (
-        db
-        .execute(
-            select(
-                Relation.id_relation,
-                Relation.nom,
-                Relation.cardinalite_source,
-                Relation.cardinalite_cible,
-                Relation.id_colonne_source,
-                Relation.id_colonne_cible,
-                cs.id_table.label("id_table_source"),
-                cc.id_table.label("id_table_cible"),
-            )
-            .join(cs, cs.id_element == Relation.id_colonne_source)
-            .join(cc, cc.id_element == Relation.id_colonne_cible)
-            .join(es, es.id_element == cs.id_element)
-            .join(ec, ec.id_element == cc.id_element)
-            .join(ets, ets.id_element == cs.id_table)
-            .join(etc_, etc_.id_element == cc.id_table)
-            .where(
-                Relation.id_relation == id_relation,
-                es.id_projet == id_projet,
-                ec.id_projet == id_projet,
-                es.date_suppression.is_(None),
-                ec.date_suppression.is_(None),
-                ets.date_suppression.is_(None),
-                etc_.date_suppression.is_(None),
-            ),
-        )
-        .mappings()
-        .first()
-    )
+    ligne = depots.relations.visible(id_projet, id_relation)
     if ligne is None:
         return None
     # Mêmes champs, dans le même ordre, que la relation enregistrée à l'ajout (donnees_apres) : l'historique se compare.
@@ -263,7 +164,7 @@ def _relation_visible(db: Session, id_projet: UUID, id_relation: str) -> dict | 
 
 
 def supprimer_relation(
-    db: Session,
+    depots: Depots,
     projet: ProjetOuvertComplet,
     id_utilisateur: UUID,
     id_relation: str,
@@ -279,13 +180,13 @@ def supprimer_relation(
     (`donnees_avant`, P4 : l'historique est conservé). Le nom redevient libre (RG-10) et l'identifiant aussi : annuler
     la suppression dans l'éditeur renvoie la même relation par POST …/relations.
 
-    Les écritures forment un bloc indivisible ; cette fonction n'appelle pas commit() : c'est la route qui valide.
+    Les écritures forment un bloc indivisible ; cette fonction n'appelle pas commit() : `get_db` valide.
     """
     id_projet = projet.id_projet
 
     # RG-29 (prise de main, CU 2.6) : le contrôle « aucun autre concepteur ne détient la main » viendra ici.
 
-    avant = _relation_visible(db, id_projet, id_relation)
+    avant = _relation_visible(depots, id_projet, id_relation)
     if avant is None:
         # Motif métier explicite : le front le distingue du 404 par défaut de FastAPI (« Not Found », route absente).
         raise HTTPException(status_code=404, detail="Relation introuvable dans ce projet.")
@@ -293,11 +194,11 @@ def supprimer_relation(
     numero_sequence = projet.numero_sequence + 1  # le projet est verrouillé : personne d'autre ne le prend (RG-16)
 
     try:
-        db.execute(delete(Relation).where(Relation.id_relation == id_relation))  # part tout de suite
+        depots.relations.supprimer(id_relation)  # part tout de suite
         operation = {"cible": "relation", "action": "suppression", "id_entite": id_relation, "avant": avant}
-        inscrire_operation(db, id_projet, id_utilisateur, numero_sequence, operation)
-    except SQLAlchemyError:  # échec technique : tout est annulé, la relation reste en place
-        db.rollback()
+        depots.historique.inscrire_operation(id_projet, id_utilisateur, numero_sequence, operation)
+    except ErreurBase:  # échec technique : tout est annulé, la relation reste en place
+        depots.rollback()
         raise
 
     return RelationSupprimee(id_relation=id_relation, numero_sequence=numero_sequence)

@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.exc import DataError
+from sqlalchemy.orm import Session
 
 from tests.conftest import en_tete, i
 
@@ -211,8 +212,8 @@ def test_consultation_n_ecrit_que_dans_le_journal(client_db, monde, db_session):
 def test_consultation_un_seul_commit(client_db, monde, db_session, monkeypatch):
     nommee = _version_nommee(client_db, monde)
     appels = []
-    reel = db_session.commit
-    monkeypatch.setattr(db_session, "commit", lambda: (appels.append(1), reel())[1])
+    reel = Session.commit  # la requête a sa propre session (get_db) : on compte sur la classe
+    monkeypatch.setattr(Session, "commit", lambda self: (appels.append(1), reel(self))[1])
     assert _get(client_db, monde, nommee["id_version"]).status_code == 200
     assert appels == [1]
 
@@ -281,12 +282,12 @@ def test_422_identifiant_invalide(client_db, monde, db_session, chemin):
 @integration
 def test_rollback_si_le_journal_echoue(client_db, monde, db_session, monkeypatch):
     """Si l'inscription au journal échoue, rien n'est validé : la consultation n'est pas tracée."""
-    from app.services import versions as svc
+    from app.repositories import historique
 
     id_version = _version_auto(db_session, monde)
     # Événement que PostgreSQL refuse (nature de 41 caractères pour un VARCHAR(40)) : vraie DataError de la base.
-    reel = svc.EvenementJournal
-    monkeypatch.setattr(svc, "EvenementJournal", lambda **k: reel(**{**k, "nature": "X" * 41}))
+    reel = historique.EvenementJournal
+    monkeypatch.setattr(historique, "EvenementJournal", lambda **k: reel(**{**k, "nature": "X" * 41}))
     with pytest.raises(DataError):
         _get(client_db, monde, id_version)
     assert _consultations(db_session, monde["projet"]) == 0

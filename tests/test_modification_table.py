@@ -5,6 +5,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
 from app.schemas.modification_table import ModificationTable
 from tests.conftest import en_tete, i
@@ -40,7 +41,7 @@ def table_commande() -> dict:
 
 
 def _ajouter(client, monde, table, projet=None):
-    """Ajoute une table par la route de CU 2.1 (prépare le test). Cette route commite : les données de départ sont donc validées dans la transaction du test."""
+    """Ajoute une table par la route de CU 2.1 (prépare le test). Les données de départ sont validées à la fin de la requête, dans la transaction du test."""
     r = client.post(f"/api/projets/{projet or monde['projet']}/tables", json=table, headers=en_tete(monde["responsable"]))
     assert r.status_code == 201, r.text
 
@@ -575,13 +576,12 @@ def test_nul_dans_l_identifiant_de_colonne_donne_422(base, monde):
 def test_atomicite_valeur_refusee_pendant_l_ecriture_de_l_operation(base, monde, db_session, monkeypatch):
     """Les écritures du changement sont déjà faites quand l'opération échoue : tout est annulé, avec un 422."""
     from sqlalchemy.exc import DataError
-    from app.services import ecritures
-    from app.services import modification_table as svc
+    from app.repositories import historique
 
     def casse(*a, **k):
         raise DataError("INSERT", {}, Exception("boom"))
     # L'écriture de l'opération échoue, après le renommage déjà exécuté.
-    monkeypatch.setattr(ecritures, "insert", casse)  # écriture de l'opération (RG-16)
+    monkeypatch.setattr(historique, "insert", casse)  # écriture de l'opération (RG-16)
     assert _client(base, monde, {"nature": "renommer_table", "name": "clients"}).status_code == 422
     # On retire le faux pour pouvoir relire la base.
     monkeypatch.undo()
@@ -593,12 +593,11 @@ def test_atomicite_valeur_refusee_pendant_l_ecriture_de_l_operation(base, monde,
 def test_atomicite_erreur_technique_annule_tout_et_remonte(base, monde, db_session, monkeypatch):
     """Une erreur technique pendant l'écriture de l'opération annule la suppression déjà faite (rollback complet) et remonte (500)."""
     from sqlalchemy.exc import SQLAlchemyError
-    from app.services import ecritures
-    from app.services import modification_table as svc
+    from app.repositories import historique
 
     def casse(*a, **k):
         raise SQLAlchemyError("boom")
-    monkeypatch.setattr(ecritures, "insert", casse)  # écriture de l'opération (RG-16)
+    monkeypatch.setattr(historique, "insert", casse)  # écriture de l'opération (RG-16)
     # L'erreur n'est pas convertie en 422 : elle remonte (500).
     with pytest.raises(SQLAlchemyError):
         _client(base, monde, {"nature": "supprimer_colonne", "id_colonne": i("c_email")})
@@ -618,13 +617,13 @@ def test_une_erreur_de_controle_n_ecrit_rien_et_ne_consomme_pas_de_numero(base, 
 
 
 def test_un_seul_commit_par_requete(base, monde, db_session, monkeypatch):
-    """La route appelle commit() une seule fois, à la fin."""
+    """La requête valide la transaction une seule fois, à la fin (`get_db`)."""
     # On compte les appels à commit().
     appels = []
-    reel = db_session.commit
-    monkeypatch.setattr(db_session, "commit", lambda: (appels.append(1), reel())[1])
+    reel = Session.commit  # la requête a sa propre session (get_db) : on compte sur la classe
+    monkeypatch.setattr(Session, "commit", lambda self: (appels.append(1), reel(self))[1])
     assert _client(base, monde, {"nature": "renommer_table", "name": "clients"}).status_code == 200
-    # Un seul, à la fin de la route.
+    # Un seul, à la fin de la requête.
     assert len(appels) == 1
 
 

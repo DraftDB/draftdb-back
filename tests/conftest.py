@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
-from app.database import construire_engine_async, get_db, get_engine, get_session_async
+from app.database import construire_engine_async, get_db, get_engine, get_session_async, transaction_de_requete
 from app.main import app
 
 
@@ -53,9 +53,25 @@ def db_session():
     connexion.close()
 
 
+def session_de_la_requete(session_du_test: Session):
+    """Remplace `get_db` : une session par requête, comme en production, avec la même fin de requête (validée si la
+    route réussit, annulée si elle échoue : `transaction_de_requete`).
+
+    Cette session partage la connexion et la transaction externe du test (`db_session`), dans son propre SAVEPOINT : la
+    route voit ce que le test a préparé, et son rollback n'annule que ce qu'elle a écrit (les données préparées par le
+    test restent). Rien n'est validé pour de bon : la transaction externe est annulée à la fin du test."""
+
+    def dependance():
+        with Session(bind=session_du_test.get_bind(), join_transaction_mode="create_savepoint") as session:
+            with transaction_de_requete(session):
+                yield session
+
+    return dependance
+
+
 @pytest.fixture
 def client_db(db_session):
-    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_db] = session_de_la_requete(db_session)
     yield TestClient(app)
     app.dependency_overrides.clear()
 

@@ -2,7 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
-from app.database import DBSession
+from app.repositories import DepotsRequete
 from app.schemas.projets import ProjetOuvert
 from app.security import CurrentUser
 from app.services.acces import charger_projet, exiger_participant
@@ -21,7 +21,7 @@ router = APIRouter(tags=["Projets"])
 )
 def ouvrir_projet(
     id_projet: UUID,
-    db: DBSession,
+    depots: DepotsRequete,
     id_utilisateur: CurrentUser,
 ) -> ProjetOuvert:
     """Renvoie le projet et le dernier état de son schéma, au format ChartDB (P1). Réservé aux participants (EX-08).
@@ -29,6 +29,6 @@ def ouvrir_projet(
     Les tables et colonnes supprimées (suppression logique, P4) ne sont pas renvoyées. Lecture seule : rien n'est
     écrit et le projet n'est pas verrouillé.
     """
-    projet = charger_projet(db, id_projet)
-    exiger_participant(db, projet, id_utilisateur)
+    projet = charger_projet(depots, id_projet)
+    exiger_participant(depots, projet, id_utilisateur)
     return projet

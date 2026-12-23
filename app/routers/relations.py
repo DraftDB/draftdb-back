@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Path
 
-from app.database import DBSession
+from app.repositories import DepotsRequete
 from app.routers.tables import GetProjetModifiable
 from app.schemas.relations import RelationAjout, RelationAjoutee, RelationSupprimee
 from app.security import CurrentUser
@@ -29,7 +29,7 @@ router = APIRouter(tags=["Relations"])
 def ajouter(
     projet: GetProjetModifiable,
     relation: RelationAjout,
-    db: DBSession,
+    depots: DepotsRequete,
     id_utilisateur: CurrentUser,
 ) -> RelationAjoutee:
     """Ajoute la relation (source = colonne qui porte la clé étrangère, cible = colonne référencée).
@@ -37,9 +37,7 @@ def ajouter(
     Les types incompatibles ou différents, une relation en double et une relation d'une table vers elle-même
     sont acceptés (201) avec un avertissement.
     """
-    resultat = ajouter_relation(db, projet, id_utilisateur, relation)
-    db.commit()  # un seul commit, ici (dossier, § 5.1.1) : jamais dans le service
-    return resultat
+    return ajouter_relation(depots, projet, id_utilisateur, relation)
 
 
 @router.delete(
@@ -58,10 +56,8 @@ def ajouter(
 def supprimer(
     projet: GetProjetModifiable,
     id_relation: Annotated[str, Path(min_length=1, max_length=25, description="Identifiant ChartDB de la relation")],
-    db: DBSession,
+    depots: DepotsRequete,
     id_utilisateur: CurrentUser,
 ) -> RelationSupprimee:
     """Retire la relation du schéma, en un seul appel (pas de confirmation), et inscrit l'opération de suppression."""
-    resultat = supprimer_relation(db, projet, id_utilisateur, id_relation)
-    db.commit()  # un seul commit, ici (dossier, § 5.1.1) : jamais dans le service
-    return resultat
+    return supprimer_relation(depots, projet, id_utilisateur, id_relation)
