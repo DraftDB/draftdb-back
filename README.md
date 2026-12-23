@@ -71,7 +71,7 @@ sans doute, mais elles n'ont pas été vérifiées.
 | WSL 2 (Windows seulement) | avec une distribution Ubuntu | Moteur de Docker Desktop |
 | Python | **3.13** ou plus récent (testé en 3.13 et 3.14 ; la CI utilise 3.14) | API |
 | PostgreSQL | **16** | Base de données (image `postgres:16`) |
-| FastAPI / Uvicorn | >=0.165.1 / >=0.55.0 | API et serveur |
+| FastAPI / Uvicorn | >=0.168.4 / >=0.55.0 | API et serveur |
 | SQLAlchemy / psycopg / asyncpg | >=2.1.9 / >=3.3.9 / >=0.32.0 | Accès à la base (modèles ORM) ; asyncpg est le pilote de l'accès asynchrone (en cours de déploiement) |
 | Pydantic / pydantic-settings | >=2.14.4 / >=2.16.4 | Validation et configuration |
 | pytest / httpx2 | >=9.2.0 / >=2.17.1 | Tests |

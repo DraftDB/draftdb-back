@@ -7,7 +7,7 @@ requires-python = ">=3.13"
 audit.malware-check = true
 dependencies = [
     "asyncpg>=0.32.0",
-    "fastapi[standard-no-fastapi-cloud-cli]>=0.165.1",
+    "fastapi[standard-no-fastapi-cloud-cli]>=0.168.4",
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",

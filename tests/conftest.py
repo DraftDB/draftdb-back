@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
-from app.database import creer_engine_async, get_db, get_engine, get_session_async, transaction_de_requete
+from app.database import construire_engine_async, get_db, get_engine, get_session_async, transaction_de_requete
 from app.main import app
 
 
@@ -83,7 +83,7 @@ def client_db(db_session):
 
 @pytest_asyncio.fixture
 async def engine_async() -> AsyncIterator[AsyncEngine]:
-    engine = creer_engine_async(poolclass=NullPool)
+    engine = construire_engine_async(poolclass=NullPool)
     try:
         yield engine
     finally:
