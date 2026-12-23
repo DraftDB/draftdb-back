@@ -32,8 +32,9 @@ flowchart LR
 ```text
 app/
   main.py                création de l'application FastAPI, toutes les routes sous /api
-  config.py              Settings (pydantic-settings) : connexion base, taille max d'un import
-  database.py            get_engine, get_db : une session SQLAlchemy par requête, AUCUN commit automatique
+  config.py              Settings (pydantic-settings) : connexion base (URL synchrone et asynchrone, pool), taille max d'un import
+  database.py            get_engine, get_db : une session SQLAlchemy par requête, AUCUN commit automatique ;
+                         DBEngine (engine asynchrone : dépendance de portée « lifespan »), get_session_async
   security.py            get_current_user : identification (provisoire, en-tête X-User-Id)
 
   routers/               couche 1 : reçoit la requête HTTP, délègue, renvoie la réponse
@@ -143,6 +144,23 @@ Trois règles d'écriture avec l'ORM :
 ---
 
 ## 4. Transactions et concurrence
+
+### Socle asynchrone (en cours de déploiement)
+
+L'**engine asynchrone** (SQLAlchemy + asyncpg, pool réglé par `DB_POOL_SIZE` et `DB_MAX_OVERFLOW`) est une
+**dépendance FastAPI de portée « lifespan »** (`DBEngine`, `app/database.py`) : `creer_engine_async` le crée une seule fois
+au démarrage de l'application, le `yield` le donne à toutes les requêtes, et le `finally` appelle `dispose()` à l'arrêt
+pour rendre les connexions. Il n'est stocké nulle part (ni variable globale, ni `app.state`) : une dépendance se déclare
+dans la signature de ce qui en a besoin. La dépendance `get_session_async` (`AsyncDBSession`) la reçoit et donne une
+`AsyncSession` par requête, fermée dans son `finally`, avec les mêmes règles que `get_db` : aucun commit automatique, la
+fermeture sans commit annule la transaction. `expire_on_commit=False` : les objets restent lisibles après
+`await db.commit()`.
+
+Cette portée demande FastAPI 0.168 ou plus. Dans les tests, elle n'est démarrée que si le lifespan de l'application tourne
+(`TestClient` comme gestionnaire de contexte) ; les tests de routes remplacent `get_session_async` et n'en ont pas besoin.
+
+Pour l'instant seule la route `/api/health` l'utilise ; les autres routes et les services restent synchrones (`get_db`)
+et passeront en asynchrone dans une étape suivante.
 
 ### Une transaction par requête d'écriture
 

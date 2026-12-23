@@ -59,7 +59,7 @@ des fichiers `.sql`.
 | Accès à la base | SQLAlchemy 2 + psycopg 3, **modèles ORM** (`app/modeles/`) dans tous les services |
 | Validation | Pydantic 2 (DTO dans `app/schemas/`), `pydantic-settings` pour la configuration |
 | Base de l'application | PostgreSQL 16, lancée par `docker-compose.yml` (port hôte **5433**) |
-| Tests | pytest, `httpx`/`TestClient`, vraie base PostgreSQL |
+| Tests | pytest (+ pytest-asyncio), `httpx`/`TestClient`, vraie base PostgreSQL |
 | Sprints suivants | `pycrdt-websocket` (temps réel), Argon2 (mots de passe), Docker et Jenkins (livraison) |
 
 ## Structure du dépôt
@@ -67,8 +67,8 @@ des fichiers `.sql`.
 ```text
 app/
   main.py            création de l'application, toutes les routes sous /api
-  config.py          configuration lue dans .env (connexion base, taille max d'un import)
-  database.py        get_db : une session par requête, AUCUN commit automatique
+  config.py          configuration lue dans .env (connexion base, pool, taille max d'un import)
+  database.py        get_db : une session par requête, AUCUN commit automatique ; DBEngine (engine asynchrone, asyncpg, dépendance de portée « lifespan ») + get_session_async
   security.py        get_current_user : identification (provisoire, en-tête X-User-Id)
   routers/           une route par sujet (health, imports, ouverture, projets, relations, tables, versions)
   services/          logique métier (acces, ecritures, importer, lecture, modification_table, projets, relations, tables, versions)
@@ -115,6 +115,8 @@ uv run pytest tests/test_x.py -v           # un fichier
   `en_tete(id)`, et `i("nom")` qui suffixe les identifiants ChartDB pour qu'ils soient uniques à chaque exécution.
 - **Piège** : la route et les fixtures partagent la même session. Un `rollback()` dans la route annule aussi
   les données de la fixture : ne pas comparer des totaux avant/après, filtrer sur les identifiants du test.
+- Tests asynchrones : `async def test_…` (pytest-asyncio, mode auto) avec les fixtures `db_session_async` (transaction
+  annulée à la fin) et `client_async` (`httpx.AsyncClient`, même boucle que le test, pas de `TestClient`).
 - Le `StarletteDeprecationWarning` sur `httpx` est connu et sans conséquence.
 
 **Tests de bout en bout (`e2e/`)** : `uv run task e2e:up` puis `uv run task e2e:api`, ou `uv run pytest e2e` (jamais inclus dans `uv run pytest`) ; les commandes sans `uv` ni `task` sont dans le README.

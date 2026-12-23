@@ -1,13 +1,18 @@
+from collections.abc import AsyncIterator
 from uuid import uuid4
 
+import httpx
 import pytest
+import pytest_asyncio
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
 
-from app.database import get_db, get_engine
+from app.database import construire_engine_async, get_db, get_engine, get_session_async
 from app.main import app
 
 
@@ -18,9 +23,17 @@ class FakeSession:
         return None
 
 
+class FakeSessionAsync:
+    """Session asynchrone factice : permet de tester sans base PostgreSQL."""
+
+    async def execute(self, *args, **kwargs):
+        return None
+
+
 @pytest.fixture
 def client():
     app.dependency_overrides[get_db] = lambda: FakeSession()
+    app.dependency_overrides[get_session_async] = lambda: FakeSessionAsync()
     yield TestClient(app)
     app.dependency_overrides.clear()
 
@@ -44,6 +57,55 @@ def db_session():
 def client_db(db_session):
     app.dependency_overrides[get_db] = lambda: db_session
     yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+# --- Accès asynchrone ----------------------------------------------------------------------------------------------
+# Une connexion asyncpg est liée à la boucle d'événements qui l'a ouverte, et pytest-asyncio donne à chaque test sa
+# propre boucle : l'engine est donc créé par test, sans pool (NullPool), au lieu d'être partagé.
+
+
+@pytest_asyncio.fixture
+async def engine_async() -> AsyncIterator[AsyncEngine]:
+    engine = construire_engine_async(poolclass=NullPool)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def db_session_async(engine_async) -> AsyncIterator[AsyncSession]:
+    """Vraie session PostgreSQL asynchrone, dans une transaction annulée à la fin du test (rien ne reste en base).
+
+    Même principe que `db_session` : la session rejoint une transaction externe avec un point de sauvegarde, donc
+    un `commit()` de la route ne valide rien pour de bon.
+    """
+    try:
+        connexion = await engine_async.connect()
+    except (OSError, SQLAlchemyError, ValidationError):
+        pytest.skip("Base PostgreSQL indisponible : lancer docker compose up -d et créer le .env")
+    transaction = await connexion.begin()
+    session = AsyncSession(bind=connexion, join_transaction_mode="create_savepoint", expire_on_commit=False)
+    try:
+        yield session
+    finally:
+        await session.close()
+        await transaction.rollback()
+        await connexion.close()
+
+
+@pytest_asyncio.fixture
+async def client_async(db_session_async) -> AsyncIterator[httpx.AsyncClient]:
+    """Client HTTP asynchrone de l'application, dont la session est `db_session_async`.
+
+    `httpx.AsyncClient` appelle l'application dans la boucle du test (contrairement à `TestClient`, qui lance la
+    sienne) : la session asynchrone du test et celle de la route restent dans la même boucle.
+    """
+    app.dependency_overrides[get_session_async] = lambda: db_session_async
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+        yield http
     app.dependency_overrides.clear()
 
 
