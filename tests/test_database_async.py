@@ -1,14 +1,13 @@
 """Socle asynchrone (app/database.py) : configuration, engine, fabrique de sessions, cycle de vie, dépendance."""
 
-import httpx
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.pool import NullPool
 
 from app.config import Settings
-from app.database import creer_engine_async, creer_fabrique_sessions, get_session_async, lifespan
+from app.database import AsyncDBSession, DBEngine, construire_engine_async, get_session_async
 from app.main import create_app
 
 
@@ -26,52 +25,70 @@ def test_les_deux_urls_ne_different_que_par_le_pilote():
 
 
 def test_le_pool_suit_la_configuration():
-    engine = creer_engine_async(_reglages(db_pool_size=3, db_max_overflow=7))
+    engine = construire_engine_async(_reglages(db_pool_size=3, db_max_overflow=7))
 
     assert engine.pool.size() == 3
     assert engine.pool._max_overflow == 7  # noqa: SLF001 (pas d'accesseur public)
 
 
 def test_les_options_remplacent_les_reglages_par_defaut():
-    engine = creer_engine_async(_reglages(), poolclass=NullPool)
+    engine = construire_engine_async(_reglages(), poolclass=NullPool)
 
     assert isinstance(engine.pool, NullPool)
 
 
-def test_la_fabrique_ne_perime_pas_les_objets_au_commit():
-    fabrique = creer_fabrique_sessions(creer_engine_async(_reglages()))
+async def test_la_session_ne_perime_pas_les_objets_au_commit():
+    engine = construire_engine_async(_reglages())
+    sessions = get_session_async(engine)
 
-    assert fabrique.kw["expire_on_commit"] is False
+    session = await anext(sessions)
+
+    assert session.sync_session.expire_on_commit is False
+    await sessions.aclose()
+    await engine.dispose()
+
+
+# FastAPI ne démarre les dépendances de portée « lifespan » que si le lifespan de l'application tourne et que son état
+# est transmis aux requêtes : `httpx.ASGITransport` ne le fait pas, `TestClient` utilisé comme gestionnaire de contexte
+# oui. Ces deux tests sont donc synchrones : le client lance sa propre boucle d'événements, pour l'engine comme pour la
+# requête.
 
 
 @pytest.mark.integration
-async def test_le_lifespan_cree_puis_ferme_l_engine():
+def test_l_engine_est_cree_au_demarrage_puis_ferme_a_l_arret():
+    """Dépendance de portée « lifespan » : un seul engine pour toute l'application, fermé à son arrêt."""
     application = FastAPI()
+    engines = []
 
-    async with lifespan(application):
-        engine = application.state.engine_async
-        async with application.state.sessions_async() as session:
-            assert (await session.execute(text("SELECT 1"))).scalar_one() == 1
+    @application.get("/_test/engine")
+    async def _route(engine: DBEngine) -> dict:
+        engines.append(engine)
+        async with engine.connect() as connexion:
+            return {"valeur": (await connexion.execute(text("SELECT 42"))).scalar_one()}
 
-    # Après l'arrêt, l'engine est fermé : son pool a été vidé (dispose() le remplace par un pool neuf, donc vide).
-    assert engine.pool.checkedout() == 0
+    with TestClient(application) as http:
+        premiere = http.get("/_test/engine")
+        seconde = http.get("/_test/engine")
+        pool_en_service = engines[0].pool
+
+    assert premiere.json() == seconde.json() == {"valeur": 42}
+    assert engines[0] is engines[1]  # le même engine pour toutes les requêtes
+    assert engines[0].pool is not pool_en_service  # dispose() a remplacé le pool : les connexions ont été rendues
 
 
 @pytest.mark.integration
-async def test_get_session_async_donne_une_session_par_requete():
+def test_get_session_async_donne_une_session_par_requete():
     application = create_app()
     sessions = []
 
     @application.get("/_test/session")
-    async def _route(db: AsyncSession = Depends(get_session_async)) -> dict:  # noqa: B008
+    async def _route(db: AsyncDBSession) -> dict:
         sessions.append(db)
         return {"valeur": (await db.execute(text("SELECT 42"))).scalar_one()}
 
-    async with lifespan(application):
-        transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
-            premiere = await http.get("/_test/session")
-            seconde = await http.get("/_test/session")
+    with TestClient(application) as http:
+        premiere = http.get("/_test/session")
+        seconde = http.get("/_test/session")
 
     assert premiere.json() == {"valeur": 42}
     assert seconde.status_code == 200

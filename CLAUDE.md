@@ -68,7 +68,7 @@ des fichiers `.sql`.
 app/
   main.py            création de l'application, toutes les routes sous /api
   config.py          configuration lue dans .env (connexion base, pool, taille max d'un import)
-  database.py        get_db : une session par requête, AUCUN commit automatique ; lifespan + get_session_async (engine asynchrone, asyncpg)
+  database.py        get_db : une session par requête, AUCUN commit automatique ; DBEngine (engine asynchrone, asyncpg, dépendance de portée « lifespan ») + get_session_async
   security.py        get_current_user : identification (provisoire, en-tête X-User-Id)
   routers/           une route par sujet (health, imports, ouverture, projets, relations, tables, versions)
   services/          logique métier (acces, ecritures, importer, lecture, modification_table, projets, relations, tables, versions)

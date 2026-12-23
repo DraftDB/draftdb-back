@@ -5,18 +5,18 @@ elle ne les crée pas.
 Deux accès coexistent le temps de la migration vers l'asynchrone :
 
 - l'accès **synchrone** (``get_engine``, ``get_db``), encore utilisé par les services ;
-- l'accès **asynchrone** (``creer_engine_async``, ``get_session_async``), créé au démarrage de l'application
-  (``lifespan``) et utilisé pour l'instant par ``/api/health`` seulement.
+- l'accès **asynchrone**, utilisé pour l'instant par ``/api/health`` seulement : l'engine est une dépendance FastAPI
+  de portée « lifespan » (``DBEngine``, créée une fois au démarrage, fermée à l'arrêt) et la session une dépendance
+  par requête (``AsyncDBSession``) qui s'appuie sur elle.
 """
 
-from collections.abc import AsyncGenerator, AsyncIterator, Iterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends
 from sqlalchemy import Engine, create_engine
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
@@ -42,8 +42,8 @@ DBSession = Annotated[Session, Depends(get_db)]
 # --- Accès asynchrone ---------------------------------------------------------------------------------------------
 
 
-def creer_engine_async(reglages: Settings | None = None, **options: object) -> AsyncEngine:
-    """Crée l'engine asynchrone (SQLAlchemy + asyncpg) avec le pool réglé par la configuration.
+def construire_engine_async(reglages: Settings | None = None, **options: object) -> AsyncEngine:
+    """Construit l'engine asynchrone (SQLAlchemy + asyncpg) avec le pool réglé par la configuration.
 
     Les ``options`` remplacent les réglages par défaut : les tests passent par exemple ``poolclass=NullPool``,
     car une connexion asyncpg est liée à la boucle d'événements qui l'a ouverte.
@@ -56,38 +56,33 @@ def creer_engine_async(reglages: Settings | None = None, **options: object) -> A
     return create_async_engine(reglages.database_url_async, **arguments)  # type: ignore[arg-type]
 
 
-def creer_fabrique_sessions(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    """Fabrique de sessions asynchrones.
+async def creer_engine_async() -> AsyncIterator[AsyncEngine]:
+    """Dépendance de portée « lifespan » : l'engine est créé une fois au démarrage et fermé à l'arrêt.
 
-    ``expire_on_commit=False`` : après ``await db.commit()``, les attributs des objets déjà chargés restent lisibles.
-    Sans cela, les relire déclencherait une requête implicite, interdite en asynchrone (erreur MissingGreenlet).
+    Les connexions du pool sont rendues à la fermeture (``dispose``). L'engine n'est stocké nulle part : les routes et
+    les autres dépendances le reçoivent par ``DBEngine``, et FastAPI en garde la valeur pour toute la durée de vie de
+    l'application (chaque application, celle de l'API comme celles des tests, a donc le sien).
     """
-    return async_sessionmaker(engine, expire_on_commit=False)
-
-
-@asynccontextmanager
-async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
-    """Crée l'engine au démarrage de l'application et le ferme à l'arrêt (ses connexions sont alors rendues).
-
-    L'engine et la fabrique de sessions sont rangés dans ``application.state`` : pas de variable globale, et chaque
-    application (celle de l'API, celles des tests) a les siens.
-    """
-    engine = creer_engine_async()
-    application.state.engine_async = engine
-    application.state.sessions_async = creer_fabrique_sessions(engine)
+    engine = construire_engine_async()
     try:
-        yield
+        yield engine
     finally:
         await engine.dispose()
 
 
-async def get_session_async(request: Request) -> AsyncIterator[AsyncSession]:
+DBEngine = Annotated[AsyncEngine, Depends(creer_engine_async, scope="lifespan")]
+
+
+async def get_session_async(engine: DBEngine) -> AsyncIterator[AsyncSession]:
     """Dépendance FastAPI : une session asynchrone par requête, fermée à la fin.
 
     Comme ``get_db``, aucun commit automatique : une route qui écrit appelle ``await db.commit()`` elle-même.
     Sans commit, la fermeture de la session annule la transaction (rollback).
+
+    ``expire_on_commit=False`` : après ``await db.commit()``, les attributs des objets déjà chargés restent lisibles.
+    Sans cela, les relire déclencherait une requête implicite, interdite en asynchrone (erreur MissingGreenlet).
     """
-    session: AsyncSession = request.app.state.sessions_async()
+    session = AsyncSession(engine, expire_on_commit=False)
     try:
         yield session
     finally:
