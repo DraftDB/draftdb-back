@@ -1,7 +1,7 @@
 from fastapi import APIRouter, FastAPI
 
 from app.config import API_PREFIX
-from app.routers import health, imports, ouverture, projets, relations, tables, versions
+from app.routers import auth, health, imports, ouverture, projets, relations, tables, versions
 
 
 def create_app() -> FastAPI:
@@ -17,6 +17,7 @@ def create_app() -> FastAPI:
     # app/routers/<sujet>.py puis l'inclure ici (ex. projets.py pour DRAFTDB-8).
     # C'est aussi ici que se branchera l'authentification (dependencies=[...]).
     api = APIRouter(prefix=API_PREFIX)
+    api.include_router(auth.router)
     api.include_router(health.router)
     api.include_router(imports.router)
     api.include_router(ouverture.router)

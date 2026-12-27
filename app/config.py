@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -24,6 +25,12 @@ class Settings(BaseSettings):
 
     # Taille maximale du dump déclarée par le navigateur (cahier des charges, CU 1.5 : « à fixer »).
     import_taille_max_octets: int = 50 * 1024 * 1024
+
+    # Authentification (CU 0.1, CU 0.2) : JWT d'accès signé en HS256, refresh token opaque dont seule l'empreinte est
+    # stockée. Le secret vient de l'environnement (JWT_SECRET), jamais du code ; vide, aucun JWT n'est signé.
+    jwt_secret: SecretStr = SecretStr("")
+    jwt_duree_minutes: int = 5  # durée du JWT d'accès (proposée : entre 5 et 10 minutes, plutôt 5)
+    refresh_inactivite_minutes: int = 120  # inactivité avant expiration d'une connexion (proposée : 2 heures)
 
     def _url(self, pilote: str) -> URL:
         return URL.create(

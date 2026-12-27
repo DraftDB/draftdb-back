@@ -57,8 +57,16 @@ class HistoriqueRepository(Repository):
         )
         await self._db.flush()
 
-    async def inscrire_evenement(self, nature: str, details: dict, id_utilisateur: UUID, id_projet: UUID) -> None:
-        """Ajoute un événement au journal d'activité (CREATION_PROJET, VERSION, IMPORT, CONSULTATION…).
+    async def inscrire_evenement(
+        self,
+        nature: str,
+        details: dict,
+        id_utilisateur: UUID,
+        id_projet: UUID | None = None,
+    ) -> None:
+        """Ajoute un événement au journal d'activité (CREATION_PROJET, CREATION_COMPTE, VERSION, IMPORT, CONSULTATION…).
+
+        `id_projet` est omis pour un événement qui ne concerne aucun projet (CREATION_COMPTE).
 
         L'INSERT part tout de suite (flush) : un refus de la base remonte chez l'appelant, dans son try.
         """
