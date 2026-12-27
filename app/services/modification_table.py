@@ -6,23 +6,19 @@ après (au format ChartDB, P1), calculé par le serveur à partir de la base lue
 
 `projet` est la ligne du projet, chargée avec verrou (`FOR UPDATE`) et dont le rôle de concepteur a déjà été
 contrôlé (routers/tables.py). Les contrôles précèdent toute écriture ; les écritures, le numéro de séquence et
-l'opération forment un bloc indivisible. Ce module n'appelle pas commit() : c'est la route qui valide la transaction,
-une seule fois, à la fin.
+l'opération forment un bloc indivisible. Ce module n'appelle pas commit() : `get_session_async` valide la transaction,
+une seule fois, à la fin de la requête.
 
-Requêtes écrites avec les modèles ORM de app/modeles (DRAFTDB-130) : select(), update() et insert() au lieu de text().
-Le comportement de l'API est inchangé.
+Les lectures et écritures passent par les dépôts (app/repositories) : ce module ne contient aucune requête.
 """
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, insert, select, update
-from sqlalchemy.engine import RowMapping
-from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import InstrumentedAttribute, Session
 
-from app.modeles import Colonne, ColonneIndex, ElementSchema, IndexSchema, TableSchema
+from app.repositories import PROPRIETES_MODIFIABLES, ContrainteViolee, Depots, ErreurBase, ValeurRefusee
 from app.schemas.avertissements import Avertissement, avertissement_cle_primaire
 from app.schemas.chartdb import DBField
 from app.schemas.modification_table import (
@@ -38,106 +34,56 @@ from app.schemas.modification_table import (
 from app.schemas.projets import ProjetOuvertComplet
 from app.schemas.tables import TableAjout
 from app.schemas.types_colonnes import normaliser_type
-from app.services.ecritures import inscrire_operation, refuser_ecriture
+from app.services.ecritures import refuser_ecriture
 from app.services.importer import ligne_colonne
-from app.services.lecture import reconstituer_diagramme, relations_visibles
-from app.services.tables import _liens_de_la_table, _table_active, _verifier_types
+from app.services.lecture import reconstituer_diagramme
+from app.services.tables import liens_de_la_table, verifier_types
 
 # Résultat d'un changement : (cible de l'opération, id de l'entité, colonnes dont le type a changé).
 _Resultat = tuple[str, str, list[str]]
 
-# Propriété de ModifierColonne -> attribut du modèle Colonne. Liste fermée : jamais de nom venu de la requête.
-_COLONNES_MODIFIABLES: dict[str, InstrumentedAttribute] = {
-    "type": Colonne.type_donnee,
-    "character_maximum_length": Colonne.taille,
-    "precision": Colonne.precision_num,
-    "scale": Colonne.echelle,
-    "nullable": Colonne.nullable,
-    "unique": Colonne.est_unique,
-    "increment": Colonne.auto_increment,
-    "default": Colonne.valeur_defaut,
-    "collation": Colonne.interclassement,
-    "comments": Colonne.commentaire,
-}
 
-
-def _etat_table(db: Session, projet: ProjetOuvertComplet, id_table: str) -> dict:
+async def _etat_table(depots: Depots, projet: ProjetOuvertComplet, id_table: str) -> dict:
     """La table au format ChartDB telle qu'elle est dans le schéma courant (colonnes actives, dans l'ordre du rang).
 
     Un index qui porte une colonne supprimée disparaît avec elle (RG-15, CU 2.2) : sa ligne n'est pas modifiée,
     mais il n'est ni renvoyé ni conservé dans l'état avant ou après.
     """
-    table = next(t for t in reconstituer_diagramme(db, projet)["tables"] if t["id"] == id_table)
-    masques = set(
-        db.scalars(
-            select(IndexSchema.id_index)
-            .distinct()
-            .join(ColonneIndex, ColonneIndex.id_index == IndexSchema.id_index)
-            .join(ElementSchema, ElementSchema.id_element == ColonneIndex.id_colonne)
-            .where(IndexSchema.id_table == id_table, ElementSchema.date_suppression.is_not(None)),
-        ),
-    )
+    table = next(t for t in (await reconstituer_diagramme(depots, projet))["tables"] if t["id"] == id_table)
+    masques = await depots.schema.index_masques(id_table)
     return {**table, "indexes": [i for i in table.get("indexes", []) if i["id"] not in masques]}
 
 
-def _colonne_active(db: Session, id_table: str, id_colonne: str) -> RowMapping:
+async def _colonne_active(depots: Depots, id_table: str, id_colonne: str) -> dict[str, Any]:
     """404 si la colonne n'est pas une colonne active de cette table (inconnue, supprimée, d'une autre table).
 
-    Renvoie une ligne (toutes les colonnes de `colonne`) et non un objet Colonne de la session : une mise à jour de
-    la colonne ne la modifie pas, elle garde donc l'état avant le changement (utile à l'alerte RG-13).
+    Renvoie une ligne (toutes les colonnes de `colonne`) : une mise à jour de la colonne ne la modifie pas,
+    elle garde donc l'état avant le changement (utile à l'alerte RG-13).
     """
-    colonne = (
-        db
-        .execute(
-            select(*Colonne.__table__.columns)
-            .join(ElementSchema, ElementSchema.id_element == Colonne.id_element)
-            .where(
-                Colonne.id_element == id_colonne,
-                Colonne.id_table == id_table,
-                ElementSchema.date_suppression.is_(None),
-            ),
-        )
-        .mappings()
-        .first()
-    )
+    colonne = await depots.colonnes.colonne_active(id_table, id_colonne)
     if colonne is None:
         raise HTTPException(status_code=404, detail="Colonne introuvable dans cette table.")
     return colonne
 
 
-def _verifier_nom_table_libre(db: Session, id_projet: UUID, id_table: str, schema_sql: str | None, nom: str) -> None:
+async def _verifier_nom_table_libre(
+    depots: Depots,
+    id_projet: UUID,
+    id_table: str,
+    schema_sql: str | None,
+    nom: str,
+) -> None:
     """RG-10 : le nouveau nom n'est porté par aucune autre table active du projet (même schéma SQL, casse ignorée)."""
-    prise = db.execute(
-        select(TableSchema.id_element)
-        .join(ElementSchema, ElementSchema.id_element == TableSchema.id_element)
-        .where(
-            ElementSchema.id_projet == id_projet,
-            ElementSchema.date_suppression.is_(None),
-            TableSchema.id_element != id_table,
-            func.lower(TableSchema.nom) == func.lower(nom),
-            func.lower(func.coalesce(TableSchema.schema_sql, "")) == func.lower(schema_sql or ""),
-        ),
-    ).first()
-    if prise is not None:
+    if await depots.schema.nom_table_pris(id_projet, nom, schema_sql, sauf=id_table):
         raise HTTPException(
             status_code=422,
             detail=f"Une table du projet porte déjà le nom {nom!r} (sans tenir compte de la casse, RG-10).",
         )
 
 
-def _verifier_nom_colonne_libre(db: Session, id_table: str, id_colonne: str, nom: str) -> None:
+async def _verifier_nom_colonne_libre(depots: Depots, id_table: str, id_colonne: str, nom: str) -> None:
     """RG-10 : le nouveau nom n'est porté par aucune autre colonne active de la table (casse ignorée)."""
-    prise = db.execute(
-        select(Colonne.id_element)
-        .join(ElementSchema, ElementSchema.id_element == Colonne.id_element)
-        .where(
-            Colonne.id_table == id_table,
-            ElementSchema.date_suppression.is_(None),
-            Colonne.id_element != id_colonne,
-            func.lower(Colonne.nom) == func.lower(nom),
-        ),
-    ).first()
-    if prise is not None:
+    if await depots.colonnes.nom_colonne_pris(id_table, id_colonne, nom):
         raise HTTPException(
             status_code=422,
             detail=f"Une colonne de la table porte déjà le nom {nom!r} (sans tenir compte de la casse, RG-10).",
@@ -155,20 +101,20 @@ def _refuser_cle_primaire_nullable(nom: str) -> None:
 # --- colonnes dont le type a changé), pour l'opération et pour l'alerte RG-13.
 
 
-def _renommer_table(
-    db: Session,
+async def _renommer_table(
+    depots: Depots,
     projet: ProjetOuvertComplet,
     id_table: str,
     avant: dict,
     ch: RenommerTable,
 ) -> _Resultat:
-    _verifier_nom_table_libre(db, projet.id_projet, id_table, avant.get("schema"), ch.name)
-    db.execute(update(TableSchema).where(TableSchema.id_element == id_table).values(nom=ch.name))
+    await _verifier_nom_table_libre(depots, projet.id_projet, id_table, avant.get("schema"), ch.name)
+    await depots.schema.renommer_table(id_table, ch.name)
     return "table", id_table, []
 
 
-def _ajouter_colonne(
-    db: Session,
+async def _ajouter_colonne(
+    depots: Depots,
     projet: ProjetOuvertComplet,
     id_table: str,
     _avant: dict,
@@ -177,55 +123,54 @@ def _ajouter_colonne(
     champ = ch.field
     if champ.primary_key and champ.nullable:  # RG-12
         _refuser_cle_primaire_nullable(champ.name)
-    _verifier_nom_colonne_libre(db, id_table, champ.id, champ.name)  # RG-10 (sa propre ligne n'existe pas encore)
-    _verifier_types(projet, TableAjout.model_construct(fields=[champ]))  # RG-11
+    await _verifier_nom_colonne_libre(
+        depots,
+        id_table,
+        champ.id,
+        champ.name,
+    )  # RG-10 (sa propre ligne n'existe pas encore)
+    verifier_types(projet, TableAjout.model_construct(fields=[champ]))  # RG-11
     # P3 : un identifiant déjà utilisé (colonne active ou supprimée, autre projet) est refusé.
-    if db.execute(select(ElementSchema.id_element).where(ElementSchema.id_element == champ.id)).first() is not None:
+    if await depots.colonnes.element_existe(champ.id):
         raise HTTPException(status_code=422, detail=f"Identifiant ChartDB déjà utilisé : {champ.id!r} (P3).")
-    rang = db.execute(
-        select(func.coalesce(func.max(Colonne.rang), 0) + 1).where(Colonne.id_table == id_table),
-    ).scalar_one()  # COALESCE : toujours une ligne et une valeur
-    # insert() exécuté par db.execute() : chaque INSERT part tout de suite, dans le try de modifier_table.
-    db.execute(insert(ElementSchema).values(id_element=champ.id, nature="COLONNE", id_projet=projet.id_projet))
-    ligne = ligne_colonne(champ, rang, id_table)
-    db.execute(insert(Colonne).values(id_element=ligne.pop("id"), **ligne))
+    rang = await depots.colonnes.prochain_rang(id_table)
+    await depots.colonnes.ajouter(projet.id_projet, ligne_colonne(champ, rang, id_table))
     return "colonne", champ.id, []
 
 
-def _renommer_colonne(
-    db: Session,
+async def _renommer_colonne(
+    depots: Depots,
     _projet: ProjetOuvertComplet,
     id_table: str,
     _avant: dict,
     ch: RenommerColonne,
 ) -> _Resultat:
-    _colonne_active(db, id_table, ch.id_colonne)
-    _verifier_nom_colonne_libre(db, id_table, ch.id_colonne, ch.name)
-    db.execute(update(Colonne).where(Colonne.id_element == ch.id_colonne).values(nom=ch.name))
+    await _colonne_active(depots, id_table, ch.id_colonne)
+    await _verifier_nom_colonne_libre(depots, id_table, ch.id_colonne, ch.name)
+    await depots.colonnes.renommer(ch.id_colonne, ch.name)
     return "colonne", ch.id_colonne, []
 
 
-def _modifier_colonne(
-    db: Session,
+async def _modifier_colonne(
+    depots: Depots,
     projet: ProjetOuvertComplet,
     id_table: str,
     _avant: dict,
     ch: ModifierColonne,
 ) -> _Resultat:
-    colonne = _colonne_active(db, id_table, ch.id_colonne)
+    colonne = await _colonne_active(depots, id_table, ch.id_colonne)
     champs = ch.champs
-    envoyees = champs.model_fields_set & _COLONNES_MODIFIABLES.keys()
+    envoyees = champs.model_fields_set & PROPRIETES_MODIFIABLES
     if "type" in envoyees:  # RG-11
         champ = DBField.model_construct(name=colonne["nom"], type=champs.type)
-        _verifier_types(projet, TableAjout.model_construct(fields=[champ]))  # RG-11
+        verifier_types(projet, TableAjout.model_construct(fields=[champ]))  # RG-11
     if colonne["cle_primaire"] and "nullable" in envoyees and champs.nullable:  # RG-12
         _refuser_cle_primaire_nullable(colonne["nom"])
-    # Seules les propriétés envoyées changent ; chacune donne un attribut de Colonne pris dans la liste fermée.
-    valeurs = {}
-    for propriete in sorted(envoyees):
-        valeur = getattr(champs, propriete)
-        valeurs[_COLONNES_MODIFIABLES[propriete]] = valeur.id if propriete == "type" else valeur
-    db.execute(update(Colonne).where(Colonne.id_element == ch.id_colonne).values(valeurs))
+    # Seules les propriétés envoyées changent ; le dépôt les associe à des attributs de Colonne (liste fermée).
+    valeurs = {propriete: getattr(champs, propriete) for propriete in sorted(envoyees)}
+    if "type" in valeurs:
+        valeurs["type"] = valeurs["type"].id
+    await depots.colonnes.modifier(ch.id_colonne, valeurs)
     nouveau_type = champs.type if "type" in envoyees else None  # jamais nul s'il est envoyé (validé par le DTO)
     type_change = nouveau_type is not None and normaliser_type(nouveau_type.id) != normaliser_type(
         colonne["type_donnee"],
@@ -233,27 +178,25 @@ def _modifier_colonne(
     return "colonne", ch.id_colonne, [ch.id_colonne] if type_change else []
 
 
-def _supprimer_colonne(
-    db: Session,
+async def _supprimer_colonne(
+    depots: Depots,
     _projet: ProjetOuvertComplet,
     id_table: str,
     _avant: dict,
     ch: SupprimerColonne,
 ) -> _Resultat:
-    _colonne_active(db, id_table, ch.id_colonne)
-    liens = _liens_de_la_table(db, id_table, ch.id_colonne)
+    await _colonne_active(depots, id_table, ch.id_colonne)
+    liens = await liens_de_la_table(depots, id_table, ch.id_colonne)
     if (liens["cles_etrangeres"] or liens["index"]) and not ch.confirme_suppression:
         raise HTTPException(status_code=409, detail={"code": "CONFIRMATION_REQUISE", **liens})
     # RG-15, P4 : suppression logique de la colonne seule ; ses relations et ses index disparaissent du schéma
     # courant avec elle, sans que leurs lignes soient modifiées (comme en CU 2.3).
-    db.execute(
-        update(ElementSchema).where(ElementSchema.id_element == ch.id_colonne).values(date_suppression=func.now()),
-    )
+    await depots.colonnes.supprimer_logiquement(ch.id_colonne)
     return "colonne", ch.id_colonne, []
 
 
-def _modifier_cle_primaire(
-    db: Session,
+async def _modifier_cle_primaire(
+    depots: Depots,
     _projet: ProjetOuvertComplet,
     id_table: str,
     avant: dict,
@@ -269,21 +212,11 @@ def _modifier_cle_primaire(
             status_code=422,
             detail=f"Une colonne de la clé primaire ne peut pas être nullable (RG-12) : {nullables}.",
         )
-    # UPDATE colonne … FROM element_schema : seules les colonnes actives de la table sont touchées. Une liste vide
-    # donne faux partout (la table n'a plus de clé primaire).
-    db.execute(
-        update(Colonne)
-        .where(
-            ElementSchema.id_element == Colonne.id_element,
-            ElementSchema.date_suppression.is_(None),
-            Colonne.id_table == id_table,
-        )
-        .values(cle_primaire=Colonne.id_element.in_(list(ch.ids_colonnes))),
-    )
+    await depots.colonnes.definir_cle_primaire(id_table, list(ch.ids_colonnes))
     return "table", id_table, []
 
 
-_ACTIONS: dict[type, Callable[..., _Resultat]] = {
+_ACTIONS: dict[type, Callable[..., Awaitable[_Resultat]]] = {
     RenommerTable: _renommer_table,
     AjouterColonne: _ajouter_colonne,
     RenommerColonne: _renommer_colonne,
@@ -293,7 +226,7 @@ _ACTIONS: dict[type, Callable[..., _Resultat]] = {
 }
 
 
-def _avertissements(db: Session, apres: dict, colonnes_retypees: list[str]) -> list[Avertissement]:
+async def _avertissements(depots: Depots, apres: dict, colonnes_retypees: list[str]) -> list[Avertissement]:
     """Alertes non bloquantes (EX-05), calculées sur l'élément modifié et ses voisins directs seulement.
 
     - RG-12 : la table n'a plus de clé primaire ;
@@ -306,7 +239,7 @@ def _avertissements(db: Session, apres: dict, colonnes_retypees: list[str]) -> l
     )
     alertes = [a for a in [avertissement_cle_primaire(table)] if a]
     if colonnes_retypees:
-        relations = relations_visibles(db, id_colonnes=colonnes_retypees)
+        relations = await depots.relations.visibles(id_colonnes=colonnes_retypees)
         alertes.extend(
             Avertissement(
                 code="RELATION_INCOMPATIBLE",
@@ -320,8 +253,8 @@ def _avertissements(db: Session, apres: dict, colonnes_retypees: list[str]) -> l
     return alertes
 
 
-def modifier_table(
-    db: Session,
+async def modifier_table(
+    depots: Depots,
     projet: ProjetOuvertComplet,
     id_utilisateur: UUID,
     id_table: str,
@@ -334,27 +267,32 @@ def modifier_table(
     Les erreurs de contrôle (404, 422, 409) sont levées avant toute écriture.
     """
     id_projet = projet.id_projet
-    if not _table_active(db, id_projet, id_table):
+    if not await depots.schema.table_active(id_projet, id_table):
         raise HTTPException(status_code=404, detail="Table introuvable dans ce projet.")
     numero_sequence = projet.numero_sequence + 1  # le projet est verrouillé : personne d'autre ne le prend (RG-16)
 
     try:
         # lu sous verrou : le serveur fait foi, pas la copie du navigateur (P2)
-        avant = _etat_table(db, projet, id_table)
-        cible, id_entite, colonnes_retypees = _ACTIONS[type(changement)](db, projet, id_table, avant, changement)
-        apres = _etat_table(db, projet, id_table)
-        inscrire_operation(
-            db,
+        avant = await _etat_table(depots, projet, id_table)
+        cible, id_entite, colonnes_retypees = await _ACTIONS[type(changement)](
+            depots,
+            projet,
+            id_table,
+            avant,
+            changement,
+        )
+        apres = await _etat_table(depots, projet, id_table)
+        await depots.historique.inscrire_operation(
             id_projet,
             id_utilisateur,
             numero_sequence,
             {"cible": cible, "action": "modification", "id_entite": id_entite, "avant": avant, "apres": apres},
         )
-        avertissements = _avertissements(db, apres, colonnes_retypees)
-    except (IntegrityError, DataError) as erreur:  # valeur refusée par PostgreSQL (NUL) ou contrainte violée
-        refuser_ecriture(db, erreur, "Modification refusée")
-    except SQLAlchemyError:  # échec technique : tout est annulé, l'état précédent reste intact
-        db.rollback()
+        avertissements = await _avertissements(depots, apres, colonnes_retypees)
+    except (ContrainteViolee, ValeurRefusee) as erreur:  # valeur refusée par PostgreSQL (NUL) ou contrainte violée
+        await refuser_ecriture(depots, erreur, "Modification refusée")
+    except ErreurBase:  # échec technique : tout est annulé, l'état précédent reste intact
+        await depots.rollback()
         raise
 
     return TableModifiee(

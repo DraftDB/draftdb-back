@@ -310,6 +310,18 @@ Le test 10 a été **vérifié** en retirant le verrou `FOR UPDATE` sur une copi
 
 ---
 
+## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
+
+Fichier : `e2e/test_cu_0_0_sante_base_arretee.py` · Routes : `GET /api/health` et `GET /api/projets/{id_projet}` ·
+Dossier : § 5.6.3 (limites). Ajouté avec le passage en asynchrone : asyncpg ne lève pas la même erreur que psycopg quand
+la base est arrêtée, ce qui avait fait répondre 500 à la route de santé au lieu de 503. Ces tests démarrent un second
+serveur dont la base est injoignable ; ils n'ont pas besoin de la pile e2e.
+
+| Test API | Ce qu'il vérifie | Règles |
+|---|---|---|
+| `test_extra_sante_repond_503` | Base arrêtée : `/api/health` répond 503 `{"detail": "database indisponible"}` | § 5.6.3 |
+| `test_extra_autres_routes_repondent_500` | Base arrêtée : les autres routes répondent 500, et le serveur reste en vie | § 5.6.3 |
+
 ## Points à faire confirmer par l'équipe
 
 1. **Nom de projet unique : le dossier V1.5 est à corriger** (`test_extra_nom_de_projet_deja_pris`). L'équipe a confirmé

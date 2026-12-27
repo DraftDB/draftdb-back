@@ -25,7 +25,7 @@ async def health(db: AsyncDBSession) -> HealthResponse:
     """
     try:
         await db.execute(text("SELECT 1"))
-    except SQLAlchemyError as err:
+    except (SQLAlchemyError, OSError) as err:  # asyncpg ne range pas « connexion refusée » parmi les erreurs SQLAlchemy
         raise HTTPException(
             status_code=503,
             detail="database indisponible",

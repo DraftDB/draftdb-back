@@ -96,15 +96,40 @@ def test_get_session_async_donne_une_session_par_requete():
 
 
 @pytest.mark.integration
-async def test_la_session_de_test_n_ecrit_rien_pour_de_bon(db_session_async, engine_async):
+async def test_la_session_de_test_n_ecrit_rien_pour_de_bon(db_session, engine_async):
     """`commit()` dans la session de test ne valide rien : une autre connexion ne voit pas la ligne."""
-    await db_session_async.execute(
+    await db_session.execute(
         text("INSERT INTO utilisateur (id_utilisateur, login, empreinte_mdp) VALUES (gen_random_uuid(), :l, 'x')"),
         {"l": "essai-socle-async"},
     )
-    await db_session_async.commit()
+    await db_session.commit()
     vue_par_la_session = text("SELECT count(*) FROM utilisateur WHERE login = 'essai-socle-async'")
 
-    assert (await db_session_async.execute(vue_par_la_session)).scalar_one() == 1
+    assert (await db_session.execute(vue_par_la_session)).scalar_one() == 1
     async with engine_async.connect() as autre:
         assert (await autre.execute(vue_par_la_session)).scalar_one() == 0
+
+
+# --- Erreurs de la base vues à travers asyncpg ---------------------------------------------------------------------
+# Les services attendent `ValeurRefusee` (DataError, donc 422) et `ContrainteViolee` (IntegrityError) : asyncpg ne
+# les donne pas tels quels, l'engine les redresse (`_classer_valeur_refusee`, `nom_contrainte`).
+
+
+@pytest.mark.integration
+async def test_un_caractere_nul_est_une_valeur_refusee(db_session):
+    from app.repositories import ValeurRefusee
+
+    with pytest.raises(ValeurRefusee):
+        await db_session.execute(text("SELECT CAST(:v AS text)"), {"v": "x\x00y"})
+
+
+@pytest.mark.integration
+async def test_une_contrainte_violee_cite_son_nom(db_session, monde):
+    from app.repositories import ContrainteViolee
+    from app.services.ecritures import nom_contrainte
+
+    requete = text("INSERT INTO participation (id_utilisateur, id_projet, est_concepteur) VALUES (:u, :p, true)")
+    with pytest.raises(ContrainteViolee) as erreur:
+        await db_session.execute(requete, {"u": monde["responsable"], "p": monde["projet"]})  # déjà participant
+
+    assert nom_contrainte(erreur.value) == "participation_pkey"

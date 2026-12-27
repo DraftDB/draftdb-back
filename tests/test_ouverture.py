@@ -7,12 +7,12 @@ from tests.conftest import corps_import, diagramme_autre, diagramme_exemple, en_
 pytestmark = pytest.mark.integration
 
 
-def _ouvrir(client, monde, utilisateur="responsable"):
-    return client.get(f"/api/projets/{monde['projet']}", headers=en_tete(monde[utilisateur]))
+async def _ouvrir(client, monde, utilisateur="responsable"):
+    return await client.get(f"/api/projets/{monde['projet']}", headers=en_tete(monde[utilisateur]))
 
 
-def test_projet_vide(client_db, monde):
-    reponse = _ouvrir(client_db, monde)
+async def test_projet_vide(client_db, monde):
+    reponse = await _ouvrir(client_db, monde)
 
     assert reponse.status_code == 200
     corps = reponse.json()
@@ -20,10 +20,12 @@ def test_projet_vide(client_db, monde):
     assert corps["diagramme"]["tables"] == [] and corps["diagramme"]["databaseType"] == "generic"
 
 
-def test_relit_ce_que_l_import_a_ecrit(client_db, monde):
-    client_db.post(f"/api/projets/{monde['projet']}/import", json=corps_import(), headers=en_tete(monde["responsable"]))
+async def test_relit_ce_que_l_import_a_ecrit(client_db, monde):
+    await client_db.post(
+        f"/api/projets/{monde['projet']}/import", json=corps_import(), headers=en_tete(monde["responsable"])
+    )
 
-    diagramme = _ouvrir(client_db, monde).json()["diagramme"]
+    diagramme = (await _ouvrir(client_db, monde)).json()["diagramme"]
 
     attendu = diagramme_exemple()
     assert diagramme["databaseType"] == "postgresql"
@@ -39,28 +41,31 @@ def test_relit_ce_que_l_import_a_ecrit(client_db, monde):
     assert diagramme["areas"] == attendu["areas"]
 
 
-def test_les_elements_supprimes_ne_sont_pas_renvoyes(client_db, monde):
+async def test_les_elements_supprimes_ne_sont_pas_renvoyes(client_db, monde):
     h = en_tete(monde["responsable"])
-    client_db.post(f"/api/projets/{monde['projet']}/import", json=corps_import(), headers=h)
-    client_db.post(f"/api/projets/{monde['projet']}/import",
-                   json=corps_import(diagramme_autre(), confirme_remplacement=True), headers=h)
+    await client_db.post(f"/api/projets/{monde['projet']}/import", json=corps_import(), headers=h)
+    await client_db.post(
+        f"/api/projets/{monde['projet']}/import",
+        json=corps_import(diagramme_autre(), confirme_remplacement=True),
+        headers=h,
+    )
 
-    diagramme = _ouvrir(client_db, monde).json()["diagramme"]
+    diagramme = (await _ouvrir(client_db, monde)).json()["diagramme"]
 
     assert [t["id"] for t in diagramme["tables"]] == [i("t_autre")]
     assert diagramme["relationships"] == []
 
 
-def test_un_participant_non_responsable_peut_ouvrir(client_db, monde):
-    assert _ouvrir(client_db, monde, utilisateur="relecteur").status_code == 200
+async def test_un_participant_non_responsable_peut_ouvrir(client_db, monde):
+    assert (await _ouvrir(client_db, monde, utilisateur="relecteur")).status_code == 200
 
 
-def test_refus_si_non_participant(client_db, monde):
-    assert _ouvrir(client_db, monde, utilisateur="etranger").status_code == 403
+async def test_refus_si_non_participant(client_db, monde):
+    assert (await _ouvrir(client_db, monde, utilisateur="etranger")).status_code == 403
 
 
-def test_projet_inconnu(client_db, monde):
+async def test_projet_inconnu(client_db, monde):
     from uuid import uuid4
 
-    reponse = client_db.get(f"/api/projets/{uuid4()}", headers=en_tete(monde["responsable"]))
+    reponse = await client_db.get(f"/api/projets/{uuid4()}", headers=en_tete(monde["responsable"]))
     assert reponse.status_code == 404

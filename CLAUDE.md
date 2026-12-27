@@ -56,10 +56,10 @@ des fichiers `.sql`.
 | Élément | Choix |
 |---|---|
 | API | Python 3.13+, FastAPI (Swagger sur `/api/docs`, montré en soutenance) |
-| Accès à la base | SQLAlchemy 2 + psycopg 3, **modèles ORM** (`app/modeles/`) dans tous les services |
+| Accès à la base | SQLAlchemy 2 **asynchrone** + asyncpg, **modèles ORM** (`app/modeles/`), dans la couche **repositories** uniquement |
 | Validation | Pydantic 2 (DTO dans `app/schemas/`), `pydantic-settings` pour la configuration |
 | Base de l'application | PostgreSQL 16, lancée par `docker-compose.yml` (port hôte **5433**) |
-| Tests | pytest (+ pytest-asyncio), `httpx`/`TestClient`, vraie base PostgreSQL |
+| Tests | pytest (+ pytest-asyncio), `httpx.AsyncClient`, vraie base PostgreSQL |
 | Sprints suivants | `pycrdt-websocket` (temps réel), Argon2 (mots de passe), Docker et Jenkins (livraison) |
 
 ## Structure du dépôt
@@ -68,10 +68,11 @@ des fichiers `.sql`.
 app/
   main.py            création de l'application, toutes les routes sous /api
   config.py          configuration lue dans .env (connexion base, pool, taille max d'un import)
-  database.py        get_db : une session par requête, AUCUN commit automatique ; DBEngine (engine asynchrone, asyncpg, dépendance de portée « lifespan ») + get_session_async
+  database.py        DBEngine (engine asynchrone, asyncpg, dépendance de portée « lifespan ») + get_session_async : une session par requête, validée à la fin de la route (annulée sur erreur)
   security.py        get_current_user : identification (provisoire, en-tête X-User-Id)
   routers/           une route par sujet (health, imports, ouverture, projets, relations, tables, versions)
-  services/          logique métier (acces, ecritures, importer, lecture, modification_table, projets, relations, tables, versions)
+  services/          logique métier (acces, ecritures, importer, lecture, modification_table, projets, relations, tables, versions) : AUCUNE requête SQL
+  repositories/      persistance : seule couche qui écrit du SQL (un dépôt par domaine) ; `Depots` les regroupe, injecté par `DepotsRequete`
   schemas/           DTO Pydantic : objets ChartDB (chartdb.py), requêtes et réponses
   modeles/           modèles ORM des 19 tables (un fichier par domaine), décrivent db/01_schema.sql sans le créer
 db/
@@ -111,12 +112,12 @@ uv run pytest tests/test_x.py -v           # un fichier
 
 - Tests marqués `integration` : ils ont besoin de la base démarrée et d'un `.env`, sinon ils sont **sautés**.
 - Chaque test d'intégration tourne dans une **transaction annulée** à la fin : rien ne reste en base.
-- Fixtures de `tests/conftest.py` : `client_db`, `db_session`, `monde` (3 utilisateurs et un projet),
+- Fixtures de `tests/conftest.py` : `client_db` (`httpx.AsyncClient` dont la session est une session de la transaction du test : les dépôts la suivent), `client` (session factice), `db_session`, `monde` (3 utilisateurs et un projet),
   `en_tete(id)`, et `i("nom")` qui suffixe les identifiants ChartDB pour qu'ils soient uniques à chaque exécution.
-- **Piège** : la route et les fixtures partagent la même session. Un `rollback()` dans la route annule aussi
-  les données de la fixture : ne pas comparer des totaux avant/après, filtrer sur les identifiants du test.
-- Tests asynchrones : `async def test_…` (pytest-asyncio, mode auto) avec les fixtures `db_session_async` (transaction
-  annulée à la fin) et `client_async` (`httpx.AsyncClient`, même boucle que le test, pas de `TestClient`).
+- La requête a sa propre session (dans un SAVEPOINT de la transaction du test) : son `rollback()` n'annule pas les
+  données préparées par la fixture. Filtrer quand même sur les identifiants du test, jamais sur des totaux.
+- Tous les tests qui touchent l'API ou la base sont `async def` (pytest-asyncio, mode auto) : `await client_db.get(…)`,
+  `await db_session.execute(…)`. Pas de `TestClient` (il lance sa propre boucle : la session du test ne marcherait plus).
 - Le `StarletteDeprecationWarning` sur `httpx` est connu et sans conséquence.
 
 **Tests de bout en bout (`e2e/`)** : `uv run task e2e:up` puis `uv run task e2e:api`, ou `uv run pytest e2e` (jamais inclus dans `uv run pytest`) ; les commandes sans `uv` ni `task` sont dans le README.
@@ -179,21 +180,28 @@ uv run pytest tests/test_x.py -v           # un fichier
 
 ## Conventions de code
 
-- Trois niveaux : **route** (reçoit, délègue), **service** (logique métier), **accès à la base** par les modèles ORM
-  (`select()`, `insert()`, `update()`, `delete()`, `db.add(…)`). Jamais de SQL construit par concaténation de valeurs.
-- **ORM (décisions de l'équipe, DRAFTDB-130)** : tous les services sont écrits avec les modèles ORM, et tout nouveau
-  service aussi : pas de `text()` (seule exception : le `SELECT 1` de `/api/health`, qui ne lit aucune table). Les
+- Quatre niveaux : **route** (reçoit, délègue), **service** (logique métier), **dépôt** (`app/repositories/`, accès à la
+  base par les modèles ORM : `select()`, `insert()`, `update()`, `delete()`, `db.add(…)`), **base**. Les services et les
+  routes n'importent ni SQLAlchemy ni `app.modeles` (vérifié par `tests/test_architecture.py`) : ils reçoivent `depots`
+  (`DepotsRequete`) et appellent `depots.projets`, `depots.schema`, etc. Jamais de SQL construit par concaténation de valeurs.
+  Une nouvelle requête = une méthode de dépôt, qui renvoie des valeurs simples (dict, list, int, bool), jamais de `HTTPException`.
+- **ORM (décisions de l'équipe, DRAFTDB-130)** : tous les dépôts sont écrits avec les modèles ORM, et tout nouveau
+  dépôt aussi : pas de `text()` (seule exception : le `SELECT 1` de `/api/health`, qui ne lit aucune table). Les
   relations entre modèles (`relationship()`) ne s'ajoutent que quand un service en a besoin.
-  - `db.add()` n'envoie l'`INSERT` qu'au `flush()` : appeler `db.flush()` **dans le `try`**, pour qu'un refus de la
-    base y soit intercepté (sinon il n'arrive qu'au `commit()` de la route). `db.execute(insert(…))` part tout de suite.
+  - `db.add()` n'envoie l'`INSERT` qu'au `flush()` : le dépôt appelle `flush()` dans sa méthode d'écriture, que le service
+    appelle **dans son `try`**, pour qu'un refus de la base y soit intercepté (sinon il n'arrive qu'au `commit()` de la
+    route). `db.execute(insert(…))` part tout de suite.
   - Écritures groupées (`db.execute(insert(Modele), lignes)`) : ajouter `.execution_options(render_nulls=True)`, sinon
     l'ORM omet les colonnes à `None` (la base appliquerait son défaut) et découpe l'envoi en plusieurs lots.
   - Lire des colonnes précises (`select(Version.id_version, …)`) plutôt que des objets quand on n'a besoin que de
     valeurs, et ne jamais charger une grosse colonne JSONB (`instantane`) inutile.
-- **Transactions** : `get_db` ne commite jamais. Une route qui écrit regroupe ses écritures dans une seule
-  transaction et appelle `db.commit()` **une fois**, à la fin. Le service n'appelle pas `commit()` (l'import,
-  plus ancien, le fait lui-même).
-- **Numéro de séquence (RG-16)** : charger le projet avec `charger_projet(db, id, verrouiller=True)`
+- **Asynchrone** : routes, services et dépôts sont des `async def` ; tout accès à la base est un `await` (oublier un
+  `await` ne lève rien tout de suite : la coroutine n'est simplement pas exécutée, `RuntimeWarning` à la clé).
+- **Transactions** : `get_session_async` valide la transaction **une seule fois, juste après la route** (`scope="function"`)
+  et l'annule si la route s'arrête sur une erreur (refus compris). Ni les routes ni les services n'appellent `commit()` ;
+  une route qui écrit regroupe simplement ses écritures dans la requête. `await depots.rollback()` reste pour un service
+  qui refuse une valeur (422).
+- **Numéro de séquence (RG-16)** : charger le projet avec `charger_projet(depots, id, verrouiller=True)`
   (`FOR UPDATE`), prendre `numero_sequence + 1`, l'écrire dans `operation` **et** dans `projet`.
 - Domaine en français (`projet`, `table`, `colonne`, `participation`), commentaires et docstrings en français,
   avec la référence de la règle appliquée (RG-xx, P1 à P6, EX-xx).
