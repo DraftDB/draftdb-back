@@ -15,7 +15,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from e2e.conftest import RACINE
+from e2e.conftest import RACINE, _env
 from e2e.donnees import en_tete
 
 pytestmark = pytest.mark.cu("0.0")
@@ -33,7 +33,14 @@ def _port_libre() -> int:
 def serveur_sans_base():
     """Un second serveur, démarré avec le port d'une base qui n'existe pas (aucun service n'écoute dessus)."""
     port = _port_libre()
-    env = os.environ | {"POSTGRES_HOST": "127.0.0.1", "POSTGRES_PORT": str(_port_libre())}
+    # Configuration complète : sans .env (en CI), l'API refuse de démarrer s'il manque un identifiant.
+    env = os.environ | {
+        "POSTGRES_HOST": "127.0.0.1",
+        "POSTGRES_PORT": str(_port_libre()),
+        "POSTGRES_USER": _env("E2E_PG_USER", "draftdb"),
+        "POSTGRES_PASSWORD": _env("E2E_PG_PASSWORD", "draftdb"),
+        "POSTGRES_DB": _env("E2E_PG_DB", "draftdb"),
+    }
     serveur = subprocess.Popen(  # noqa: S603 (commande fixe, sans entrée extérieure)
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
         cwd=RACINE,
