@@ -52,6 +52,8 @@ app/
                          DELETE /api/projets/{id_projet}/relations/{id_relation}
     versions.py          POST et GET /api/projets/{id_projet}/versions, GET …/versions/{id_version}
                          + les dépendances projet_versionnable (responsable) et projet_consultable (participant)
+    participants.py      POST et GET /api/projets/{id_projet}/participants
+                         + la dépendance projet_administrable (responsable)
 
   services/              couche 2 : logique métier. Aucune requête, aucune session : ils appellent les dépôts
     acces.py             charger_projet, exiger_participant, exiger_responsable, exiger_concepteur
@@ -64,13 +66,14 @@ app/
     modification_table.py  modifier_table (CU 2.2) : six changements, un par requête, état avant et après
     relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles), supprimer_relation (+ _relation_visible)
     versions.py          creer_version (CU 3.1), lister_versions et consulter_version (CU 3.2)
+    participants.py      inviter_participant et lister_participants (CU 1.2)
 
   repositories/          couche 3 : persistance. Seule couche qui écrit du SQL (SQLAlchemy, modèles ORM)
     depots.py            Depots (tous les dépôts d'une requête, sur la même session ; rollback())
                          et get_depots / DepotsRequete (l'injection FastAPI)
     base.py              Repository (garde la session), toutes_les_colonnes
     erreurs.py           ValeurRefusee, ContrainteViolee, ErreurBase : les erreurs de la base, vues des services
-    utilisateurs.py      UtilisateurRepository : l'utilisateur existe-t-il (identification)
+    utilisateurs.py      UtilisateurRepository : l'utilisateur existe-t-il (identification), compte par son login
     projets.py           ProjetRepository : projet (lecture, verrou FOR UPDATE, création), participations et rôles
     historique.py        HistoriqueRepository : opérations numérotées (RG-16) et journal d'activité
     schema.py            SchemaRepository : tables et index (lecture du schéma, contrôles, ajout, restauration,
@@ -96,6 +99,7 @@ app/
     modification_table.py  ModificationTable (union discriminée sur `nature`), TableModifiee
     relations.py         RelationAjout, RelationAjoutee, RelationSupprimee
     versions.py          VersionCreation, VersionCreee, VersionResume, VersionConsultee
+    participants.py      Invitation, Participant, ListeParticipants
     regles.py            règles de nommage (RG-10), Avertissement, avertissements de nommage, de clé primaire et de relation
                          (compatibilité de types : FAMILLES_TYPES, compatibilite_types)
     mots_reserves.py     mots réservés de MySQL 8.4 et de PostgreSQL 16 (avec leur source)
@@ -264,8 +268,8 @@ n'auront pas à être modifiées.
 | Fonction | Refuse (403) quand… | Utilisée par |
 |---|---|---|
 | `charger_projet` | (404 si le projet n'existe pas) | toutes les routes sur un projet |
-| `exiger_participant` | l'utilisateur ne participe pas au projet (le responsable est toujours accepté) | ouverture, import |
-| `exiger_responsable` | l'utilisateur n'est pas le responsable du projet | import |
+| `exiger_participant` | l'utilisateur ne participe pas au projet (le responsable est toujours accepté) | ouverture, import, versions, liste des participants |
+| `exiger_responsable` | l'utilisateur n'est pas le responsable du projet | import, création d'une version, invitation |
 | `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) ; un non-participant est refusé de la même façon | ajout, modification et suppression de table, ajout et suppression de relation |
 
 Le responsable n'est concepteur que s'il a ce rôle : il le reçoit à la création du projet (CU 1.1) et pourra l'ajuster.

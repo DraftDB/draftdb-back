@@ -953,6 +953,74 @@ Les discussions de l'époque (EX-13) ne sont pas encore jointes : elles viendron
 
 ---
 
+### 3.12 `POST /api/projets/{id_projet}/participants` (CU 1.2)
+
+Ajoute un compte **existant** au projet, avec au moins un rôle (RG-06).
+
+**Droits** : responsable du projet.
+
+**Entrée** : `id_projet` (chemin, UUID), `X-User-Id` (en-tête) et le corps :
+
+| Champ | Type | Obligatoire | Règle |
+|---|---|---|---|
+| `login` | texte | oui | 1 à 50 caractères, comparé **exactement** (casse et espaces compris) |
+| `est_concepteur` | booléen | oui | booléen strict : `"true"` et `1` sont refusés |
+| `est_relecteur` | booléen | oui | booléen strict ; au moins un des deux rôles à `true` |
+
+```json
+{"login": "etranger", "est_concepteur": true, "est_relecteur": false}
+```
+
+**Réponse 201**
+
+```json
+{"id_utilisateur": "00000000-0000-0000-0000-000000000003", "login": "etranger", "est_concepteur": true,
+ "est_relecteur": false, "est_responsable": false, "date_invitation": "2026-12-28T14:58:09.787423Z"}
+```
+
+**Écrit en base** : la ligne `participation` et un événement `INVITATION` (`id_utilisateur` = le responsable ; `details` =
+`id_utilisateur_invite`, `login`, `est_concepteur`, `est_relecteur`), dans la même transaction. `numero_sequence` ne
+change pas : le schéma n'est pas modifié. Le projet est verrouillé, deux invitations simultanées sont donc sérialisées.
+
+**Erreurs**, dans l'ordre des contrôles
+
+| Code | Cas | `detail` |
+|---|---|---|
+| 401 | Utilisateur non identifié | texte |
+| 404 | Projet introuvable | texte `"Projet introuvable."` |
+| 403 | N'est pas le responsable | texte |
+| 422 | `login` absent, vide ou de plus de 50 caractères ; rôle absent ou non booléen | **liste** |
+| 422 | Les deux rôles à `false` | `{"code": "AUCUN_ROLE", "message": "…"}` |
+| 422 | Valeur refusée par la base (caractère NUL dans le login) | texte |
+| 404 | Aucun compte pour ce login | `{"code": "UTILISATEUR_INCONNU", "message": "…"}` |
+| 409 | La personne participe déjà au projet (responsable compris) | `{"code": "DEJA_PARTICIPANT", "message": "…"}` |
+
+Les deux 404 se distinguent par la forme de `detail` : texte pour le projet, objet pour le compte. Ici, le 409 n'est
+pas une demande de confirmation.
+
+---
+
+### 3.13 `GET /api/projets/{id_projet}/participants` (CU 1.2)
+
+Liste les participants : **le responsable en premier**, puis les autres par `login`.
+
+**Droits** : participant du projet, quel que soit son rôle.
+
+**Réponse 200**
+
+```json
+{"id_responsable": "00000000-0000-0000-0000-000000000001",
+ "participants": [
+  {"id_utilisateur": "00000000-0000-0000-0000-000000000001", "login": "responsable", "est_concepteur": true,
+   "est_relecteur": false, "est_responsable": true, "date_invitation": "2026-12-28T14:52:07.099686Z"},
+  {"id_utilisateur": "00000000-0000-0000-0000-000000000003", "login": "etranger", "est_concepteur": true,
+   "est_relecteur": false, "est_responsable": false, "date_invitation": "2026-12-28T14:58:09.787423Z"}]}
+```
+
+**Erreurs** : 401, 404 (projet), 403, 422 (`id_projet` n'est pas un UUID).
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -968,6 +1036,8 @@ Les discussions de l'époque (EX-13) ne sont pas encore jointes : elles viendron
 | `POST …/versions` | 401 → 404 → 403 (participant) → 403 (responsable) → 422 (corps) → 422 (nom pris) → écriture |
 | `GET …/versions` | 401 → 404 → 403 → lecture |
 | `GET …/versions/{id_version}` | 401 → 404 (projet) → 403 → 404 (version) → lecture et événement `CONSULTATION` |
+| `POST …/participants` | 401 → 404 → 403 → 422 (corps) → 422 (`AUCUN_ROLE`) → 422 (caractère NUL) → 404 (compte) → 409 → écriture |
+| `GET …/participants` | 401 → 404 → 403 → lecture |
 
 ---
 
@@ -1008,6 +1078,8 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Longueurs d'une version | Nom 100 caractères, description 500 : longueurs de `db/01_schema.sql`, le dossier ne les précise pas (§ 4.9.12, à valider) |
 | Unicité du nom d'une version (RG-18) | Comparaison **exacte**, casse comprise (contrainte `uq_version_nom`), à la différence des noms de tables (RG-10) |
 | Droit de créer une version | Responsable du projet seulement (CU 3.1) ; tout participant peut lister et consulter (CU 3.2) |
+| Invitation (CU 1.2) | Le dossier ne donne ni cas détaillé ni contrat (seulement la matrice des droits, RG-06 et l'événement `INVITATION`) : routes, réponses et codes d'erreur sont à valider et à ajouter aux chapitres 4 et 5 |
+| Liste des participants | Non prévue par le dossier : ouverte à tout participant |
 
 ---
 
@@ -1032,3 +1104,6 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
   état. Réservé au responsable (403 sinon) ; un nom déjà pris donne un 422 avec un `detail` en texte.
 - **Historique** : `GET …/versions` pour la liste (sans diagramme), puis `GET …/versions/{id_version}` pour afficher un
   diagramme figé, en lecture seule. Un 404 `"Version introuvable."` veut dire inexistante ou d'un autre projet.
+- **Inviter** : `POST …/participants` avec le login exact et les deux rôles (booléens). Un 404 avec `detail.code` =
+  `UTILISATEUR_INCONNU` porte sur le compte, un 404 avec `detail` en texte porte sur le projet. L'invité doit connaître
+  l'identifiant ou l'URL du projet : aucune route ne liste encore ses projets.

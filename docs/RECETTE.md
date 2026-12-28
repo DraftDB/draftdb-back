@@ -11,7 +11,8 @@ l'automatise. Il sert de référence pour la recette : on y voit ce qui est rejo
   lue dans le code.
 - **Périmètre** : les CU dont la route est dans `develop`, soit les CU 1.1, 1.5, 1.6, 2.1 et 2.3 (sprint 1) et les
   CU 2.2, 2.4 et 3.1 (sprint 2). Les CU **3.2** (route livrée, tests à écrire), **2.5** et **3.3** (rien côté
-  serveur, ou calcul fait dans le navigateur) ne sont pas encore traités ici.
+  serveur, ou calcul fait dans le navigateur) ne sont pas encore traités ici. Le CU **1.2** a des tests, mais son
+  cahier (DRAFTDB-104) n'est pas encore disponible.
 
 ## Lire ce document
 
@@ -309,6 +310,19 @@ Non couvert : les longueurs maximales du nom et de la description (le dossier ne
 Le test 10 a été **vérifié** en retirant le verrou `FOR UPDATE` sur une copie du serveur : il échoue alors (2 essais sur 5).
 
 ---
+
+## CU 1.2 · Inviter un participant
+
+Fichier : `e2e/test_cu_1_2_inviter.py` · Routes : `POST /api/projets/{id_projet}/participants` · Cahier DRAFTDB-104
+**non disponible** : tous les cas sont `extra`, et les attendus viennent de la matrice des droits, de RG-06 et du
+contrat proposé (le dossier ne détaille pas ce CU).
+
+| Test API | Ce qu'il vérifie | Règles |
+|---|---|---|
+| `test_extra_invite_concepteur_ouvre_et_modifie` | L'invité concepteur passe de 403 à 200 à l'ouverture et ajoute une table | RG-05, RG-06, EX-08 |
+| `test_extra_invite_relecteur_ne_modifie_pas` | L'invité relecteur ouvre le projet ; son ajout de table répond 403 | RG-06 |
+| `test_extra_seul_le_responsable_invite` | Un concepteur non responsable reçoit 403 | matrice des droits, § 2.5 |
+| `test_extra_invitations_simultanees` | Deux invitations en même temps : un 201, un 409, un seul événement | P2 |
 
 ## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
 

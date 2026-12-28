@@ -70,8 +70,8 @@ app/
   config.py          configuration lue dans .env (connexion base, pool, taille max d'un import)
   database.py        DBEngine (engine asynchrone, asyncpg, dépendance de portée « lifespan ») + get_session_async : une session par requête, validée à la fin de la route (annulée sur erreur)
   security.py        get_current_user : identification (provisoire, en-tête X-User-Id)
-  routers/           une route par sujet (health, imports, ouverture, projets, relations, tables, versions)
-  services/          logique métier (acces, ecritures, importer, lecture, modification_table, projets, relations, tables, versions) : AUCUNE requête SQL
+  routers/           une route par sujet (health, imports, ouverture, participants, projets, relations, tables, versions)
+  services/          logique métier (acces, ecritures, importer, lecture, modification_table, participants, projets, relations, tables, versions) : AUCUNE requête SQL
   repositories/      persistance : seule couche qui écrit du SQL (un dépôt par domaine) ; `Depots` les regroupe, injecté par `DepotsRequete`
   schemas/           DTO Pydantic : objets ChartDB (chartdb.py), requêtes et réponses
   modeles/           modèles ORM des 19 tables (un fichier par domaine), décrivent db/01_schema.sql sans le créer
@@ -144,7 +144,8 @@ uv run pytest tests/test_x.py -v           # un fichier
   `POST /api/projets/{id}/tables`, `PATCH /api/projets/{id}/tables/{id_table}`, `DELETE /api/projets/{id}/tables/{id_table}`,
   `POST /api/projets/{id}/relations` (source = colonne qui porte la clé étrangère, cible = colonne référencée),
   `DELETE /api/projets/{id}/relations/{id_relation}` (retire la ligne, l'état avant reste dans l'opération),
-  `POST /api/projets/{id}/versions` (responsable), `GET /api/projets/{id}/versions` et `GET …/versions/{id_version}` (participant).
+  `POST /api/projets/{id}/versions` (responsable), `GET /api/projets/{id}/versions` et `GET …/versions/{id_version}` (participant),
+  `POST /api/projets/{id}/participants` (responsable), `GET /api/projets/{id}/participants` (participant).
 
 ## Base de données
 

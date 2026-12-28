@@ -1,7 +1,5 @@
 """Dépôt des utilisateurs (table `utilisateur`)."""
 
-# pylint: disable=too-few-public-methods
-
 from uuid import UUID
 
 from sqlalchemy import select
@@ -17,3 +15,7 @@ class UtilisateurRepository(Repository):
             select(Utilisateur.id_utilisateur).where(Utilisateur.id_utilisateur == id_utilisateur),
         )
         return trouve is not None
+
+    async def id_par_login(self, login: str) -> UUID | None:
+        """Identifiant du compte qui porte exactement ce login (casse et espaces compris), ou None."""
+        return await self._db.scalar(select(Utilisateur.id_utilisateur).where(Utilisateur.login == login))

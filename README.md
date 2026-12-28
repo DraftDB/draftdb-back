@@ -44,6 +44,7 @@ Les cas d'utilisation suivants sont réalisés côté serveur.
 |---|---|---|
 | Santé de l'API | `GET /api/health` | public |
 | CU 1.1 Créer un projet | `POST /api/projets` | utilisateur identifié |
+| CU 1.2 Inviter un participant, lister les participants | `POST` et `GET /api/projets/{id_projet}/participants` | responsable ; liste : participant |
 | CU 1.6 Ouvrir un projet | `GET /api/projets/{id_projet}` | participant du projet |
 | CU 1.5 Importer le dump d'une base existante | `POST /api/projets/{id_projet}/import` | responsable du projet |
 | CU 2.1 Ajouter une table | `POST /api/projets/{id_projet}/tables` | concepteur du projet |
@@ -394,8 +395,8 @@ app/
   config.py        configuration lue dans .env
   database.py      connexion PostgreSQL asynchrone (asyncpg), une session par requête, validée à la fin de la route ; engine créé au démarrage (dépendance de portée « lifespan »)
   security.py      identification de l'utilisateur (provisoire : en-tête X-User-Id)
-  routers/         une route par sujet : health, imports, ouverture, projets, relations, tables
-  services/        logique métier (aucune requête SQL) : acces, ecritures, importer, lecture, modification_table, projets, relations, tables, versions
+  routers/         une route par sujet : health, imports, ouverture, participants, projets, relations, tables, versions
+  services/        logique métier (aucune requête SQL) : acces, ecritures, importer, lecture, modification_table, participants, projets, relations, tables, versions
   repositories/    persistance : les requêtes SQL, un dépôt par domaine (projets, schéma, colonnes, relations, historique, versions…)
   schemas/         objets Pydantic : format ChartDB, requêtes et réponses
   modeles/         modèles ORM des 19 tables, qui décrivent db/01_schema.sql sans le créer
