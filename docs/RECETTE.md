@@ -314,7 +314,8 @@ Le test 10 a été **vérifié** en retirant le verrou `FOR UPDATE` sur une copi
 ## CU 1.2 · Inviter un participant
 
 Fichiers : `e2e/test_cu_1_2_inviter.py` , `e2e/test_cu_1_2_temps_reel.py` (canal WebSocket) et
-`e2e/test_cu_1_2_diffusion.py` (diffusion des modifications)
+`e2e/test_cu_1_2_diffusion.py` (diffusion des modifications) et
+`e2e/test_cu_1_2_disposition.py` (position et couleur)
 
 `e2e/test_cu_1_2_inviter.py` · Routes : `POST /api/projets/{id_projet}/participants` · Cahier DRAFTDB-104
 **non disponible** : tous les cas sont `extra`, et les attendus viennent de la matrice des droits, de RG-06 et du
@@ -339,6 +340,9 @@ contrat proposé (le dossier ne détaille pas ce CU).
 | `test_extra_une_ecriture_refusee_n_est_pas_diffusee` | 403 et 422 : rien n'est envoyé | P2 |
 | `test_extra_le_relecteur_recoit_tout` | Le relecteur reçoit, sans pouvoir modifier | RG-06 |
 | `test_extra_ecritures_simultanees_sans_trou` | 20 écritures en même temps : numéros 1 à 20 | EX-01, RG-16 |
+| `test_extra_deplacement_enregistre_et_recu` | Deux tables déplacées : une opération, reçue et enregistrée | EX-06, RG-16 |
+| `test_extra_renommer_ne_ramene_pas_la_table` | A déplace, B renomme : la nouvelle position reste chez les deux | EX-01 |
+| `test_extra_relecteur_ne_deplace_pas` | 403 pour un relecteur, position inchangée | RG-06 |
 
 ## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
 

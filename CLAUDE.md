@@ -72,8 +72,8 @@ app/
   database.py        DBEngine (engine asynchrone, asyncpg, dépendance de portée « lifespan ») + get_session_async : une session par requête, validée à la fin de la route (annulée sur erreur)
   security.py        get_current_user : identification (provisoire, en-tête X-User-Id)
   diffusion.py       accès des routes aux séances temps réel
-  routers/           une route par sujet (health, imports, ouverture, participants, projets, relations, tables, temps_reel, versions)
-  services/          logique métier (acces, ecritures, importer, lecture, modification_table, participants, projets, relations, tables, temps_reel, versions) : AUCUNE requête SQL
+  routers/           une route par sujet (disposition, health, imports, ouverture, participants, projets, relations, tables, temps_reel, versions)
+  services/          logique métier (acces, disposition, ecritures, importer, lecture, modification_table, participants, projets, relations, tables, temps_reel, versions) : AUCUNE requête SQL
   repositories/      persistance : seule couche qui écrit du SQL (un dépôt par domaine) ; `Depots` les regroupe, injecté par `DepotsRequete`
   schemas/           DTO Pydantic : objets ChartDB (chartdb.py), requêtes et réponses
   modeles/           modèles ORM des 19 tables (un fichier par domaine), décrivent db/01_schema.sql sans le créer
@@ -150,7 +150,7 @@ uv run pytest tests/test_x.py -v           # un fichier
   `DELETE /api/projets/{id}/relations/{id_relation}` (retire la ligne, l'état avant reste dans l'opération),
   `POST /api/projets/{id}/versions` (responsable), `GET /api/projets/{id}/versions` et `GET …/versions/{id_version}` (participant),
   `POST /api/projets/{id}/participants` (responsable), `GET /api/projets/{id}/participants` (participant),
-  WebSocket `/api/projets/{id}/temps-reel` (participant).
+  WebSocket `/api/projets/{id}/temps-reel` (participant), `PATCH /api/projets/{id}/disposition` (concepteur).
 
 ## Base de données
 

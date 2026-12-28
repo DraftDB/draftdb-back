@@ -1076,8 +1076,9 @@ Les messages envoyés par le client après `auth` sont pour l'instant **ignorés
 | `POST …/relations` | `relation` / `ajout` | relation | la relation | ajouter |
 | `DELETE …/relations` | `relation` / `suppression` | relation | `null` | retirer |
 | `POST …/import` | `projet` / `import` | `null` | `{"tables", "colonnes", "index", "relations"}` (nombres) | `recharger: true` : refaire le `GET` |
+| `PATCH …/disposition` | `projet` / `modification` | `null` | `{"disposition": [...]}`, comme `tables` au § 3.15 | déplacer, redimensionner, recolorer |
 
-Une requête refusée (401 à 422) n'envoie rien. Les positions, les zones, les notes, le commentaire d'une table, les
+Une requête refusée (401 à 422) n'envoie rien. Les zones, les notes, le commentaire d'une table, les
 index d'une table existante et la modification d'une relation n'ont pas encore de route : ils ne sont pas diffusés.
 
 **Règles à suivre par le client**
@@ -1107,6 +1108,48 @@ Après une reconnexion, recharger la liste des participants.
 
 ---
 
+### 3.15 `PATCH /api/projets/{id_projet}/disposition` (CU 1.2)
+
+Enregistre la position, la largeur et la couleur d'une ou plusieurs tables.
+
+**Quand l'appeler** : **au relâchement** de la souris, jamais pendant le glisser (chaque appel ajoute une opération à
+l'historique). Un geste sur plusieurs tables = une requête = **une** opération numérotée.
+
+**Droits** : concepteur.
+
+**Entrée**
+
+```json
+{"tables": [{"id": "tbl_client", "x": 120.5, "y": 40}, {"id": "tbl_commande", "color": "#8eb7ff"}]}
+```
+
+| Champ | Règle |
+|---|---|
+| `tables` | 1 à 500 entrées, sans doublon |
+| `id` | identifiant ChartDB d'une table du schéma courant |
+| `x`, `y`, `width` | -999999,99 à 999999,99, arrondis à 2 décimales ; `width` à `null` retire la largeur |
+| `color` | `#rrggbb` |
+
+Au moins une propriété par table. Une propriété absente ne change pas ; `x`, `y` et `color` ne peuvent pas être `null` ;
+un champ inconnu est refusé.
+
+**Réponse 200** : l'état complet de la disposition des tables touchées.
+
+```json
+{"numero_sequence": 3,
+ "tables": [{"id": "tbl_client", "x": 120.5, "y": 40.0, "width": null, "color": "#ffb3ba"},
+            {"id": "tbl_commande", "x": 0.0, "y": 0.0, "width": null, "color": "#8eb7ff"}]}
+```
+
+**Écrit en base** : `table_schema` et une opération `projet` / `modification` (`avant` et `apres` :
+`{"disposition": [...]}`). La séance reçoit cette opération (§ 3.14).
+
+**Erreurs** : 401, 404 (projet, texte), 403, 422 (liste), puis 404
+`{"code": "TABLE_INTROUVABLE", "message": "…", "ids": ["tbl_x"]}` (inconnue, supprimée ou d'un autre projet) : **rien
+n'est écrit**.
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -1123,6 +1166,7 @@ Après une reconnexion, recharger la liste des participants.
 | `GET …/versions` | 401 → 404 → 403 → lecture |
 | `GET …/versions/{id_version}` | 401 → 404 (projet) → 403 → 404 (version) → lecture et événement `CONSULTATION` |
 | `POST …/participants` | 401 → 404 → 403 → 422 (corps) → 422 (`AUCUN_ROLE`) → 422 (caractère NUL) → 404 (compte) → 409 → écriture |
+| `PATCH …/disposition` | 401 → 404 → 403 → 422 (corps) → 404 (tables) → écriture |
 | `GET …/participants` | 401 → 404 → 403 → lecture |
 | WebSocket `…/temps-reel` | 4401 → 4404 → 4403 → `auth_ok` |
 
@@ -1168,6 +1212,7 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Invitation (CU 1.2) | Le dossier ne donne ni cas détaillé ni contrat (seulement la matrice des droits, RG-06 et l'événement `INVITATION`) : routes, réponses et codes d'erreur sont à valider et à ajouter aux chapitres 4 et 5 |
 | Liste des participants | Non prévue par le dossier : ouverte à tout participant |
 | Canal temps réel | Messages JSON propres à DraftDB, **sans Yjs**, contrairement au dossier. `connexion_ouverte` et `connexion_fermee` sont proposés en plus : à reporter dans le dossier et à confirmer avec le front |
+| Disposition des tables | Route non prévue par le dossier. Choix **à confirmer avec le front** : un déplacement est une opération numérotée (la position est dans les instantanés de version, RG-16 et RG-17) ; réservé aux concepteurs ; route à part, pour qu'un geste sur plusieurs tables reste une seule opération |
 
 ---
 
@@ -1187,8 +1232,8 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **Supprimer une colonne** : envoyer `supprimer_colonne` ; sur un 409, afficher les liens, demander, puis renvoyer avec `?confirme_suppression=true` (dans la requête).
 - **`avertissements` de `PATCH` est une liste** (vide ou non), `avertissement` son premier élément ou `null` : table sans clé primaire, relation incompatible.
 - **Temps réel** : le canal (§ 3.14) pousse les modifications du schéma, les arrivées, les départs et les invitations.
-  Les **positions** des tables ne sont pas encore enregistrées : ne pas brancher la diffusion avant la route de disposition,
-  sinon renommer une table déplacée la remettrait à son ancienne place.
+- **Déplacer, redimensionner, recolorer** : `PATCH …/disposition` au relâchement (§ 3.15). Sans cet appel, la table reprend
+  son ancienne place dès que quelqu'un la modifie.
 - **Proxy** : le proxy de développement du front et le reverse proxy doivent laisser passer les WebSockets (`Upgrade`).
 - **Un dump n'est jamais envoyé** : seul le diagramme, le nom, le dialecte et la taille du fichier, et le rapport.
 - **Créer une version** : `POST …/versions` avec `nom` et `description` seulement ; le serveur fige lui-même le dernier

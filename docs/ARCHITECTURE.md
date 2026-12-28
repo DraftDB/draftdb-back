@@ -22,7 +22,7 @@ flowchart LR
 - Le serveur **fait foi** (P2) : il vérifie les droits et les règles, et calcule lui-même les numéros de séquence.
 - La base ne contient que les données de DraftDB. Le serveur **ne se connecte jamais aux bases du client** et ne
   conserve jamais le contenu d'un dump (P6).
-- Temps réel : **REST écrit, WebSocket diffuse** (voir « Séances temps réel », § 4). La position des tables, la
+- Temps réel : **REST écrit, WebSocket diffuse** (voir « Séances temps réel », § 4). La présence, la
   prise de main et l'authentification complète arrivent ensuite (voir [§ 10](#10-limites-connues-et-évolutions-prévues)).
 
 ---
@@ -55,6 +55,7 @@ app/
     participants.py      POST et GET /api/projets/{id_projet}/participants
                          + la dépendance projet_administrable (responsable)
     temps_reel.py        WebSocket /api/projets/{id_projet}/temps-reel
+    disposition.py       PATCH /api/projets/{id_projet}/disposition
 
   services/              couche 2 : logique métier. Aucune requête, aucune session : ils appellent les dépôts
     acces.py             charger_projet, exiger_participant, exiger_responsable, exiger_concepteur
@@ -68,6 +69,7 @@ app/
     relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles), supprimer_relation (+ _relation_visible)
     versions.py          creer_version (CU 3.1), lister_versions et consulter_version (CU 3.2)
     participants.py      inviter_participant et lister_participants (CU 1.2)
+    disposition.py       modifier_disposition : position, largeur et couleur des tables
     temps_reel.py        GestionnaireSeances et Connexion (séances en mémoire), lire_acces
 
   repositories/          couche 3 : persistance. Seule couche qui écrit du SQL (SQLAlchemy, modèles ORM)
@@ -102,6 +104,7 @@ app/
     relations.py         RelationAjout, RelationAjoutee, RelationSupprimee
     versions.py          VersionCreation, VersionCreee, VersionResume, VersionConsultee
     participants.py      Invitation, Participant, ListeParticipants
+    disposition.py       DispositionModification, DispositionModifiee
     temps_reel.py        messages du canal temps réel
 
   diffusion.py           SeancesRequete, et diffuser_operations (dépendance DIFFUSION des routes d'écriture)
@@ -567,7 +570,7 @@ Corps d'erreur : `{"detail": …}`.
 | Sujet | État |
 |---|---|
 | Authentification | Provisoire (`X-User-Id`). Argon2, sessions et login : CU 0.1 à 0.3. |
-| Temps réel | Modifications du schéma, connectés et invitations diffusés. Positions, sélection et prise de main à venir. Une seule instance du serveur ; les messages du client sont ignorés après `auth`. |
+| Temps réel | Modifications du schéma, connectés et invitations diffusés. Sélection, déplacements en direct et prise de main à venir. Une seule instance du serveur ; les messages du client sont ignorés après `auth`. |
 | Prise de main (RG-29) | Non contrôlée : l'ajout, la modification et la suppression de table, et l'ajout et la suppression de relation, ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
 | Contrôles de cohérence complets | Non réalisés (CU 2.5). Existent : avertissement « table sans clé primaire », avertissements de nommage et de type, et à l'ajout d'une relation `TYPE_INCOMPATIBLE`, `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE`, `RELATION_REFLEXIVE` (EX-05). |
 | Modification d'une relation | Non réalisée : le contrat de `PATCH` sur `…/relations/{id_relation}` n'est pas écrit. |

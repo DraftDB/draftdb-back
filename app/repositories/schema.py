@@ -327,6 +327,24 @@ class SchemaRepository(Repository):
             .values(date_suppression=func.now()),
         )
 
+    # --- Disposition des tables --------------------------------------------------------------------------------
+
+    async def modifier_disposition(self, dispositions: list[dict]) -> None:
+        """Position, largeur et couleur de tables, en un envoi (`id`, `x`, `y`, `width`, `color`)."""
+        await self._executer(
+            update(TableSchema),
+            [
+                {
+                    "id_element": d["id"],
+                    "position_x": d["x"],
+                    "position_y": d["y"],
+                    "largeur": d["width"],
+                    "couleur": d["color"],
+                }
+                for d in dispositions
+            ],
+        )
+
     # --- Modification d'une table (CU 2.2) ---------------------------------------------------------------------
 
     async def renommer_table(self, id_table: str, nom: str) -> None:

@@ -8,7 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.diffusion import diffuser_operations
-from app.routers import imports, relations, tables
+from app.routers import disposition, imports, relations, tables
 from app.services import acces
 from app.services.temps_reel import GestionnaireSeances
 from tests.conftest import corps_import, diagramme_exemple, en_tete, i
@@ -17,11 +17,11 @@ from tests.conftest import corps_import, diagramme_exemple, en_tete, i
 def test_toute_route_qui_modifie_le_schema_diffuse():
     routes = [
         route
-        for module in (tables, relations, imports)
+        for module in (tables, relations, imports, disposition)
         for route in module.router.routes
         if route.methods & {"POST", "PATCH", "DELETE"}
     ]
-    assert len(routes) == 6
+    assert len(routes) == 7
     for route in routes:
         assert any(d.dependency is diffuser_operations for d in route.dependencies), (route.path, route.methods)
 
