@@ -90,6 +90,24 @@ class ProjetRepository(Repository):
         )
         return [dict(ligne) for ligne in lignes.mappings()]
 
+    async def lire_participation(self, id_utilisateur: UUID, id_projet: UUID) -> dict[str, Any] | None:
+        """Login et rôles de l'utilisateur dans le projet, ou None s'il n'y participe pas."""
+        ligne = (
+            (
+                await self._db.execute(
+                    select(Utilisateur.login, Participation.est_concepteur, Participation.est_relecteur)
+                    .join(Utilisateur, Utilisateur.id_utilisateur == Participation.id_utilisateur)
+                    .where(
+                        Participation.id_utilisateur == id_utilisateur,
+                        Participation.id_projet == id_projet,
+                    ),
+                )
+            )
+            .mappings()
+            .first()
+        )
+        return None if ligne is None else dict(ligne)
+
     async def est_participant(self, id_utilisateur: UUID, id_projet: UUID) -> bool:
         """L'utilisateur figure-t-il dans les participants du projet ?"""
         participe = (

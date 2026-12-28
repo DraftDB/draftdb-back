@@ -1,0 +1,185 @@
+"""Séances temps réel : qui est connecté à quel projet, et l'envoi des messages (REST écrit, WebSocket diffuse).
+
+Les séances vivent en mémoire : le serveur doit tourner en **une seule instance** (un seul *worker*).
+Diffuser revient à déposer le message dans la file de chaque connexion, sans attendre le réseau : un client lent ne
+retarde ni la requête qui écrit, ni les autres clients.
+"""
+
+import asyncio
+import logging
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
+from typing import Protocol
+from uuid import UUID
+
+from fastapi import WebSocketDisconnect
+from pydantic import BaseModel
+
+from app.repositories import Depots
+from app.schemas.temps_reel import AuthOk, Connecte, ConnexionFermee, ConnexionOuverte, Roles
+
+TAILLE_FILE = 256  # messages en attente par connexion
+DELAI_ENVOI_S = 10
+
+# Codes de fermeture du canal
+FERMETURE_ERREUR = 1011
+FERMETURE_CLIENT_LENT = 1013
+FERMETURE_NON_IDENTIFIE = 4401
+FERMETURE_NON_PARTICIPANT = 4403
+FERMETURE_PROJET_INTROUVABLE = 4404
+
+journal = logging.getLogger(__name__)
+
+
+class RefusCanalError(Exception):
+    """La connexion est refusée ; `code` est le code de fermeture à envoyer."""
+
+    def __init__(self, code: int) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+class Socket(Protocol):
+    """Ce que les séances attendent d'un WebSocket (les tests en donnent une version factice)."""
+
+    async def send_text(self, data: str) -> None: ...
+
+    async def close(self, code: int = 1000) -> None: ...
+
+
+async def lire_acces(depots: Depots, id_projet: UUID, id_utilisateur: UUID) -> tuple[str, Roles, int]:
+    """Login, rôles et numéro de séquence ; refuse si le projet n'existe pas (4404) ou sans participation (4403).
+
+    Le projet est lu sans reconstituer son diagramme (`charger_projet` le ferait à chaque connexion).
+    """
+    projet = await depots.projets.lire(id_projet)
+    if projet is None:
+        raise RefusCanalError(FERMETURE_PROJET_INTROUVABLE)
+    participation = await depots.projets.lire_participation(id_utilisateur, id_projet)
+    if participation is None:  # RG-05 : le responsable participe lui aussi à son projet
+        raise RefusCanalError(FERMETURE_NON_PARTICIPANT)
+    roles = Roles(
+        est_concepteur=participation["est_concepteur"],
+        est_relecteur=participation["est_relecteur"],
+        est_responsable=projet["id_responsable"] == id_utilisateur,
+    )
+    return participation["login"], roles, projet["numero_sequence"]
+
+
+class Connexion:
+    """Un onglet connecté : son identité, sa file d'envoi et la tâche qui la vide."""
+
+    def __init__(self, socket: Socket, connecte: Connecte) -> None:
+        self.connecte = connecte
+        self._socket = socket
+        self._file: asyncio.Queue[str] = asyncio.Queue(maxsize=TAILLE_FILE)
+        self._ecriture: asyncio.Task | None = None
+        self._fermeture: asyncio.Task | None = None
+        self._fermee = False
+
+    @property
+    def id_connexion(self) -> UUID:
+        return self.connecte.id_connexion
+
+    def deposer(self, message: str, *, durable: bool = True) -> None:
+        """Met le message en file. File pleine : un message éphémère est perdu, un durable ferme la connexion."""
+        if self._fermee:
+            return
+        try:
+            self._file.put_nowait(message)
+        except asyncio.QueueFull:
+            if durable:  # le client a manqué un événement : il doit se reconnecter et recharger
+                self.fermer(FERMETURE_CLIENT_LENT)
+
+    def demarrer(self, premier_message: str) -> None:
+        """Envoie `premier_message` puis vide la file, qui a pu se remplir entre-temps."""
+        if not self._fermee:
+            self._ecriture = asyncio.create_task(self._ecrire(premier_message))
+
+    async def _ecrire(self, message: str) -> None:
+        try:
+            while True:
+                async with asyncio.timeout(DELAI_ENVOI_S):
+                    await self._socket.send_text(message)
+                message = await self._file.get()
+        except TimeoutError:
+            self.fermer(FERMETURE_CLIENT_LENT)
+        except (WebSocketDisconnect, RuntimeError, OSError):  # une erreur d'envoi ne ferme que cette connexion
+            journal.exception("Envoi impossible à la connexion %s", self.id_connexion)
+            self.fermer(FERMETURE_ERREUR)
+
+    def arreter(self) -> None:
+        """Plus aucun envoi : la file est abandonnée et la tâche d'écriture annulée."""
+        self._fermee = True
+        if self._ecriture is not None and self._ecriture is not asyncio.current_task():
+            self._ecriture.cancel()
+
+    def fermer(self, code: int) -> None:
+        """Ferme le WebSocket sans attendre ; la route voit la déconnexion et fait quitter la séance."""
+        if not self._fermee:
+            self.arreter()
+            self._fermeture = asyncio.create_task(self._fermer_socket(code))
+
+    async def _fermer_socket(self, code: int) -> None:
+        with suppress(Exception):  # le client est peut-être déjà parti
+            async with asyncio.timeout(DELAI_ENVOI_S):
+                await self._socket.close(code)
+
+
+class GestionnaireSeances:
+    """Les séances ouvertes, une par projet. Un seul gestionnaire par application."""
+
+    def __init__(self) -> None:
+        self._seances: dict[UUID, dict[UUID, Connexion]] = {}
+
+    def connexions(self, id_projet: UUID) -> list[Connexion]:
+        return list(self._seances.get(id_projet, {}).values())
+
+    def rejoindre(self, id_projet: UUID, connexion: Connexion) -> None:
+        """À partir de cet appel, la file de la connexion reçoit les messages du projet."""
+        self._seances.setdefault(id_projet, {})[connexion.id_connexion] = connexion
+
+    def accueillir(self, id_projet: UUID, connexion: Connexion, numero_sequence: int) -> None:
+        """Envoie `auth_ok` en premier à la nouvelle connexion, et annonce son arrivée aux autres."""
+        connecte = connexion.connecte
+        connexion.demarrer(
+            AuthOk(
+                id_connexion=connexion.id_connexion,
+                numero_sequence=numero_sequence,
+                roles=Roles(**connecte.model_dump(include=set(Roles.model_fields))),
+                connectes=[c.connecte for c in self.connexions(id_projet)],
+            ).model_dump_json(),
+        )
+        self._deposer(id_projet, ConnexionOuverte(connexion=connecte), sauf=connexion.id_connexion)
+
+    def quitter(self, id_projet: UUID, connexion: Connexion) -> None:
+        """Retire la connexion, supprime la séance devenue vide et prévient les autres."""
+        connexion.arreter()
+        seance = self._seances.get(id_projet)
+        if seance is None or seance.pop(connexion.id_connexion, None) is None:
+            return
+        if not seance:
+            del self._seances[id_projet]
+        self._deposer(id_projet, ConnexionFermee(id_connexion=connexion.id_connexion))
+
+    @contextmanager
+    def presence(self, id_projet: UUID, connexion: Connexion) -> Generator[None]:
+        """Dans la séance le temps du bloc ; quitte la séance à la sortie, erreur ou non."""
+        self.rejoindre(id_projet, connexion)
+        try:
+            yield
+        finally:
+            self.quitter(id_projet, connexion)
+
+    async def notifier(self, id_projet: UUID, message: BaseModel) -> None:
+        """Message durable à toute la séance du projet (sans effet si personne n'est connecté).
+
+        `async` pour qu'une tâche de fond l'exécute dans la boucle d'événements, et non dans un fil à part.
+        """
+        self._deposer(id_projet, message)
+
+    def _deposer(self, id_projet: UUID, message: BaseModel, *, sauf: UUID | None = None) -> None:
+        texte = message.model_dump_json()
+        for connexion in self.connexions(id_projet):
+            if connexion.id_connexion != sauf:
+                connexion.deposer(texte)

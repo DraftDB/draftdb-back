@@ -1,12 +1,14 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends
 
+from app.diffusion import SeancesRequete
 from app.repositories import DepotsRequete
 from app.routers.versions import GetProjetConsultable
 from app.schemas.participants import Invitation, ListeParticipants, Participant
 from app.schemas.projets import ProjetOuvertComplet
+from app.schemas.temps_reel import ParticipantAjoute
 from app.security import CurrentUser
 from app.services.acces import charger_projet, exiger_responsable
 from app.services.participants import inviter_participant, lister_participants
@@ -46,14 +48,19 @@ GetProjetAdministrable = Annotated[ProjetOuvertComplet, Depends(projet_administr
         },
     },
 )
-async def inviter(
+async def inviter(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]  # pylint: disable=too-many-arguments,too-many-positional-arguments
     invitation: Invitation,
     depots: DepotsRequete,
     id_utilisateur: CurrentUser,
     projet: GetProjetAdministrable,
+    seances: SeancesRequete,
+    taches: BackgroundTasks,
 ) -> Participant:
     """Ajoute un compte existant au projet, avec au moins un rôle. Le login est comparé exactement."""
-    return await inviter_participant(depots, projet, id_utilisateur, invitation)
+    participant = await inviter_participant(depots, projet, id_utilisateur, invitation)
+    # La tâche part après la validation de la transaction : rien n'est annoncé si elle échoue.
+    taches.add_task(seances.notifier, projet.id_projet, ParticipantAjoute(participant=participant))
+    return participant
 
 
 @router.get(

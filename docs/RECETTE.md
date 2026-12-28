@@ -313,7 +313,9 @@ Le test 10 a été **vérifié** en retirant le verrou `FOR UPDATE` sur une copi
 
 ## CU 1.2 · Inviter un participant
 
-Fichier : `e2e/test_cu_1_2_inviter.py` · Routes : `POST /api/projets/{id_projet}/participants` · Cahier DRAFTDB-104
+Fichiers : `e2e/test_cu_1_2_inviter.py` et `e2e/test_cu_1_2_temps_reel.py` (canal WebSocket)
+
+`e2e/test_cu_1_2_inviter.py` · Routes : `POST /api/projets/{id_projet}/participants` · Cahier DRAFTDB-104
 **non disponible** : tous les cas sont `extra`, et les attendus viennent de la matrice des droits, de RG-06 et du
 contrat proposé (le dossier ne détaille pas ce CU).
 
@@ -323,6 +325,13 @@ contrat proposé (le dossier ne détaille pas ce CU).
 | `test_extra_invite_relecteur_ne_modifie_pas` | L'invité relecteur ouvre le projet ; son ajout de table répond 403 | RG-06 |
 | `test_extra_seul_le_responsable_invite` | Un concepteur non responsable reçoit 403 | matrice des droits, § 2.5 |
 | `test_extra_invitations_simultanees` | Deux invitations en même temps : un 201, un 409, un seul événement | P2 |
+| `test_extra_fermeture_4401` (6 variantes) | `auth` absent, mal formé ou d'un inconnu : fermeture 4401 | EX-08 |
+| `test_extra_fermeture_4404` | Projet inexistant : fermeture 4404 | |
+| `test_extra_fermeture_4403` | Non-participant : fermeture 4403 | EX-08 |
+| `test_extra_identifiant_de_projet_invalide` | Identifiant non UUID : refus avant l'ouverture | |
+| `test_extra_deux_clients_se_voient_arriver_et_partir` | `auth_ok`, `connexion_ouverte`, `connexion_fermee` | EX-02 |
+| `test_extra_invitation_annoncee_puis_invite_connecte` | `participant_ajoute` reçu en direct, puis l'invité se connecte | EX-06 |
+| `test_extra_les_sockets_ne_retiennent_pas_le_pool` | 20 canaux ouverts : l'ouverture du projet répond toujours | |
 
 ## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
 

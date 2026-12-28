@@ -11,13 +11,18 @@ from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException
 
-from app.repositories import DepotsRequete
+from app.repositories import Depots, DepotsRequete
 
 
 async def get_current_user(
     depots: DepotsRequete,
     x_user_id: str | None = Header(default=None, description="Provisoire : UUID de l'utilisateur"),
 ) -> UUID:
+    return await identifier(depots, x_user_id)
+
+
+async def identifier(depots: Depots, x_user_id: str | None) -> UUID:
+    """Vérification commune aux routes et au canal temps réel : identifiant d'un utilisateur existant, sinon 401."""
     if x_user_id is None:
         raise HTTPException(status_code=401, detail="Utilisateur non identifié (en-tête X-User-Id manquant).")
     try:

@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.conftest import en_tete
 
@@ -251,3 +252,44 @@ async def test_projet_verrouille(client_db, monde, db_session, monkeypatch):
     _, login = await _creer_compte(db_session)
     assert (await _inviter(client_db, monde, _corps(login))).status_code == 201
     assert verrous == [True]
+
+
+# --- Annonce à la séance ------------------------------------------------------------------------
+
+
+@pytest.fixture
+def annonces(monkeypatch):
+    """Messages confiés aux séances par les routes."""
+    from app.services.temps_reel import GestionnaireSeances
+
+    recues = []
+
+    async def noter(_self, id_projet, message):
+        recues.append((id_projet, message.model_dump(mode="json")))
+
+    monkeypatch.setattr(GestionnaireSeances, "notifier", noter)
+    return recues
+
+
+async def test_invitation_annoncee_a_la_seance(client_db, monde, db_session, annonces):
+    _, login = await _creer_compte(db_session)
+    r = await _inviter(client_db, monde, _corps(login))
+    assert annonces == [(monde["projet"], {"type": "participant_ajoute", "participant": r.json()})]
+
+
+@pytest.mark.parametrize("corps", [_corps("inconnu-xyz"), _corps("x", concepteur=False), {}])
+async def test_refus_non_annonce(client_db, monde, annonces, corps):
+    assert (await _inviter(client_db, monde, corps)).status_code >= 400
+    assert annonces == []
+
+
+async def test_rien_annonce_si_la_validation_echoue(client_db, monde, db_session, annonces, monkeypatch):
+    _, login = await _creer_compte(db_session)
+
+    async def echec(_self):
+        raise RuntimeError("commit impossible")
+
+    monkeypatch.setattr(AsyncSession, "commit", echec)
+    with pytest.raises(RuntimeError):
+        await _inviter(client_db, monde, _corps(login))
+    assert annonces == []

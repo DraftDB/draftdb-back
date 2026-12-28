@@ -105,6 +105,7 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `GET /api/projets/{id_projet}/versions/{id_version}` | CU 3.2 Consulter une version antérieure | participant | 200 la version et son diagramme figé |
 | `POST /api/projets/{id_projet}/participants` | CU 1.2 Inviter un participant | responsable | 201 le participant |
 | `GET /api/projets/{id_projet}/participants` | CU 1.2 Lister les participants | participant | 200 `{id_responsable, participants}` |
+| WebSocket `/api/projets/{id_projet}/temps-reel` | CU 1.2 Canal de la séance : présents, arrivées, départs, invitations | participant | `auth_ok` puis les messages |
 
 ### Droits d'accès
 
@@ -136,10 +137,10 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 
 | Exigence | Résumé | Prio. | Cas d'utilisation | État | Ce qui existe |
 |---|---|---|---|---|---|
-| EX-01 | Travail simultané sans perte, même après coupure | Must | CU 2.1 à 2.4 | 🟡 | Ajout, modification et suppression de table, ajout et suppression de relation côté serveur, numérotés sous verrou ; pas de temps réel |
+| EX-01 | Travail simultané sans perte, même après coupure | Must | CU 2.1 à 2.4 | 🟡 | Ajout, modification et suppression de table, ajout et suppression de relation côté serveur, numérotés sous verrou ; diffusion des modifications à venir |
 | EX-03 | Script de migration exécutable sans retouche | Must | CU 3.6 | ⬜ | |
 | EX-04 | Voir avant migration ce qui sera supprimé ou perdu | Must | CU 3.6 | ⬜ | |
-| EX-06 | Modifications visibles chez les autres sans attente | Must | CU 2.1, 2.2 | ⬜ | Temps réel à venir |
+| EX-06 | Modifications visibles chez les autres sans attente | Must | CU 2.1, 2.2 | ⬜ | Canal ouvert ; diffusion des modifications à venir |
 | EX-08 | Seules les personnes invitées accèdent au projet | Must | CU 0.1 à 0.3, 1.1 à 1.4, 1.6 | 🟡 | Contrôle d'accès par projet (403) ; identification provisoire ; invitation d'un compte existant (CU 1.2) ; comptes, changement de rôles et retrait à faire |
 | EX-09 | Exporter le schéma pour le réutiliser | Must | CU 3.7 | ⬜ | |
 | EX-14 | Démarrer un projet depuis le dump d'une base existante | Must | CU 1.5 | ✅ | `POST …/import` |
@@ -171,15 +172,16 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 
 ## 5. Temps réel
 
-**Non réalisé.** Le dossier prévoit un canal WebSocket (`pycrdt-websocket`, côté navigateur `Yjs`) pour :
+**Partiel.** Principe : **REST écrit, WebSocket diffuse** (JSON, sans Yjs), avec des séances en mémoire : le serveur doit
+tourner en **une seule instance**. Le canal est décrit dans [`CONTRAT_API.md`](CONTRAT_API.md), § 3.14.
 
-- la synchronisation des modifications entre participants (objectif : moins de 500 ms) ;
-- la présence (qui est connecté, sur quel élément) ;
-- la prise de main et sa libération automatique.
+- Fait : connexion au canal, liste des connectés, arrivées et départs, annonce d'une invitation.
+- À faire : diffusion des modifications du schéma (objectif : moins de 500 ms), position des tables, sélection et
+  déplacements en direct, prise de main et sa libération automatique.
 
-Aujourd'hui, un ajout, une modification ou une suppression de table est enregistré côté serveur mais n'est **pas poussé** aux autres
-participants : le front recharge le projet avec `GET /api/projets/{id_projet}`. Le numéro de séquence
-(`numero_sequence`) est déjà attribué à chaque modification, pour servir de repère quand le temps réel arrivera.
+En attendant la diffusion, un ajout, une modification ou une suppression de table est enregistré mais n'est **pas poussé**
+aux autres participants : le front recharge le projet avec `GET /api/projets/{id_projet}`. Le numéro de séquence
+(`numero_sequence`) sert de repère.
 
 ---
 

@@ -1021,6 +1021,58 @@ Liste les participants : **le responsable en premier**, puis les autres par `log
 
 ---
 
+### 3.14 WebSocket `/api/projets/{id_projet}/temps-reel` (CU 1.2)
+
+Principe : **REST écrit, WebSocket diffuse.** Le canal ne modifie rien : le serveur y pousse les nouvelles de la séance.
+Trames texte JSON seulement ; `ws://` en développement, `wss://` derrière HTTPS. Une connexion par **onglet**.
+
+**Ouverture**
+
+1. Le client ouvre le canal, puis envoie **en premier**, sous 5 s :
+   `{"type": "auth", "id_utilisateur": "00000000-0000-0000-0000-000000000001"}` (identification provisoire, comme
+   `X-User-Id`).
+2. Le serveur répond `auth_ok`, toujours son premier message :
+
+```json
+{"type": "auth_ok", "id_connexion": "c1a5298f-9396-4e2b-8c58-2f1b0c7f9d11", "numero_sequence": 0,
+ "roles": {"est_concepteur": true, "est_relecteur": false, "est_responsable": true},
+ "connectes": [{"est_concepteur": true, "est_relecteur": false, "est_responsable": true,
+                "id_connexion": "c1a5298f-9396-4e2b-8c58-2f1b0c7f9d11",
+                "id_utilisateur": "00000000-0000-0000-0000-000000000001", "login": "responsable",
+                "id_element": null}]}
+```
+
+`connectes` a une entrée par onglet, **celui du client compris** : regrouper par `id_utilisateur` pour l'affichage.
+
+**Messages du serveur**
+
+| `type` | Contenu | Envoyé à | Quand |
+|---|---|---|---|
+| `auth_ok` | voir ci-dessus | la nouvelle connexion | après un `auth` accepté |
+| `connexion_ouverte` | `connexion` : une entrée de `connectes` | les autres | un onglet arrive |
+| `connexion_fermee` | `id_connexion` | les autres | un onglet part |
+| `participant_ajoute` | `participant` : les champs du 201 de la route d'invitation (§ 3.12) | toute la séance | après une invitation validée |
+
+Le client traite `connexion_ouverte` et `connexion_fermee` par `id_connexion`, sans erreur si l'entrée est déjà connue
+ou absente (une arrivée simultanée à la sienne peut figurer dans `auth_ok` **et** être annoncée).
+
+Les messages envoyés par le client après `auth` sont pour l'instant **ignorés**.
+
+**Fermetures**
+
+| Code | Sens | Réaction du front |
+|---|---|---|
+| 4401 | `auth` absent, tardif ou mal formé, utilisateur inconnu | se réidentifier, ne pas réessayer en boucle |
+| 4404 | projet inexistant | retour aux projets |
+| 4403 | ne participe pas au projet | retour aux projets |
+| 1013 | client trop lent (256 messages en attente, ou envoi bloqué plus de 10 s) | se reconnecter |
+| autre (1006, 1011, 1012…) | coupure, erreur ou redémarrage | se reconnecter après 1 s, 2 s, 4 s… (30 s au plus) |
+
+Contrôles dans l'ordre : 4401, 4404, 4403. Un `id_projet` qui n'est pas un UUID est refusé **avant** l'ouverture.
+Après une reconnexion, recharger la liste des participants.
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -1038,6 +1090,7 @@ Liste les participants : **le responsable en premier**, puis les autres par `log
 | `GET …/versions/{id_version}` | 401 → 404 (projet) → 403 → 404 (version) → lecture et événement `CONSULTATION` |
 | `POST …/participants` | 401 → 404 → 403 → 422 (corps) → 422 (`AUCUN_ROLE`) → 422 (caractère NUL) → 404 (compte) → 409 → écriture |
 | `GET …/participants` | 401 → 404 → 403 → lecture |
+| WebSocket `…/temps-reel` | 4401 → 4404 → 4403 → `auth_ok` |
 
 ---
 
@@ -1080,6 +1133,7 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Droit de créer une version | Responsable du projet seulement (CU 3.1) ; tout participant peut lister et consulter (CU 3.2) |
 | Invitation (CU 1.2) | Le dossier ne donne ni cas détaillé ni contrat (seulement la matrice des droits, RG-06 et l'événement `INVITATION`) : routes, réponses et codes d'erreur sont à valider et à ajouter aux chapitres 4 et 5 |
 | Liste des participants | Non prévue par le dossier : ouverte à tout participant |
+| Canal temps réel | Messages JSON propres à DraftDB, **sans Yjs**, contrairement au dossier. `connexion_ouverte` et `connexion_fermee` sont proposés en plus : à reporter dans le dossier et à confirmer avec le front |
 
 ---
 
@@ -1098,7 +1152,9 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **Un changement par `PATCH`** : plusieurs propriétés à modifier, plusieurs requêtes ; la réponse donne la table à jour, à afficher telle quelle.
 - **Supprimer une colonne** : envoyer `supprimer_colonne` ; sur un 409, afficher les liens, demander, puis renvoyer avec `?confirme_suppression=true` (dans la requête).
 - **`avertissements` de `PATCH` est une liste** (vide ou non), `avertissement` son premier élément ou `null` : table sans clé primaire, relation incompatible.
-- **Pas de temps réel** pour l'instant : un ajout, une modification ou une suppression n'est pas poussé aux autres participants.
+- **Temps réel partiel** : le canal (§ 3.14) annonce les arrivées, les départs et les invitations. Un ajout, une modification
+  ou une suppression n'est pas encore poussé aux autres participants.
+- **Proxy** : le proxy de développement du front et le reverse proxy doivent laisser passer les WebSockets (`Upgrade`).
 - **Un dump n'est jamais envoyé** : seul le diagramme, le nom, le dialecte et la taille du fichier, et le rapport.
 - **Créer une version** : `POST …/versions` avec `nom` et `description` seulement ; le serveur fige lui-même le dernier
   état. Réservé au responsable (403 sinon) ; un nom déjà pris donne un 422 avec un `detail` en texte.

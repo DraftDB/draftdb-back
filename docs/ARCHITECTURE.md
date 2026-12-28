@@ -14,7 +14,7 @@ Le dossier de conception (chapitres 4 et 5, version 1.2) fait foi. Ce document l
 flowchart LR
     N["Navigateur<br/>éditeur ChartDB adapté<br/>(dépôt front)"] -- "HTTP, JSON<br/>préfixe /api" --> A["Serveur FastAPI<br/>(ce dépôt)"]
     A -- "SQL (SQLAlchemy asynchrone + asyncpg)" --> P[("PostgreSQL 16<br/>19 tables")]
-    N -. "temps réel (sprints suivants)<br/>pycrdt-websocket" .-> A
+    N -- "WebSocket, JSON<br/>temps réel" --> A
     A -. "jamais" .-> C["Bases du client<br/>MySQL, PostgreSQL"]
 ```
 
@@ -22,8 +22,8 @@ flowchart LR
 - Le serveur **fait foi** (P2) : il vérifie les droits et les règles, et calcule lui-même les numéros de séquence.
 - La base ne contient que les données de DraftDB. Le serveur **ne se connecte jamais aux bases du client** et ne
   conserve jamais le contenu d'un dump (P6).
-- Le temps réel (synchronisation, présence, prise de main) et l'authentification complète arrivent aux sprints
-  suivants (voir [§ 10](#10-limites-connues-et-évolutions-prévues)).
+- Temps réel : **REST écrit, WebSocket diffuse** (voir « Séances temps réel », § 4). La diffusion des modifications, la
+  prise de main et l'authentification complète arrivent ensuite (voir [§ 10](#10-limites-connues-et-évolutions-prévues)).
 
 ---
 
@@ -54,6 +54,7 @@ app/
                          + les dépendances projet_versionnable (responsable) et projet_consultable (participant)
     participants.py      POST et GET /api/projets/{id_projet}/participants
                          + la dépendance projet_administrable (responsable)
+    temps_reel.py        WebSocket /api/projets/{id_projet}/temps-reel
 
   services/              couche 2 : logique métier. Aucune requête, aucune session : ils appellent les dépôts
     acces.py             charger_projet, exiger_participant, exiger_responsable, exiger_concepteur
@@ -67,6 +68,7 @@ app/
     relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles), supprimer_relation (+ _relation_visible)
     versions.py          creer_version (CU 3.1), lister_versions et consulter_version (CU 3.2)
     participants.py      inviter_participant et lister_participants (CU 1.2)
+    temps_reel.py        GestionnaireSeances et Connexion (séances en mémoire), lire_acces
 
   repositories/          couche 3 : persistance. Seule couche qui écrit du SQL (SQLAlchemy, modèles ORM)
     depots.py            Depots (tous les dépôts d'une requête, sur la même session ; rollback())
@@ -100,6 +102,9 @@ app/
     relations.py         RelationAjout, RelationAjoutee, RelationSupprimee
     versions.py          VersionCreation, VersionCreee, VersionResume, VersionConsultee
     participants.py      Invitation, Participant, ListeParticipants
+    temps_reel.py        messages du canal temps réel
+
+  diffusion.py           SeancesRequete : les séances de l'application, pour les routes
     regles.py            règles de nommage (RG-10), Avertissement, avertissements de nommage, de clé primaire et de relation
                          (compatibilité de types : FAMILLES_TYPES, compatibilite_types)
     mots_reserves.py     mots réservés de MySQL 8.4 et de PostgreSQL 16 (avec leur source)
@@ -251,6 +256,20 @@ La base ajoute une garantie : `UNIQUE (id_projet, numero_sequence)` sur `operati
 la transaction. Vérifié avec 40 ajouts simultanés sur le même projet : 40 numéros distincts, de 1 à 40, sans trou.
 
 ---
+
+### Séances temps réel (CU 1.2)
+
+Un `GestionnaireSeances` par application (`application.state.seances`) garde en mémoire une séance par projet : le
+serveur doit donc tourner en **une seule instance** (un seul *worker* uvicorn). Chaque onglet est une `Connexion`, avec
+une file bornée (256 messages) et sa tâche d'écriture : annoncer un message revient à le déposer dans les files, sans
+attendre le réseau. Un client trop lent est fermé en 1013.
+
+Le canal n'utilise pas la session de la requête, qui retiendrait une connexion du pool pendant toute la séance :
+`FabriqueDepots` ouvre des sessions courtes. La connexion **rejoint la séance, puis relit** les rôles et le numéro de
+séquence : une nouvelle est ainsi soit dans ce qu'elle lit, soit dans sa file.
+
+Une route annonce un message par une tâche de fond (`BackgroundTasks`) : elle part après la validation de la
+transaction, et jamais si la route échoue.
 
 ## 5. Identification et droits
 
@@ -543,7 +562,7 @@ Corps d'erreur : `{"detail": …}`.
 | Sujet | État |
 |---|---|
 | Authentification | Provisoire (`X-User-Id`). Argon2, sessions et login : CU 0.1 à 0.3. |
-| Temps réel | Non réalisé. `pycrdt-websocket` pour la synchronisation, la présence et la prise de main. |
+| Temps réel | Canal ouvert (connectés, invitations). Diffusion des modifications, sélection et prise de main à venir. Une seule instance du serveur ; les messages du client sont ignorés après `auth`. |
 | Prise de main (RG-29) | Non contrôlée : l'ajout, la modification et la suppression de table, et l'ajout et la suppression de relation, ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
 | Contrôles de cohérence complets | Non réalisés (CU 2.5). Existent : avertissement « table sans clé primaire », avertissements de nommage et de type, et à l'ajout d'une relation `TYPE_INCOMPATIBLE`, `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE`, `RELATION_REFLEXIVE` (EX-05). |
 | Modification d'une relation | Non réalisée : le contrat de `PATCH` sur `…/relations/{id_relation}` n'est pas écrit. |
