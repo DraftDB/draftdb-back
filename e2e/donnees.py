@@ -354,3 +354,19 @@ def canal(base_url, id_projet, id_utilisateur=None):
 
 def recevoir(socket) -> dict:
     return json.loads(socket.recv(timeout=DELAI_S))
+
+
+@contextmanager
+def deux_canaux(base_url, id_projet, premier, second):
+    """Deux participants connectés, dans cet ordre ; les messages d'arrivée sont déjà consommés.
+
+    Rend (canal du premier, son `auth_ok`, canal du second). Le second n'est ouvert qu'une fois le premier accueilli :
+    sinon le serveur peut les traiter dans un ordre ou dans l'autre.
+    """
+    with canal(base_url, id_projet, premier) as a:
+        accueil = recevoir(a)
+        assert accueil["type"] == "auth_ok", accueil
+        with canal(base_url, id_projet, second) as b:
+            assert recevoir(b)["type"] == "auth_ok"
+            assert recevoir(a)["type"] == "connexion_ouverte"
+            yield a, accueil, b

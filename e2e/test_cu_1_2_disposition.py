@@ -6,7 +6,7 @@ disponible : tous les tests sont « extra ».
 
 import pytest
 
-from e2e.donnees import canal, diagramme_d1, en_tete, importer, ouvrir, recevoir
+from e2e.donnees import canal, deux_canaux, diagramme_d1, en_tete, importer, ouvrir, recevoir
 
 pytestmark = pytest.mark.cu("1.2")
 
@@ -41,9 +41,7 @@ def test_extra_renommer_ne_ramene_pas_la_table(api, base_url, projet, i):
     """Renommer une table déplacée par un autre ne la remet pas à son ancienne place"""
     importer(api, projet.id, projet.responsable, diagramme_d1(i))
     url = f"/api/projets/{projet.id}/tables/{i('t_cli')}"
-    with canal(base_url, projet.id, projet.responsable) as a, canal(base_url, projet.id, projet.concepteur2) as b:
-        assert recevoir(a)["type"] == "auth_ok" and recevoir(b)["type"] == "auth_ok"
-        assert recevoir(a)["type"] == "connexion_ouverte"
+    with deux_canaux(base_url, projet.id, projet.responsable, projet.concepteur2) as (a, _, b):
         assert _deplacer(api, projet, projet.responsable, {"id": i("t_cli"), "x": 700, "y": 80}).status_code == 200
         r = api.patch(url, json={"nature": "renommer_table", "name": "acheteur"}, headers=en_tete(projet.concepteur2))
         assert r.status_code == 200, r.text

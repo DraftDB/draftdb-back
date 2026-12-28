@@ -22,8 +22,7 @@ flowchart LR
 - Le serveur **fait foi** (P2) : il vérifie les droits et les règles, et calcule lui-même les numéros de séquence.
 - La base ne contient que les données de DraftDB. Le serveur **ne se connecte jamais aux bases du client** et ne
   conserve jamais le contenu d'un dump (P6).
-- Temps réel : **REST écrit, WebSocket diffuse** (voir « Séances temps réel », § 4). La présence, la
-  prise de main et l'authentification complète arrivent ensuite (voir [§ 10](#10-limites-connues-et-évolutions-prévues)).
+- Temps réel : **REST écrit, WebSocket diffuse** (voir « Séances temps réel », § 4). La prise de main et l'authentification complète arrivent ensuite (voir [§ 10](#10-limites-connues-et-évolutions-prévues)).
 
 ---
 
@@ -273,6 +272,10 @@ séquence : une nouvelle est ainsi soit dans ce qu'elle lit, soit dans sa file.
 
 Une route annonce un message par une tâche de fond (`BackgroundTasks`) : elle part après la validation de la
 transaction, et jamais si la route échoue.
+
+**Messages éphémères.** `presence`, `deplacement` et `curseur` sont contrôlés (8 Kio, 30 par seconde, forme, droits lus
+à la connexion) puis relayés aux autres sans rien lire ni écrire en base. Une file pleine les abandonne, sans fermer la
+connexion.
 
 **Diffusion des modifications.** `HistoriqueRepository` note dans `operations` chaque opération qu'il écrit. La
 dépendance `DIFFUSION` (`app/diffusion.py`), placée dans le décorateur d'une route d'écriture, programme leur envoi :
@@ -570,7 +573,7 @@ Corps d'erreur : `{"detail": …}`.
 | Sujet | État |
 |---|---|
 | Authentification | Provisoire (`X-User-Id`). Argon2, sessions et login : CU 0.1 à 0.3. |
-| Temps réel | Modifications du schéma, connectés et invitations diffusés. Sélection, déplacements en direct et prise de main à venir. Une seule instance du serveur ; les messages du client sont ignorés après `auth`. |
+| Temps réel | Modifications du schéma, connectés et invitations diffusés ; présence, déplacements et curseurs relayés. Prise de main à venir. Une seule instance du serveur. |
 | Prise de main (RG-29) | Non contrôlée : l'ajout, la modification et la suppression de table, et l'ajout et la suppression de relation, ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
 | Contrôles de cohérence complets | Non réalisés (CU 2.5). Existent : avertissement « table sans clé primaire », avertissements de nommage et de type, et à l'ajout d'une relation `TYPE_INCOMPATIBLE`, `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE`, `RELATION_REFLEXIVE` (EX-05). |
 | Modification d'une relation | Non réalisée : le contrat de `PATCH` sur `…/relations/{id_relation}` n'est pas écrit. |

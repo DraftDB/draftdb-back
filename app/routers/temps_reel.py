@@ -71,9 +71,8 @@ async def _tenir_la_seance(
             login, roles, numero_sequence = await lire_acces(depots, id_projet, connexion.connecte.id_utilisateur)
         connexion.connecte = connexion.connecte.model_copy(update={"login": login, **roles.model_dump()})
         seances.accueillir(id_projet, connexion, numero_sequence)
-        # Les messages du client sont ignorés pour l'instant (présence et déplacements : à venir).
-        while (await socket.receive())["type"] != "websocket.disconnect":
-            pass
+        while (trame := await socket.receive())["type"] != "websocket.disconnect":
+            seances.recevoir(id_projet, connexion, trame.get("text"))
 
 
 @router.websocket("/projets/{id_projet}/temps-reel")

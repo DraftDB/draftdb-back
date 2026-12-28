@@ -7,26 +7,47 @@ retarde ni la requête qui écrit, ni les autres clients.
 
 import asyncio
 import logging
+import time
+from collections import deque
 from collections.abc import Generator
 from contextlib import contextmanager, suppress
 from typing import Protocol
 from uuid import UUID
 
 from fastapi import WebSocketDisconnect
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.repositories import Depots
 from app.schemas.temps_reel import (
+    LECTEUR_MESSAGE,
     AuthOk,
+    CodeErreur,
     Connecte,
     ConnexionFermee,
     ConnexionOuverte,
+    Curseur,
+    CurseurRelaye,
+    Deplacement,
+    DeplacementRelaye,
+    Erreur,
+    MessageClient,
     OperationAppliquee,
+    Presence,
+    PresenceRelayee,
     Roles,
 )
 
 TAILLE_FILE = 256  # messages en attente par connexion
 DELAI_ENVOI_S = 10
+TAILLE_MAX_MESSAGE = 8 * 1024  # octets, message d'un client
+MESSAGES_PAR_SECONDE = 30  # par connexion
+
+_RELAIS: dict[type[BaseModel], type[BaseModel]] = {
+    Presence: PresenceRelayee,
+    Deplacement: DeplacementRelaye,
+    Curseur: CurseurRelaye,
+}
+horloge = time.monotonic  # remplacée par les tests
 
 # Codes de fermeture du canal
 FERMETURE_ERREUR = 1011
@@ -44,6 +65,15 @@ class RefusCanalError(Exception):
     def __init__(self, code: int) -> None:
         super().__init__(code)
         self.code = code
+
+
+class MessageRefuseError(Exception):
+    """Message d'un client refusé ; `code` et le texte lui sont renvoyés."""
+
+    def __init__(self, code: CodeErreur, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
 
 
 class Socket(Protocol):
@@ -73,6 +103,23 @@ async def lire_acces(depots: Depots, id_projet: UUID, id_utilisateur: UUID) -> t
     return participation["login"], roles, projet["numero_sequence"]
 
 
+def lire_message(texte: str | None, auteur: Connecte) -> MessageClient:
+    """Contrôle la taille, la forme puis les droits d'un message de client."""
+    if texte is None:  # trame binaire
+        raise MessageRefuseError("MESSAGE_INVALIDE", "Seules les trames texte JSON sont acceptées.")
+    if len(texte.encode("utf-8")) > TAILLE_MAX_MESSAGE:
+        raise MessageRefuseError("MESSAGE_TROP_GROS", "Un message ne dépasse pas 8 Kio.")
+    try:
+        message = LECTEUR_MESSAGE.validate_json(texte)
+    except ValidationError as err:
+        if err.errors()[0]["type"] == "union_tag_invalid":
+            raise MessageRefuseError("TYPE_INCONNU", "Type de message inconnu.") from err
+        raise MessageRefuseError("MESSAGE_INVALIDE", "Message mal formé.") from err
+    if isinstance(message, Deplacement) and not auteur.est_concepteur:  # rôles lus à la connexion
+        raise MessageRefuseError("DROIT_INSUFFISANT", "Seul un concepteur peut déplacer une table.")
+    return message
+
+
 class Connexion:
     """Un onglet connecté : son identité, sa file d'envoi et la tâche qui la vide."""
 
@@ -83,6 +130,17 @@ class Connexion:
         self._ecriture: asyncio.Task | None = None
         self._fermeture: asyncio.Task | None = None
         self._fermee = False
+        self._recus: deque[float] = deque()  # instants des messages de la dernière seconde
+
+    def dans_le_rythme(self) -> bool:
+        """Compte un message reçu ; faux au-delà de la fréquence admise (il sera ignoré)."""
+        maintenant = horloge()
+        while self._recus and maintenant - self._recus[0] >= 1:
+            self._recus.popleft()
+        if len(self._recus) >= MESSAGES_PAR_SECONDE:
+            return False
+        self._recus.append(maintenant)
+        return True
 
     @property
     def id_connexion(self) -> UUID:
@@ -178,6 +236,23 @@ class GestionnaireSeances:
         finally:
             self.quitter(id_projet, connexion)
 
+    def recevoir(self, id_projet: UUID, connexion: Connexion, texte: str | None) -> None:
+        """Message d'un client : relayé aux **autres** connexions du projet, sans rien lire ni écrire en base."""
+        if not connexion.dans_le_rythme():
+            return
+        try:
+            message = lire_message(texte, connexion.connecte)
+        except MessageRefuseError as refus:
+            erreur = Erreur(code=refus.code, message=refus.message)
+            connexion.deposer(erreur.model_dump_json(), durable=False)
+            return
+        if isinstance(message, Presence):  # retenu pour les prochains arrivants (`auth_ok`)
+            connexion.connecte = connexion.connecte.model_copy(update={"id_element": message.id_element})
+        # L'auteur est ajouté par le serveur : un client ne peut pas se faire passer pour un autre.
+        auteur = {"id_connexion": connexion.id_connexion, "id_utilisateur": connexion.connecte.id_utilisateur}
+        relaye = _RELAIS[type(message)].model_validate({**message.model_dump(exclude={"type"}), **auteur})
+        self._deposer(id_projet, relaye, sauf=connexion.id_connexion, durable=False)
+
     async def notifier(self, id_projet: UUID, message: BaseModel) -> None:
         """Message durable à toute la séance du projet (sans effet si personne n'est connecté).
 
@@ -197,8 +272,8 @@ class GestionnaireSeances:
         except Exception:  # ruff: ignore[blind-except]  # pylint: disable=broad-exception-caught
             journal.exception("Diffusion impossible pour le projet %s", id_projet)
 
-    def _deposer(self, id_projet: UUID, message: BaseModel, *, sauf: UUID | None = None) -> None:
+    def _deposer(self, id_projet: UUID, message: BaseModel, *, sauf: UUID | None = None, durable: bool = True) -> None:
         texte = message.model_dump_json()
         for connexion in self.connexions(id_projet):
             if connexion.id_connexion != sauf:
-                connexion.deposer(texte)
+                connexion.deposer(texte, durable=durable)

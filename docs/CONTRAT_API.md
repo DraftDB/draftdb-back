@@ -1049,6 +1049,8 @@ Trames texte JSON seulement ; `ws://` en développement, `wss://` derrière HTTP
 | `type` | Contenu | Envoyé à | Quand |
 |---|---|---|---|
 | `auth_ok` | voir ci-dessus | la nouvelle connexion | après un `auth` accepté |
+| `presence`, `deplacement`, `curseur` | voir « Messages éphémères » | les autres | un client les envoie |
+| `erreur` | `code`, `message` | l'auteur seul | message refusé |
 | `connexion_ouverte` | `connexion` : une entrée de `connectes` | les autres | un onglet arrive |
 | `connexion_fermee` | `id_connexion` | les autres | un onglet part |
 | `participant_ajoute` | `participant` : les champs du 201 de la route d'invitation (§ 3.12) | toute la séance | après une invitation validée |
@@ -1057,7 +1059,60 @@ Trames texte JSON seulement ; `ws://` en développement, `wss://` derrière HTTP
 Le client traite `connexion_ouverte` et `connexion_fermee` par `id_connexion`, sans erreur si l'entrée est déjà connue
 ou absente (une arrivée simultanée à la sienne peut figurer dans `auth_ok` **et** être annoncée).
 
-Les messages envoyés par le client après `auth` sont pour l'instant **ignorés**.
+**Messages éphémères** (du client, après `auth_ok`)
+
+Relayés aux **autres** connexions du projet, jamais enregistrés ni garantis (un message peut être abandonné si un client
+est lent).
+
+| `type` | Exemple | Droits |
+|---|---|---|
+| `presence` (élément sélectionné) | `{"type": "presence", "id_element": "tbl_client"}`, ou `null` | tout participant |
+| `deplacement` (pendant le glisser, 1 à 50 tables) | `{"type": "deplacement", "numero_sequence": 42, "tables": [{"id": "tbl_client", "x": 130, "y": 42}]}` | concepteur |
+| `curseur` | `{"type": "curseur", "x": 512.5, "y": 88}` | tout participant |
+
+`numero_sequence` est le dernier numéro appliqué par l'auteur au moment de l'envoi. Le serveur ajoute l'auteur :
+
+```json
+{"type": "presence", "id_connexion": "e07b6c1a-52b4-4d0e-9a59-6b0d3f6f8a02",
+ "id_utilisateur": "00000000-0000-0000-0000-000000000001", "id_element": "tbl_client"}
+```
+
+La sélection est retenue : un nouvel arrivant la lit dans `connectes[].id_element`.
+
+**Limites** : 8 Kio par message, 30 messages par seconde et par connexion (au-delà, ils sont **ignorés** sans erreur).
+Envoyer au plus un message toutes les 50 ms.
+
+Un message refusé reçoit une erreur, à l'auteur seul ; le canal reste ouvert :
+
+```json
+{"type": "erreur", "code": "DROIT_INSUFFISANT", "message": "Seul un concepteur peut déplacer une table."}
+```
+
+| `code` | Cas |
+|---|---|
+| `MESSAGE_INVALIDE` | pas du JSON, trame binaire, champ absent, inconnu ou hors limites |
+| `TYPE_INCONNU` | `type` inconnu (un second `auth` compris) |
+| `MESSAGE_TROP_GROS` | plus de 8 Kio |
+| `DROIT_INSUFFISANT` | `deplacement` sans le rôle de concepteur |
+
+**Fin d'un déplacement (à appliquer par le front)**
+
+Le client garde deux positions par table : l'**enregistrée** (`GET`, `apres`, `disposition`) et une **temporaire**,
+tirée des messages `deplacement`. Il affiche la temporaire si elle existe. Une opération reçue pendant un glisser, un
+renommage par exemple, met à jour l'enregistrée sans faire sauter la table ; l'auteur du glisser fait de même.
+
+1. **Au relâchement**, l'auteur annule l'envoi en attente, n'envoie plus de `deplacement` pour ce geste, puis appelle
+   `PATCH …/disposition`.
+2. À la réception de l'opération `disposition`, chacun enregistre la position, retire la temporaire et retient le
+   numéro de l'opération pour chaque table.
+3. Un `deplacement` arrivé en retard est **ignoré**, table par table, si son `numero_sequence` est inférieur au numéro
+   de la dernière `disposition` de la table (après un `GET`, au numéro du `GET`).
+4. À `connexion_fermee`, retirer les positions temporaires venues de cet `id_connexion`.
+5. Geste abandonné ou `PATCH` refusé (proposé, à confirmer) : retirer une position temporaire sans nouveau message
+   depuis 5 s ; l'auteur qui garde la souris immobile renvoie sa position toutes les 2 s ; chez lui, un refus ramène la
+   table à la position enregistrée.
+
+Le serveur ne garde aucune position temporaire.
 
 **`operation_appliquee`**
 
@@ -1212,6 +1267,7 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Invitation (CU 1.2) | Le dossier ne donne ni cas détaillé ni contrat (seulement la matrice des droits, RG-06 et l'événement `INVITATION`) : routes, réponses et codes d'erreur sont à valider et à ajouter aux chapitres 4 et 5 |
 | Liste des participants | Non prévue par le dossier : ouverte à tout participant |
 | Canal temps réel | Messages JSON propres à DraftDB, **sans Yjs**, contrairement au dossier. `connexion_ouverte` et `connexion_fermee` sont proposés en plus : à reporter dans le dossier et à confirmer avec le front |
+| Messages éphémères | Le dossier n'admet que la présence sur le canal : `deplacement` et `curseur` sont des ajouts, à reporter dans le dossier |
 | Disposition des tables | Route non prévue par le dossier. Choix **à confirmer avec le front** : un déplacement est une opération numérotée (la position est dans les instantanés de version, RG-16 et RG-17) ; réservé aux concepteurs ; route à part, pour qu'un geste sur plusieurs tables reste une seule opération |
 
 ---

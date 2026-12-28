@@ -315,7 +315,8 @@ Le test 10 a été **vérifié** en retirant le verrou `FOR UPDATE` sur une copi
 
 Fichiers : `e2e/test_cu_1_2_inviter.py` , `e2e/test_cu_1_2_temps_reel.py` (canal WebSocket) et
 `e2e/test_cu_1_2_diffusion.py` (diffusion des modifications) et
-`e2e/test_cu_1_2_disposition.py` (position et couleur)
+`e2e/test_cu_1_2_disposition.py` (position et couleur) et
+`e2e/test_cu_1_2_ephemeres.py` (présence, déplacements en direct, curseurs)
 
 `e2e/test_cu_1_2_inviter.py` · Routes : `POST /api/projets/{id_projet}/participants` · Cahier DRAFTDB-104
 **non disponible** : tous les cas sont `extra`, et les attendus viennent de la matrice des droits, de RG-06 et du
@@ -343,6 +344,9 @@ contrat proposé (le dossier ne détaille pas ce CU).
 | `test_extra_deplacement_enregistre_et_recu` | Deux tables déplacées : une opération, reçue et enregistrée | EX-06, RG-16 |
 | `test_extra_renommer_ne_ramene_pas_la_table` | A déplace, B renomme : la nouvelle position reste chez les deux | EX-01 |
 | `test_extra_relecteur_ne_deplace_pas` | 403 pour un relecteur, position inchangée | RG-06 |
+| `test_extra_presence_deplacement_et_curseur_relayes` | Les trois messages arrivent à l'autre, avec l'auteur | EX-02 |
+| `test_extra_relecteur_ne_deplace_pas_en_direct` | `erreur` à l'auteur, qui reste connecté | RG-06 |
+| `test_extra_auteur_coupe_en_plein_glisser` | `connexion_fermee` reçu ; position et historique inchangés | |
 
 ## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
 

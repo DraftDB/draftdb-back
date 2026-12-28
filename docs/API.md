@@ -142,12 +142,12 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 | EX-01 | Travail simultané sans perte, même après coupure | Must | CU 2.1 à 2.4 | 🟡 | Ajout, modification et suppression de table, ajout et suppression de relation côté serveur, numérotés sous verrou ; diffusion aux autres participants faite ; reprise après coupure côté front |
 | EX-03 | Script de migration exécutable sans retouche | Must | CU 3.6 | ⬜ | |
 | EX-04 | Voir avant migration ce qui sera supprimé ou perdu | Must | CU 3.6 | ⬜ | |
-| EX-06 | Modifications visibles chez les autres sans attente | Must | CU 2.1, 2.2 | 🟡 | Modifications du schéma et des positions diffusées par le canal ; présence à venir |
+| EX-06 | Modifications visibles chez les autres sans attente | Must | CU 2.1, 2.2 | 🟡 | Modifications du schéma et des positions diffusées par le canal ; reprise après coupure côté front |
 | EX-08 | Seules les personnes invitées accèdent au projet | Must | CU 0.1 à 0.3, 1.1 à 1.4, 1.6 | 🟡 | Contrôle d'accès par projet (403) ; identification provisoire ; invitation d'un compte existant (CU 1.2) ; comptes, changement de rôles et retrait à faire |
 | EX-09 | Exporter le schéma pour le réutiliser | Must | CU 3.7 | ⬜ | |
 | EX-14 | Démarrer un projet depuis le dump d'une base existante | Must | CU 1.5 | ✅ | `POST …/import` |
 | EX-15 | Migration produite uniquement depuis une version approuvée | Must | CU 3.4 à 3.6 | ⬜ | |
-| EX-02 | Voir qui travaille et sur quelle partie | Should | CU 2.1, 2.2 | ⬜ | |
+| EX-02 | Voir qui travaille et sur quelle partie | Should | CU 2.1, 2.2 | 🟡 | Connectés, élément sélectionné et curseurs relayés par le canal ; affichage côté front |
 | EX-05 | Être prévenu quand une modification pose problème | Should | CU 2.1 à 2.5 | 🟡 | Avertissements « table sans clé primaire » (ajout et modification), « relation incompatible » (modification), types incompatibles ou différents, relation en double et relation réflexive (ajout d'une relation), mots réservés et noms à protéger (ajout et import), types inconnus (import) ; vérification complète à faire |
 | EX-07 | Retrouver l'état du schéma à une date antérieure | Should | CU 1.6, 3.1 à 3.3 | 🟡 | Ouverture du dernier état ; création, liste et consultation des versions nommées (CU 3.1, 3.2) ; comparaison à faire (CU 3.3) |
 | EX-10 | Commenter une table ou une colonne | Should | CU 2.8, 2.9 | ⬜ | |
@@ -180,7 +180,8 @@ tourner en **une seule instance**. Le canal est décrit dans [`CONTRAT_API.md`](
 - Fait : connexion au canal, liste des connectés, arrivées et départs, annonce d'une invitation, diffusion des
   modifications du schéma (ajout, modification et suppression de table, ajout et suppression de relation, import, position et couleur des tables).
   Mesuré sur 100 tables de 10 colonnes avec 10 clients, en local : 123 ms au 95e centile (objectif : 500 ms).
-- À faire : sélection et déplacements en direct (pendant le glisser), prise de main et sa libération
+- Fait aussi : sélection, déplacements pendant le glisser et curseurs, relayés sans être enregistrés.
+- À faire : prise de main et sa libération
   automatique.
 
 ---

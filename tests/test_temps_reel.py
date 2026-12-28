@@ -46,14 +46,14 @@ async def _laisser_tourner():
         await asyncio.sleep(0)
 
 
-def _connexion(socket, login="alice", id_utilisateur=None):
+def _connexion(socket, login="alice", id_utilisateur=None, concepteur=True):
     return Connexion(
         socket,
         Connecte(
             id_connexion=uuid4(),
             id_utilisateur=id_utilisateur or uuid4(),
             login=login,
-            est_concepteur=True,
+            est_concepteur=concepteur,
             est_relecteur=False,
             est_responsable=False,
         ),
@@ -173,3 +173,118 @@ async def test_erreur_d_envoi_sans_effet_sur_les_autres(seances):
     await _laisser_tourner()
     assert casse.codes == [1011]
     assert sain.types() == ["auth_ok", "note"] and sain.codes == []
+
+
+# --- Messages éphémères --------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def duo(seances):
+    """Auteur et observateur dans la même séance, messages d'arrivée déjà consommés."""
+    projet, sa, sb = uuid4(), SocketFactice(), SocketFactice()
+    a = _entrer(seances, projet, sa)
+    b = _entrer(seances, projet, sb)
+    await _laisser_tourner()
+    sa.recus.clear()
+    sb.recus.clear()
+    return projet, a, sa, b, sb
+
+
+def _envoyer(seances, projet, connexion, message):
+    seances.recevoir(projet, connexion, message if isinstance(message, str) else json.dumps(message))
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"type": "presence", "id_element": "tbl_client"},
+        {"type": "presence", "id_element": None},
+        {"type": "deplacement", "numero_sequence": 42, "tables": [{"id": "tbl_client", "x": 130, "y": 42}]},
+        {"type": "curseur", "x": 512.5, "y": 88},
+    ],
+)
+async def test_relaye_aux_autres_avec_l_auteur(seances, duo, message):
+    projet, a, sa, _, sb = duo
+    _envoyer(seances, projet, a, message)
+    await _laisser_tourner()
+    auteur = {"id_connexion": str(a.id_connexion), "id_utilisateur": str(a.connecte.id_utilisateur)}
+    assert sb.recus == [{**message, **auteur}]
+    assert sa.recus == []
+
+
+async def test_presence_visible_des_nouveaux_arrivants(seances, duo):
+    projet, a, *_ = duo
+    _envoyer(seances, projet, a, {"type": "presence", "id_element": "tbl_client"})
+    nouveau = SocketFactice()
+    _entrer(seances, projet, nouveau)
+    await _laisser_tourner()
+    presents = {c["id_connexion"]: c["id_element"] for c in nouveau.recus[0]["connectes"]}
+    assert presents[str(a.id_connexion)] == "tbl_client"
+
+
+@pytest.mark.parametrize(
+    ("message", "code"),
+    [
+        ("pas du JSON", "MESSAGE_INVALIDE"),
+        ("[" * 8000, "MESSAGE_INVALIDE"),
+        ("[]", "MESSAGE_INVALIDE"),
+        ({"x": 1}, "MESSAGE_INVALIDE"),
+        ({"type": "auth", "id_utilisateur": "x"}, "TYPE_INCONNU"),
+        ({"type": "operation_appliquee"}, "TYPE_INCONNU"),
+        ({"type": "presence"}, "MESSAGE_INVALIDE"),
+        ({"type": "presence", "id_element": "a" * 26}, "MESSAGE_INVALIDE"),
+        ({"type": "curseur", "x": 1, "y": 2, "z": 3}, "MESSAGE_INVALIDE"),
+        ({"type": "curseur", "x": 1000000, "y": 2}, "MESSAGE_INVALIDE"),
+        ({"type": "deplacement", "tables": [{"id": "a", "x": 1, "y": 2}]}, "MESSAGE_INVALIDE"),
+        ({"type": "deplacement", "numero_sequence": "1", "tables": [{"id": "a", "x": 1, "y": 2}]}, "MESSAGE_INVALIDE"),
+        ({"type": "deplacement", "numero_sequence": 1, "tables": []}, "MESSAGE_INVALIDE"),
+        (
+            {"type": "deplacement", "numero_sequence": 1, "tables": [{"id": "a", "x": 1, "y": 2}] * 51},
+            "MESSAGE_INVALIDE",
+        ),
+        (" " * 8193, "MESSAGE_TROP_GROS"),
+        ("é" * 4097, "MESSAGE_TROP_GROS"),  # la limite porte sur les octets
+    ],
+)
+async def test_message_refuse_a_l_auteur_seul(seances, duo, message, code):
+    projet, a, sa, _, sb = duo
+    _envoyer(seances, projet, a, message)
+    await _laisser_tourner()
+    assert [(m["type"], m["code"]) for m in sa.recus] == [("erreur", code)]
+    assert sb.recus == [] and sa.codes == []  # la connexion reste ouverte
+
+
+async def test_trame_binaire_refusee(seances, duo):
+    projet, a, sa, _, _ = duo
+    seances.recevoir(projet, a, None)
+    await _laisser_tourner()
+    assert sa.recus[0]["code"] == "MESSAGE_INVALIDE"
+
+
+async def test_deplacement_refuse_sans_le_role_de_concepteur(seances, duo):
+    projet, _, _, b, sb = duo
+    socket = SocketFactice()
+    relecteur = _connexion(socket, concepteur=False)
+    seances.rejoindre(projet, relecteur)
+    seances.accueillir(projet, relecteur, 0)
+    await _laisser_tourner()
+    sb.recus.clear()
+    _envoyer(seances, projet, relecteur, {"type": "deplacement", "numero_sequence": 0, "tables": [{"id": "a", "x": 1, "y": 2}]})
+    _envoyer(seances, projet, relecteur, {"type": "curseur", "x": 1, "y": 2})  # permis à tout participant
+    await _laisser_tourner()
+    assert socket.recus[-1]["code"] == "DROIT_INSUFFISANT"
+    assert [m["type"] for m in sb.recus] == ["curseur"]
+
+
+async def test_exces_de_messages_ignore_sans_erreur(seances, duo, monkeypatch):
+    projet, a, sa, _, sb = duo
+    maintenant = [1000.0]
+    monkeypatch.setattr(temps_reel, "horloge", lambda: maintenant[0])
+    for x in range(40):
+        _envoyer(seances, projet, a, {"type": "curseur", "x": x, "y": 0})
+    await _laisser_tourner()
+    assert [m["x"] for m in sb.recus] == list(range(30)) and sa.recus == []
+    maintenant[0] += 1
+    _envoyer(seances, projet, a, {"type": "curseur", "x": 99, "y": 0})
+    await _laisser_tourner()
+    assert sb.recus[-1]["x"] == 99

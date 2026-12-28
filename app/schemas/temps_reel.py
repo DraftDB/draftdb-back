@@ -1,10 +1,11 @@
 """Messages du canal temps réel (WebSocket /api/projets/{id_projet}/temps-reel), en trames texte JSON."""
 
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, TypeAdapter
 
+from app.schemas.chartdb import Coordonnee, IdChartDB
 from app.schemas.participants import Participant
 
 
@@ -66,3 +67,77 @@ class ConnexionOuverte(BaseModel):
 class ConnexionFermee(BaseModel):
     type: Literal["connexion_fermee"] = "connexion_fermee"
     id_connexion: UUID
+
+
+# --- Messages éphémères : relayés aux autres connexions, jamais enregistrés ni garantis -----------------------
+
+
+class _MessageClient(BaseModel):
+    # Un champ inconnu est refusé : le serveur ne relaie que ce qu'il connaît.
+    model_config = ConfigDict(extra="forbid")
+
+
+class Presence(_MessageClient):
+    """Élément sélectionné par l'auteur, ou null."""
+
+    type: Literal["presence"]
+    id_element: IdChartDB | None
+
+
+class PositionTable(_MessageClient):
+    id: IdChartDB
+    x: Coordonnee
+    y: Coordonnee
+
+
+class Deplacement(_MessageClient):
+    """Positions temporaires pendant un glisser. `numero_sequence` : dernier numéro appliqué par l'auteur."""
+
+    type: Literal["deplacement"]
+    numero_sequence: Annotated[StrictInt, Field(ge=0)]
+    tables: list[PositionTable] = Field(min_length=1, max_length=50)
+
+
+class Curseur(_MessageClient):
+    type: Literal["curseur"]
+    x: Coordonnee
+    y: Coordonnee
+
+
+MessageClient = Presence | Deplacement | Curseur
+LECTEUR_MESSAGE: TypeAdapter[MessageClient] = TypeAdapter(Annotated[MessageClient, Field(discriminator="type")])
+
+
+class _Relaye(BaseModel):
+    """Le serveur ajoute l'auteur au message qu'il relaie."""
+
+    id_connexion: UUID
+    id_utilisateur: UUID
+
+
+class PresenceRelayee(_Relaye):
+    type: Literal["presence"] = "presence"
+    id_element: str | None
+
+
+class DeplacementRelaye(_Relaye):
+    type: Literal["deplacement"] = "deplacement"
+    numero_sequence: int
+    tables: list[PositionTable]
+
+
+class CurseurRelaye(_Relaye):
+    type: Literal["curseur"] = "curseur"
+    x: float
+    y: float
+
+
+CodeErreur = Literal["MESSAGE_INVALIDE", "TYPE_INCONNU", "MESSAGE_TROP_GROS", "DROIT_INSUFFISANT"]
+
+
+class Erreur(BaseModel):
+    """À l'auteur d'un message refusé ; la connexion reste ouverte."""
+
+    type: Literal["erreur"] = "erreur"
+    code: CodeErreur
+    message: str
