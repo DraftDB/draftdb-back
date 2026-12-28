@@ -1052,11 +1052,45 @@ Trames texte JSON seulement ; `ws://` en développement, `wss://` derrière HTTP
 | `connexion_ouverte` | `connexion` : une entrée de `connectes` | les autres | un onglet arrive |
 | `connexion_fermee` | `id_connexion` | les autres | un onglet part |
 | `participant_ajoute` | `participant` : les champs du 201 de la route d'invitation (§ 3.12) | toute la séance | après une invitation validée |
+| `operation_appliquee` | voir ci-dessous | toute la séance, **auteur compris** | après une modification du schéma validée |
 
 Le client traite `connexion_ouverte` et `connexion_fermee` par `id_connexion`, sans erreur si l'entrée est déjà connue
 ou absente (une arrivée simultanée à la sienne peut figurer dans `auth_ok` **et** être annoncée).
 
 Les messages envoyés par le client après `auth` sont pour l'instant **ignorés**.
+
+**`operation_appliquee`**
+
+```json
+{"type": "operation_appliquee", "numero_sequence": 43, "cible": "colonne", "action": "modification",
+ "id_entite": "col_nom", "id_auteur": "00000000-0000-0000-0000-000000000001", "recharger": false,
+ "apres": {"id": "tbl_client", "name": "client", "...": "la table entière"}}
+```
+
+| Route | `cible` / `action` | `id_entite` | `apres` | Ce que fait le client |
+|---|---|---|---|---|
+| `POST …/tables` | `table` / `ajout` | table | la table | ajouter ou remplacer ; recharger si `recharger` (restauration : les relations réapparaissent) |
+| `PATCH`, table ou clé primaire | `table` / `modification` | table | table entière | remplacer |
+| `PATCH`, colonne | `colonne` / `modification` (aussi pour un ajout ou une suppression de colonne) | colonne | table entière | remplacer la table `apres.id`, retirer les relations d'une colonne disparue |
+| `DELETE …/tables` | `table` / `suppression` | table | `null` | retirer la table **et ses relations** |
+| `POST …/relations` | `relation` / `ajout` | relation | la relation | ajouter |
+| `DELETE …/relations` | `relation` / `suppression` | relation | `null` | retirer |
+| `POST …/import` | `projet` / `import` | `null` | `{"tables", "colonnes", "index", "relations"}` (nombres) | `recharger: true` : refaire le `GET` |
+
+Une requête refusée (401 à 422) n'envoie rien. Les positions, les zones, les notes, le commentaire d'une table, les
+index d'une table existante et la modification d'une relation n'ont pas encore de route : ils ne sont pas diffusés.
+
+**Règles à suivre par le client**
+
+1. **Ouverture** : connecter le canal, attendre `auth_ok`, garder les événements en attente, faire le
+   `GET /api/projets/{id}`, puis appliquer les événements dont le numéro dépasse celui du `GET`. Il n'y a pas de trou :
+   le `GET` lit le numéro **avant** le contenu, et réappliquer une opération est sans effet (`apres` est un état complet).
+2. **Chaque opération**, reçue par le canal **ou** par sa propre réponse HTTP, suit la même règle, `local` étant le
+   dernier numéro appliqué : `numero <= local`, ignorer ; `numero == local + 1`, appliquer ; `numero > local + 1`,
+   garder, et refaire le `GET` si le trou dure plus de 2 s (deux messages peuvent arriver dans le désordre).
+3. **Reconnexion** : si `auth_ok.numero_sequence == local`, rien à recharger, sinon reprendre la règle 1.
+4. **Modification sans réponse au moment d'une coupure** : recharger **d'abord**, puis renvoyer seulement ce qui manque.
+5. **Refus (4xx)** : annuler l'affichage anticipé.
 
 **Fermetures**
 
@@ -1152,8 +1186,9 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **Un changement par `PATCH`** : plusieurs propriétés à modifier, plusieurs requêtes ; la réponse donne la table à jour, à afficher telle quelle.
 - **Supprimer une colonne** : envoyer `supprimer_colonne` ; sur un 409, afficher les liens, demander, puis renvoyer avec `?confirme_suppression=true` (dans la requête).
 - **`avertissements` de `PATCH` est une liste** (vide ou non), `avertissement` son premier élément ou `null` : table sans clé primaire, relation incompatible.
-- **Temps réel partiel** : le canal (§ 3.14) annonce les arrivées, les départs et les invitations. Un ajout, une modification
-  ou une suppression n'est pas encore poussé aux autres participants.
+- **Temps réel** : le canal (§ 3.14) pousse les modifications du schéma, les arrivées, les départs et les invitations.
+  Les **positions** des tables ne sont pas encore enregistrées : ne pas brancher la diffusion avant la route de disposition,
+  sinon renommer une table déplacée la remettrait à son ancienne place.
 - **Proxy** : le proxy de développement du front et le reverse proxy doivent laisser passer les WebSockets (`Upgrade`).
 - **Un dump n'est jamais envoyé** : seul le diagramme, le nom, le dialecte et la taille du fichier, et le rapport.
 - **Créer une version** : `POST …/versions` avec `nom` et `description` seulement ; le serveur fige lui-même le dernier

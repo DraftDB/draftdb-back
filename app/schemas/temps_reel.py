@@ -45,6 +45,19 @@ class ParticipantAjoute(BaseModel):
     participant: Participant
 
 
+class OperationAppliquee(BaseModel):
+    """Une modification validée du schéma, envoyée à toute la séance, auteur compris."""
+
+    type: Literal["operation_appliquee"] = "operation_appliquee"
+    numero_sequence: int
+    cible: str
+    action: str
+    id_entite: str | None
+    id_auteur: UUID
+    recharger: bool  # le client doit refaire le GET : `apres` ne dit pas tout
+    apres: dict | None  # état après, au format ChartDB (P1) ; nul pour une suppression
+
+
 class ConnexionOuverte(BaseModel):
     type: Literal["connexion_ouverte"] = "connexion_ouverte"
     connexion: Connecte

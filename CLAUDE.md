@@ -88,6 +88,8 @@ docker-compose.e2e.yml  base PostgreSQL jetable des tests e2e (port 5434)
 
 Pour ajouter une fonctionnalité : un fichier dans `app/routers/` (+ `app/services/` et `app/schemas/`),
 puis l'inclure dans `app/main.py`.
+Une route qui modifie le schéma porte `dependencies=DIFFUSION` (`app/diffusion.py`), pour que les participants
+connectés reçoivent l'opération.
 
 ## Lancer le projet
 

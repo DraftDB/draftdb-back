@@ -231,7 +231,7 @@ Le front est dans un **dépôt séparé** de l'organisation [DraftDB](https://gi
 décrite dans son propre README. Ce serveur doit tourner en même temps, sur http://127.0.0.1:8000, avec ses routes sous
 `/api`.
 
-Le canal temps réel est un **WebSocket** : un proxy placé devant le serveur (celui de développement du front compris) doit
+Le canal temps réel (modifications en direct) est un **WebSocket** : un proxy placé devant le serveur (celui de développement du front compris) doit
 laisser passer l'`Upgrade`. Les séances sont en mémoire : lancer **une seule instance** (pas de `--workers`).
 
 > **Limite actuelle** : l'API ne configure pas encore de **CORS**. Si le front est servi depuis une autre adresse (un

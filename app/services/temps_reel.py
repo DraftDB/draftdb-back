@@ -16,7 +16,14 @@ from fastapi import WebSocketDisconnect
 from pydantic import BaseModel
 
 from app.repositories import Depots
-from app.schemas.temps_reel import AuthOk, Connecte, ConnexionFermee, ConnexionOuverte, Roles
+from app.schemas.temps_reel import (
+    AuthOk,
+    Connecte,
+    ConnexionFermee,
+    ConnexionOuverte,
+    OperationAppliquee,
+    Roles,
+)
 
 TAILLE_FILE = 256  # messages en attente par connexion
 DELAI_ENVOI_S = 10
@@ -177,6 +184,18 @@ class GestionnaireSeances:
         `async` pour qu'une tâche de fond l'exécute dans la boucle d'événements, et non dans un fil à part.
         """
         self._deposer(id_projet, message)
+
+    async def diffuser(self, id_projet: UUID, operations: list[dict]) -> None:
+        """Envoie à la séance les opérations écrites par une requête validée. Ne lève jamais.
+
+        La requête a déjà réussi : une panne ici ne doit pas la faire échouer. Les clients repèrent le trou grâce
+        au numéro de séquence et rechargent.
+        """
+        try:
+            for operation in operations:
+                self._deposer(id_projet, OperationAppliquee(**operation))
+        except Exception:  # ruff: ignore[blind-except]  # pylint: disable=broad-exception-caught
+            journal.exception("Diffusion impossible pour le projet %s", id_projet)
 
     def _deposer(self, id_projet: UUID, message: BaseModel, *, sauf: UUID | None = None) -> None:
         texte = message.model_dump_json()

@@ -6,12 +6,15 @@ de conception. Les identifiants ChartDB viennent de la fixture ``i`` (25 caract�
 
 from __future__ import annotations
 
+import json
 import threading
 from collections.abc import Callable
+from contextlib import contextmanager
 from typing import Any
 from uuid import UUID
 
 import httpx
+from websockets.sync.client import connect
 
 Ids = Callable[[str], str]
 
@@ -329,3 +332,25 @@ def en_meme_temps(url_serveur: str, appels: list[Callable[[httpx.Client], httpx.
 def ids_de(liste: list) -> set[str]:
     """Identifiants d'une liste de liens (objets avec « id », ou identifiants bruts)."""
     return {x["id"] if isinstance(x, dict) else x for x in liste}
+
+
+# ---------------------------------------------------------------------------------------------
+# Canal temps réel
+# ---------------------------------------------------------------------------------------------
+
+DELAI_S = 10
+
+
+@contextmanager
+def canal(base_url, id_projet, id_utilisateur=None):
+    """Ouvre le canal ; envoie le message `auth` si un utilisateur est donné."""
+    url = f"{base_url.replace('http', 'ws', 1)}/api/projets/{id_projet}/temps-reel"
+    # max_queue=None : un client qui ne lit pas tout doit quand même voir la réponse à sa fermeture
+    with connect(url, open_timeout=DELAI_S, close_timeout=2, max_queue=None) as socket:
+        if id_utilisateur is not None:
+            socket.send(json.dumps({"type": "auth", "id_utilisateur": str(id_utilisateur)}))
+        yield socket
+
+
+def recevoir(socket) -> dict:
+    return json.loads(socket.recv(timeout=DELAI_S))

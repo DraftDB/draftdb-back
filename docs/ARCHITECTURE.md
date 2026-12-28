@@ -22,7 +22,7 @@ flowchart LR
 - Le serveur **fait foi** (P2) : il vérifie les droits et les règles, et calcule lui-même les numéros de séquence.
 - La base ne contient que les données de DraftDB. Le serveur **ne se connecte jamais aux bases du client** et ne
   conserve jamais le contenu d'un dump (P6).
-- Temps réel : **REST écrit, WebSocket diffuse** (voir « Séances temps réel », § 4). La diffusion des modifications, la
+- Temps réel : **REST écrit, WebSocket diffuse** (voir « Séances temps réel », § 4). La position des tables, la
   prise de main et l'authentification complète arrivent ensuite (voir [§ 10](#10-limites-connues-et-évolutions-prévues)).
 
 ---
@@ -104,7 +104,7 @@ app/
     participants.py      Invitation, Participant, ListeParticipants
     temps_reel.py        messages du canal temps réel
 
-  diffusion.py           SeancesRequete : les séances de l'application, pour les routes
+  diffusion.py           SeancesRequete, et diffuser_operations (dépendance DIFFUSION des routes d'écriture)
     regles.py            règles de nommage (RG-10), Avertissement, avertissements de nommage, de clé primaire et de relation
                          (compatibilité de types : FAMILLES_TYPES, compatibilite_types)
     mots_reserves.py     mots réservés de MySQL 8.4 et de PostgreSQL 16 (avec leur source)
@@ -270,6 +270,11 @@ séquence : une nouvelle est ainsi soit dans ce qu'elle lit, soit dans sa file.
 
 Une route annonce un message par une tâche de fond (`BackgroundTasks`) : elle part après la validation de la
 transaction, et jamais si la route échoue.
+
+**Diffusion des modifications.** `HistoriqueRepository` note dans `operations` chaque opération qu'il écrit. La
+dépendance `DIFFUSION` (`app/diffusion.py`), placée dans le décorateur d'une route d'écriture, programme leur envoi :
+ni le corps des routes ni la signature des services ne changent. **Toute nouvelle route qui modifie le schéma doit la
+porter** (`tests/test_diffusion.py` le vérifie pour les routeurs qu'il liste : y ajouter les nouveaux).
 
 ## 5. Identification et droits
 
@@ -562,7 +567,7 @@ Corps d'erreur : `{"detail": …}`.
 | Sujet | État |
 |---|---|
 | Authentification | Provisoire (`X-User-Id`). Argon2, sessions et login : CU 0.1 à 0.3. |
-| Temps réel | Canal ouvert (connectés, invitations). Diffusion des modifications, sélection et prise de main à venir. Une seule instance du serveur ; les messages du client sont ignorés après `auth`. |
+| Temps réel | Modifications du schéma, connectés et invitations diffusés. Positions, sélection et prise de main à venir. Une seule instance du serveur ; les messages du client sont ignorés après `auth`. |
 | Prise de main (RG-29) | Non contrôlée : l'ajout, la modification et la suppression de table, et l'ajout et la suppression de relation, ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
 | Contrôles de cohérence complets | Non réalisés (CU 2.5). Existent : avertissement « table sans clé primaire », avertissements de nommage et de type, et à l'ajout d'une relation `TYPE_INCOMPATIBLE`, `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE`, `RELATION_REFLEXIVE` (EX-05). |
 | Modification d'une relation | Non réalisée : le contrat de `PATCH` sur `…/relations/{id_relation}` n'est pas écrit. |

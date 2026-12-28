@@ -313,7 +313,8 @@ Le test 10 a été **vérifié** en retirant le verrou `FOR UPDATE` sur une copi
 
 ## CU 1.2 · Inviter un participant
 
-Fichiers : `e2e/test_cu_1_2_inviter.py` et `e2e/test_cu_1_2_temps_reel.py` (canal WebSocket)
+Fichiers : `e2e/test_cu_1_2_inviter.py` , `e2e/test_cu_1_2_temps_reel.py` (canal WebSocket) et
+`e2e/test_cu_1_2_diffusion.py` (diffusion des modifications)
 
 `e2e/test_cu_1_2_inviter.py` · Routes : `POST /api/projets/{id_projet}/participants` · Cahier DRAFTDB-104
 **non disponible** : tous les cas sont `extra`, et les attendus viennent de la matrice des droits, de RG-06 et du
@@ -332,6 +333,12 @@ contrat proposé (le dossier ne détaille pas ce CU).
 | `test_extra_deux_clients_se_voient_arriver_et_partir` | `auth_ok`, `connexion_ouverte`, `connexion_fermee` | EX-02 |
 | `test_extra_invitation_annoncee_puis_invite_connecte` | `participant_ajoute` reçu en direct, puis l'invité se connecte | EX-06 |
 | `test_extra_les_sockets_ne_retiennent_pas_le_pool` | 20 canaux ouverts : l'ouverture du projet répond toujours | |
+| `test_extra_chaque_modification_est_recue` | A écrit, B reçoit ajout, modification, suppression et restauration | EX-06, RG-16 |
+| `test_extra_import_recu_avec_demande_de_rechargement` | Import : résumé et `recharger` | EX-06 |
+| `test_extra_auteur_recoit_aussi_son_operation` | L'auteur reçoit son opération | |
+| `test_extra_une_ecriture_refusee_n_est_pas_diffusee` | 403 et 422 : rien n'est envoyé | P2 |
+| `test_extra_le_relecteur_recoit_tout` | Le relecteur reçoit, sans pouvoir modifier | RG-06 |
+| `test_extra_ecritures_simultanees_sans_trou` | 20 écritures en même temps : numéros 1 à 20 | EX-01, RG-16 |
 
 ## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
 

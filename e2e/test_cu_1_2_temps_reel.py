@@ -5,34 +5,15 @@ Canal temps réel (WebSocket). Le cahier de recette (DRAFTDB-104) n'est pas enco
 """
 
 import json
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from uuid import uuid4
 
 import pytest
 from websockets.exceptions import ConnectionClosed, InvalidStatus
-from websockets.sync.client import connect
 
-from e2e.donnees import en_tete
+from e2e.donnees import DELAI_S, canal, en_tete, recevoir
 
 pytestmark = pytest.mark.cu("1.2")
-
-DELAI_S = 10
-
-
-@contextmanager
-def canal(base_url, id_projet, id_utilisateur=None):
-    """Ouvre le canal ; envoie le message `auth` si un utilisateur est donné."""
-    url = f"{base_url.replace('http', 'ws', 1)}/api/projets/{id_projet}/temps-reel"
-    # max_queue=None : un client qui ne lit pas tout doit quand même voir la réponse à sa fermeture
-    with connect(url, open_timeout=DELAI_S, close_timeout=2, max_queue=None) as socket:
-        if id_utilisateur is not None:
-            socket.send(json.dumps({"type": "auth", "id_utilisateur": str(id_utilisateur)}))
-        yield socket
-
-
-def recevoir(socket) -> dict:
-    return json.loads(socket.recv(timeout=DELAI_S))
-
 
 def code_de_fermeture(socket) -> int:
     with pytest.raises(ConnectionClosed) as erreur:
