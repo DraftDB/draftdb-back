@@ -34,7 +34,9 @@ from app.schemas.temps_reel import (
     OperationAppliquee,
     Presence,
     PresenceRelayee,
+    ResponsableTransmis,
     Roles,
+    RolesModifies,
 )
 
 TAILLE_FILE = 256  # messages en attente par connexion
@@ -115,7 +117,7 @@ def lire_message(texte: str | None, auteur: Connecte) -> MessageClient:
         if err.errors()[0]["type"] == "union_tag_invalid":
             raise MessageRefuseError("TYPE_INCONNU", "Type de message inconnu.") from err
         raise MessageRefuseError("MESSAGE_INVALIDE", "Message mal formé.") from err
-    if isinstance(message, Deplacement) and not auteur.est_concepteur:  # rôles lus à la connexion
+    if isinstance(message, Deplacement) and not auteur.est_concepteur:  # copie tenue à jour par `notifier`
         raise MessageRefuseError("DROIT_INSUFFISANT", "Seul un concepteur peut déplacer une table.")
     return message
 
@@ -257,8 +259,31 @@ class GestionnaireSeances:
         """Message durable à toute la séance du projet (sans effet si personne n'est connecté).
 
         `async` pour qu'une tâche de fond l'exécute dans la boucle d'événements, et non dans un fil à part.
+        Ne lève jamais : la requête a déjà réussi, et une erreur empêcherait les tâches de fond suivantes.
+        Un changement de rôles est d'abord recopié dans les connexions concernées, puis annoncé.
         """
-        self._deposer(id_projet, message)
+        try:
+            self._actualiser_roles(id_projet, message)
+            self._deposer(id_projet, message)
+        except Exception:  # ruff: ignore[blind-except]  # pylint: disable=broad-exception-caught
+            journal.exception("Notification impossible pour le projet %s", id_projet)
+
+    def _actualiser_roles(self, id_projet: UUID, message: BaseModel) -> None:
+        """Recopie les rôles annoncés dans toutes les connexions des personnes concernées (CU 1.3).
+
+        `connecte` est remplacé, jamais modifié sur place : la relecture faite à la connexion s'en sert pour savoir
+        si une annonce plus récente est passée.
+        """
+        if isinstance(message, RolesModifies):
+            participants = [message.participant]
+        elif isinstance(message, ResponsableTransmis):
+            participants = [message.nouveau_responsable, message.ancien_responsable]
+        else:
+            return
+        roles = {p.id_utilisateur: p.model_dump(include=set(Roles.model_fields)) for p in participants}
+        for connexion in self.connexions(id_projet):
+            if (nouveaux := roles.get(connexion.connecte.id_utilisateur)) is not None:
+                connexion.connecte = connexion.connecte.model_copy(update=nouveaux)
 
     async def diffuser(self, id_projet: UUID, operations: list[dict]) -> None:
         """Envoie à la séance les opérations écrites par une requête validée. Ne lève jamais.

@@ -46,6 +46,32 @@ class ParticipantAjoute(BaseModel):
     participant: Participant
 
 
+class RolesModifies(BaseModel):
+    """Nouveaux rôles d'un participant (CU 1.3) : l'état complet, à appliquer à toutes ses connexions."""
+
+    type: Literal["roles_modifies"] = "roles_modifies"
+    participant: Participant
+
+
+class ResponsableTransmis(BaseModel):
+    """Le rôle de responsable a changé de personne (CU 1.3) : l'état complet des deux participants."""
+
+    type: Literal["responsable_transmis"] = "responsable_transmis"
+    nouveau_responsable: Participant
+    ancien_responsable: Participant
+
+
+MotifFinMain = Literal["RETIREE", "RETRAIT"]
+
+
+class MainLiberee(BaseModel):
+    """La prise de main en cours a été terminée par le serveur (RG-28)."""
+
+    type: Literal["main_liberee"] = "main_liberee"
+    id_utilisateur: UUID
+    motif: MotifFinMain
+
+
 class OperationAppliquee(BaseModel):
     """Une modification validée du schéma, envoyée à toute la séance, auteur compris."""
 
