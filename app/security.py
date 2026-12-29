@@ -1,38 +1,47 @@
-"""Identification de l'utilisateur courant.
+"""Identification de l'utilisateur courant par son JWT d'accès (CU 0.2, EX-08).
 
-Sprint 1 : pas d'authentification. L'identifiant de l'utilisateur est lu dans l'en-tête
-X-User-Id (UUID d'un utilisateur existant). Quand le login (CU 0.2) sera développé,
-seul le corps de get_current_user changera : les routes qui en dépendent n'auront
-pas à être modifiées.
+Le JWT est vérifié sans lire la base : signature, date et contenu. Il dit QUI appelle ; les droits sur un projet sont
+relus en base à chaque requête (`app/services/acces.py`).
 """
 
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.repositories import Depots, DepotsRequete
+from app.config import Settings, get_settings
+from app.jetons import Identite, lire_jwt
 
-
-async def get_current_user(
-    depots: DepotsRequete,
-    x_user_id: str | None = Header(default=None, description="Provisoire : UUID de l'utilisateur"),
-) -> UUID:
-    return await identifier(depots, x_user_id)
+# auto_error=False : c'est nous qui répondons, avec le même 401 dans tous les cas.
+_BEARER = HTTPBearer(auto_error=False, description="JWT d'accès renvoyé par /api/auth/connexion")
 
 
-async def identifier(depots: Depots, x_user_id: str | None) -> UUID:
-    """Vérification commune aux routes et au canal temps réel : identifiant d'un utilisateur existant, sinon 401."""
-    if x_user_id is None:
-        raise HTTPException(status_code=401, detail="Utilisateur non identifié (en-tête X-User-Id manquant).")
-    try:
-        id_utilisateur = UUID(x_user_id)
-    except ValueError as err:
-        raise HTTPException(status_code=401, detail="Identifiant utilisateur invalide.") from err
+def identifier(reglages: Settings, jeton: str | None) -> Identite:
+    """Identité d'un JWT d'accès, sinon 401. Commune aux routes et au canal temps réel (§ 5.3.3)."""
+    identite = None if jeton is None else lire_jwt(reglages, jeton)
+    if identite is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Utilisateur non identifié : jeton d'accès absent, invalide ou expiré.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return identite
 
-    if not await depots.utilisateurs.existe(id_utilisateur):
-        raise HTTPException(status_code=401, detail="Utilisateur inconnu.")
-    return id_utilisateur
+
+# Les deux dépendances sont `async` sans rien attendre : sinon FastAPI les lancerait dans un fil d'exécution à part.
+async def get_identite(  # ruff: ignore[unused-async]
+    reglages: Annotated[Settings, Depends(get_settings)],
+    autorisation: Annotated[HTTPAuthorizationCredentials | None, Depends(_BEARER)],
+) -> Identite:
+    return identifier(reglages, None if autorisation is None else autorisation.credentials)
+
+
+IdentiteCourante = Annotated[Identite, Depends(get_identite)]
+
+
+async def get_current_user(identite: IdentiteCourante) -> UUID:  # ruff: ignore[unused-async]
+    return identite.id_utilisateur
 
 
 CurrentUser = Annotated[UUID, Depends(get_current_user)]

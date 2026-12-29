@@ -18,7 +18,7 @@ from app.database import get_session_async
 from app.routers import ouverture, tables, versions
 from app.schemas.versions import VersionCreation
 from app.services.temps_reel import GestionnaireSeances
-from tests.conftest import en_tete, i, session_de_la_requete
+from tests.conftest import EN_TETES_REFUSES, en_tete, i, session_de_la_requete
 
 integration = pytest.mark.integration
 
@@ -146,7 +146,7 @@ async def test_creation_nominale(client_v, monde, db_session):
 
 
 @integration
-@pytest.mark.parametrize("en_tetes", [{}, {"X-User-Id": "pas-un-uuid"}, {"X-User-Id": str(uuid4())}])
+@pytest.mark.parametrize("en_tetes", EN_TETES_REFUSES)
 async def test_401_et_rien_ecrit(client_v, monde, db_session, en_tetes):
     r = await client_v.post(
         f"/api/projets/{monde['projet']}/versions", json={"nom": "V1", "description": "d"}, headers=en_tetes

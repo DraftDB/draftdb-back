@@ -57,7 +57,7 @@ Les cas d'utilisation suivants sont réalisés côté serveur.
 | CU 3.1 Créer une version nommée | `POST /api/projets/{id_projet}/versions` | responsable du projet |
 | CU 3.2 Lister les versions, consulter une version antérieure | `GET /api/projets/{id_projet}/versions` et `…/versions/{id_version}` | participant du projet |
 
-L'identification est **provisoire** (en-tête `X-User-Id`) : les comptes et la connexion (CU 0.1 à 0.3) arrivent plus tard.
+Les comptes (création, connexion, mot de passe : CU 0.1 à 0.3) sont sous `/api/auth` ; `GET /api/projets` liste mes projets.
 Le détail des routes est dans [`docs/CONTRAT_API.md`](docs/CONTRAT_API.md), la liste de ce qui reste à faire dans
 [`docs/API.md`](docs/API.md).
 
@@ -196,11 +196,12 @@ Vérifier que la base tourne : `docker compose ps` (le service `db` doit être �
 
 ### Essayer l'API dans Swagger
 
-Les routes qui ne sont pas publiques demandent l'en-tête **`X-User-Id`** (identification provisoire). Il va dans les
-**en-têtes** de la requête, pas dans le corps JSON. Avec les données de test (voir plus bas) :
+Les routes qui ne sont pas publiques demandent un **JWT d'accès**, valable 5 minutes. Avec les données de test (voir plus
+bas) :
 
-1. Ouvrir http://127.0.0.1:8000/api/docs, dérouler `POST /api/projets/{id_projet}/tables`, puis **Try it out**.
-2. Renseigner `id_projet` = `00000000-0000-0000-0000-0000000000a1` et `x-user-id` = `00000000-0000-0000-0000-000000000001`.
+1. Ouvrir http://127.0.0.1:8000/api/docs, appeler `POST /api/auth/connexion` avec un compte de test, copier `jeton_acces`,
+   puis le coller dans **Authorize** (en haut de la page). Dérouler ensuite `POST /api/projets/{id_projet}/tables`, puis **Try it out**.
+2. Renseigner `id_projet` = `00000000-0000-0000-0000-0000000000a1`.
 3. Coller un corps, par exemple :
 
 ```json
@@ -235,10 +236,21 @@ décrite dans son propre README. Ce serveur doit tourner en même temps, sur htt
 Le canal temps réel (modifications en direct) est un **WebSocket** : un proxy placé devant le serveur (celui de développement du front compris) doit
 laisser passer l'`Upgrade`. Les séances sont en mémoire : lancer **une seule instance** (pas de `--workers`).
 
-> **Limite actuelle** : l'API ne configure pas encore de **CORS**. Si le front est servi depuis une autre adresse (un
-> autre port, par exemple un serveur de développement), le navigateur bloque ses appels à l'API (erreur « CORS » dans la
-> console). Dans le déploiement prévu (dossier de conception, figure 1), un reverse proxy transmet `/api/` au serveur :
-> si le front est servi par ce même proxy, il a la même adresse que l'API et le problème ne se pose pas.
+L'API ne configure pas de **CORS** : le front et l'API doivent avoir la même adresse. En développement, le proxy de Vite s'en
+charge ; en déploiement, le nginx du front transmet `/api/` au serveur (variable `BACK_URL` de son image).
+
+### Démonstration complète avec Docker
+
+`docker-compose.demo.yml` lance la base, l'API et le front derrière nginx, sans rien installer d'autre que Docker. Le dépôt
+du front doit être à côté de celui-ci (sinon, `FRONT_DIR`). Les secrets et les options sont décrits en tête du fichier.
+
+```bash
+export JWT_SECRET="$(openssl rand -base64 48)" POSTGRES_PASSWORD="$(openssl rand -hex 16)"
+docker compose -f docker-compose.demo.yml up -d --build --wait
+```
+
+Puis http://localhost:8080. Les comptes de test y sont chargés : ne pas l'exposer sur Internet. Swagger ne s'affiche pas à
+travers nginx (sa politique de sécurité bloque les scripts externes) : l'ouvrir sur le serveur de développement, port 8000.
 
 ---
 
@@ -252,6 +264,9 @@ jamais versionné. Les variables `POSTGRES_*` servent **à la fois** au conteneu
 | `POSTGRES_USER` | Utilisateur de la base | — (obligatoire) |
 | `POSTGRES_PASSWORD` | Mot de passe de la base | — (obligatoire) |
 | `POSTGRES_DB` | Nom de la base | — (obligatoire) |
+| `JWT_SECRET` | Signature des JWT d'accès, 32 caractères au moins, propre à chaque déploiement | — (obligatoire) |
+| `COOKIE_SECURE` | Cookie du refresh token réservé au HTTPS ; `false` en développement (HTTP) | `true` |
+| `BLOCAGE_SEUIL`, `BLOCAGE_MINUTES` | Échecs de connexion avant blocage, et durée du blocage | `5`, `5` |
 | `POSTGRES_HOST` | Où l'API joint la base | `localhost` |
 | `POSTGRES_PORT` | Port de la base vu depuis la machine | `5433` (port publié par `docker-compose.yml`) |
 | `DB_POOL_SIZE` | Connexions gardées ouvertes par le pool asynchrone | `5` |
@@ -265,11 +280,14 @@ jamais versionné. Les variables `POSTGRES_*` servent **à la fois** au conteneu
 `docker compose up -d` joue `db/02_seed.sql` à la **création du volume**. Il contient, pour le **développement
 uniquement** (ne jamais l'utiliser en production) :
 
-| Utilisateur | `X-User-Id` | Rôle dans le projet de test |
+| Login | Mot de passe | Rôle dans le projet de test `00000000-0000-0000-0000-0000000000a1` |
 |---|---|---|
-| `responsable` | `00000000-0000-0000-0000-000000000001` | Responsable et concepteur |
-| `relecteur` | `00000000-0000-0000-0000-000000000002` | Relecteur (ne peut pas modifier le schéma) |
-| `etranger` | `00000000-0000-0000-0000-000000000003` | Ne participe pas au projet |
+| `responsable` | `responsable-dev` | Responsable et concepteur |
+| `relecteur` | `relecteur-dev-1` | Relecteur seulement (ne peut pas modifier le schéma) |
+| `etranger` | `etranger-dev-12` | Ne participe pas |
+
+Base créée avant l'arrivée des comptes : ses empreintes factices ne permettent pas de se connecter. Rejouer le seed
+(ci-dessous) ou créer un compte.
 
 Projet de test : `00000000-0000-0000-0000-0000000000a1`.
 
@@ -399,9 +417,9 @@ app/
   main.py          création de l'application, toutes les routes sous /api
   config.py        configuration lue dans .env
   database.py      connexion PostgreSQL asynchrone (asyncpg), une session par requête, validée à la fin de la route ; engine créé au démarrage (dépendance de portée « lifespan »)
-  security.py      identification de l'utilisateur (provisoire : en-tête X-User-Id)
-  routers/         une route par sujet : disposition, health, imports, ouverture, participants, projets, relations, tables, temps_reel, versions
-  services/        logique métier (aucune requête SQL) : acces, disposition, ecritures, importer, lecture, modification_table, participants, projets, relations, tables, temps_reel, versions
+  security.py      identification de l'utilisateur (JWT d'accès)
+  routers/         une route par sujet : auth, disposition, health, imports, ouverture, participants, projets, relations, tables, temps_reel, versions
+  services/        logique métier (aucune requête SQL) : acces, auth, disposition, ecritures, importer, lecture, modification_table, participants, projets, relations, tables, temps_reel, versions
   repositories/    persistance : les requêtes SQL, un dépôt par domaine (projets, schéma, colonnes, relations, historique, versions…)
   schemas/         objets Pydantic : format ChartDB, requêtes et réponses
   modeles/         modèles ORM des 19 tables, qui décrivent db/01_schema.sql sans le créer
@@ -412,6 +430,8 @@ tests/             tests unitaires (sans base) et d'intégration (avec base)
 e2e/               tests de bout en bout (vrai serveur, base jetable), reliés aux cahiers de recette
 docs/              documentation du projet (Markdown) et documents de référence (PDF)
 docker-compose.e2e.yml   base PostgreSQL jetable des tests e2e (port 5434)
+docker-compose.demo.yml  démonstration complète : base, API et front
+Dockerfile               image de l'API
 ```
 
 Les règles entre les couches sont dans [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
@@ -442,10 +462,11 @@ l'API depuis ce dossier.
 **Le port 8000 est déjà utilisé** : lancer l'API sur un autre port,
 `uv run fastapi dev --port 8001`, et utiliser http://127.0.0.1:8001/api/docs.
 
-**`401` « en-tête X-User-Id manquant »** : l'en-tête est absent, ou placé dans le corps JSON au lieu des **en-têtes**.
-Dans un client REST, ouvrir la section *Headers* et y ajouter `X-User-Id`, avec `Content-Type: application/json`.
+**`401` « jeton d'accès absent, invalide ou expiré »** : se reconnecter (le JWT vaut 5 minutes) et l'envoyer dans l'en-tête
+`Authorization: Bearer <jeton>`.
 
-**`401` « Utilisateur inconnu »** : la base ne contient pas les données de test. Le seed ne se joue qu'à la création du
+**`401` « Login ou mot de passe incorrect » avec un compte de test** : la base ne contient pas les données de test, ou date
+d'avant les comptes. Le seed ne se joue qu'à la création du
 volume : `docker compose down -v` puis `docker compose up -d`.
 
 **`405 Method Not Allowed` sur `/api/docs`** : `/api/docs` est la page Swagger et n'accepte que des `GET`. Les routes de

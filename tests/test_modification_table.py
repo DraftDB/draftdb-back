@@ -9,7 +9,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.modification_table import ModificationTable
-from tests.conftest import en_tete, i
+from tests.conftest import EN_TETES_REFUSES, en_tete, i
 
 pytestmark = pytest.mark.integration
 
@@ -609,9 +609,9 @@ async def test_supprimer_deux_fois_la_meme_colonne(base, monde):
 CORPS_VALIDE = {"nature": "renommer_table", "name": "autre"}
 
 
-@pytest.mark.parametrize("en_tetes", [{}, {"X-User-Id": "pas-un-uuid"}, {"X-User-Id": str(uuid4())}])
+@pytest.mark.parametrize("en_tetes", EN_TETES_REFUSES)
 async def test_401(base, monde, db_session, en_tetes):
-    """401 : sans en-tête X-User-Id, avec un en-tête invalide ou avec un utilisateur inconnu ; rien n'est modifié."""
+    """401 : jeton absent, illisible ou mal signé ; rien n'est modifié."""
     r = await base.patch(f"/api/projets/{monde['projet']}/tables/{i('t_client')}", json=CORPS_VALIDE, headers=en_tetes)
     assert r.status_code == 401 and await _sequence(db_session, monde) == 1
 

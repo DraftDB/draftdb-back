@@ -1,11 +1,21 @@
 from fastapi import APIRouter
 
 from app.repositories import DepotsRequete
-from app.schemas.projets import ProjetCreation, ProjetCree
+from app.schemas.projets import ProjetCreation, ProjetCree, ProjetResume
 from app.security import CurrentUser
-from app.services.projets import creer_projet
+from app.services.projets import creer_projet, lister_projets
 
 router = APIRouter(tags=["Projets"])
+
+
+@router.get(
+    "/projets",
+    summary="Lister mes projets (CU 0.2)",
+    responses={401: {"description": "Utilisateur non identifié"}},
+)
+async def lister(depots: DepotsRequete, id_utilisateur: CurrentUser) -> list[ProjetResume]:
+    """Projets dont l'utilisateur est responsable ou participant, avec ses rôles (RG-05, EX-08)."""
+    return await lister_projets(depots, id_utilisateur)
 
 
 @router.post(

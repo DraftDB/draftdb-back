@@ -22,7 +22,7 @@ flowchart LR
 - Le serveur **fait foi** (P2) : il vérifie les droits et les règles, et calcule lui-même les numéros de séquence.
 - La base ne contient que les données de DraftDB. Le serveur **ne se connecte jamais aux bases du client** et ne
   conserve jamais le contenu d'un dump (P6).
-- Temps réel : **REST écrit, WebSocket diffuse** (voir « Séances temps réel », § 4). La prise de main et l'authentification complète arrivent ensuite (voir [§ 10](#10-limites-connues-et-évolutions-prévues)).
+- Temps réel : **REST écrit, WebSocket diffuse** (voir « Séances temps réel », § 4). La prise de main arrive ensuite (voir [§ 10](#10-limites-connues-et-évolutions-prévues)).
 
 ---
 
@@ -36,11 +36,12 @@ app/
   database.py            DBEngine (engine asynchrone : dépendance de portée « lifespan », créé au démarrage, fermé à
                          l'arrêt), get_session_async : une AsyncSession par requête, validée à la fin de la route ;
                          redresse les refus de valeur d'asyncpg
-  security.py            get_current_user : identification (provisoire, en-tête X-User-Id)
+  security.py            get_current_user : identification par le JWT d'accès (IdentiteCourante, CurrentUser)
 
   routers/               couche 1 : reçoit la requête HTTP, délègue, renvoie la réponse
     health.py            GET  /api/health
-    projets.py           POST /api/projets
+    auth.py              /api/auth : inscription, connexion, rafraichir, deconnexion, mot-de-passe ; pose le cookie
+    projets.py           GET et POST /api/projets
     ouverture.py         GET  /api/projets/{id_projet}
     imports.py           POST /api/projets/{id_projet}/import
     tables.py            POST /api/projets/{id_projet}/tables
@@ -58,7 +59,8 @@ app/
 
   services/              couche 2 : logique métier. Aucune requête, aucune session : ils appellent les dépôts
     acces.py             charger_projet, exiger_participant, exiger_responsable, exiger_concepteur
-    projets.py           creer_projet
+    auth.py              creer_compte, connecter, rafraichir, deconnecter, changer_mot_de_passe (CU 0.1 à 0.3)
+    projets.py           creer_projet, lister_projets
     ecritures.py         refuser_ecriture et refuser_valeur_rejetee (422 + rollback)
     importer.py          construire_lignes, ligne_colonne, annexes_depuis, importer_diagramme
     lecture.py           reconstituer_diagramme : met en forme (P1) ce que les dépôts ont lu
@@ -76,7 +78,8 @@ app/
                          et get_depots / DepotsRequete (l'injection FastAPI)
     base.py              Repository (garde la session), toutes_les_colonnes
     erreurs.py           ValeurRefusee, ContrainteViolee, ErreurBase : les erreurs de la base, vues des services
-    utilisateurs.py      UtilisateurRepository : l'utilisateur existe-t-il (identification), compte par son login
+    utilisateurs.py      UtilisateurRepository : comptes, compte par son login, compteur d'échecs et blocage
+    sessions.py          SessionRepository : connexions ouvertes, rotation et fermeture
     projets.py           ProjetRepository : projet (lecture, verrou FOR UPDATE, création), participations et rôles
     historique.py        HistoriqueRepository : opérations numérotées (RG-16) et journal d'activité
     schema.py            SchemaRepository : tables et index (lecture du schéma, contrôles, ajout, restauration,
@@ -284,14 +287,23 @@ porter** (`tests/test_diffusion.py` le vérifie pour les routeurs qu'il liste : 
 
 ## 5. Identification et droits
 
-### Identification provisoire
+### Identification (CU 0.1 à 0.3)
 
-`get_current_user` (`app/security.py`) lit l'en-tête **`X-User-Id`** (un UUID d'utilisateur existant) et répond **401** si
-l'en-tête est absent, n'est pas un UUID, ou ne correspond à aucun utilisateur. Cela **ne protège rien** : n'importe qui
-peut écrire n'importe quel UUID. C'est volontaire au sprint 1.
+| Jeton | Durée | Où | Vérification |
+|---|---|---|---|
+| JWT d'accès (HS256, `JWT_SECRET`) | 5 minutes | mémoire du navigateur, en-tête `Authorization: Bearer` | signature et date, **sans lire la base** |
+| Refresh token (256 bits aléatoires) | 120 minutes d'inactivité | cookie `HttpOnly`, `SameSite=Strict`, `Path=/api/auth` | empreinte SHA-256 dans `session`, à usage unique |
 
-Quand le login existera (CU 0.1 à 0.3), **seul le corps de `get_current_user` changera** : les routes qui en dépendent
-n'auront pas à être modifiées.
+`get_current_user` (`app/security.py`) renvoie l'utilisateur du JWT, ou répond **401**. Le JWT dit seulement **qui**
+appelle : les droits sur un projet sont relus en base à chaque requête. Comme il est vérifié sans la base, fermer une
+connexion ne prend effet qu'à son expiration, 5 minutes au plus.
+
+**Un échec de connexion doit rester en base alors que la réponse est une erreur** (compteur et journal, RG-03), et une
+`HTTPException` annule la transaction. `services/auth.py` renvoie donc un objet `Refus`, que la route transforme en
+`JSONResponse` : la transaction est validée. Le compte est lu avec `FOR UPDATE` : des essais simultanés comptent tous.
+
+Argon2 est lent par nature : il est calculé hors de la boucle d'événements (`run_in_threadpool`). Un login inconnu
+déclenche une vérification factice, pour que le temps de réponse n'apprenne pas quels logins existent.
 
 ### Contrôles de droits (`services/acces.py`)
 
@@ -418,7 +430,7 @@ sequenceDiagram
     participant S as services/projets.py
     participant P as repositories/
     participant DB as PostgreSQL
-    F->>R: {nom, description} + X-User-Id
+    F->>R: {nom, description} + JWT
     R->>R: get_current_user (401) puis validation Pydantic (422)
     R->>S: creer_projet(depots, utilisateur, nom, description)
     S->>P: projets.creer (generic, séquence 0)
@@ -440,7 +452,7 @@ sequenceDiagram
     participant R as route POST …/tables
     participant S as services/tables.py
     participant DB as PostgreSQL
-    F->>R: DBTable + X-User-Id
+    F->>R: DBTable + JWT
     R->>DB: dépendance : SELECT projet FOR UPDATE, rôle de concepteur (401, 404, 403)
     R->>R: validation Pydantic de la table (422)
     R->>S: ajouter_table(db, projet, utilisateur, table)
@@ -515,7 +527,7 @@ sequenceDiagram
     participant R as route POST …/relations
     participant S as services/relations.py
     participant DB as PostgreSQL
-    F->>R: DBRelationship + X-User-Id
+    F->>R: DBRelationship + JWT
     R->>DB: dépendance projet_modifiable : SELECT projet FOR UPDATE, rôle de concepteur (401, 404, 403)
     R->>R: validation Pydantic de la relation (422)
     R->>S: ajouter_relation(db, projet, utilisateur, relation)
@@ -572,7 +584,7 @@ Corps d'erreur : `{"detail": …}`.
 
 | Sujet | État |
 |---|---|
-| Authentification | Provisoire (`X-User-Id`). Argon2, sessions et login : CU 0.1 à 0.3. |
+| Authentification | Réalisée (CU 0.1 à 0.3). Pas de mot de passe oublié (aucun e-mail), pas de limite du nombre d'inscriptions, connexions expirées jamais purgées. |
 | Temps réel | Modifications du schéma, connectés et invitations diffusés ; présence, déplacements et curseurs relayés. Prise de main à venir. Une seule instance du serveur. |
 | Prise de main (RG-29) | Non contrôlée : l'ajout, la modification et la suppression de table, et l'ajout et la suppression de relation, ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
 | Contrôles de cohérence complets | Non réalisés (CU 2.5). Existent : avertissement « table sans clé primaire », avertissements de nommage et de type, et à l'ajout d'une relation `TYPE_INCOMPATIBLE`, `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE`, `RELATION_REFLEXIVE` (EX-05). |
@@ -592,7 +604,7 @@ Corps d'erreur : `{"detail": …}`.
 
 ## Tests
 
-452 tests (au 21/12/2026), en deux familles :
+576 tests (au 29/12/2026), en deux familles :
 
 - **Sans base** : validation des objets ChartDB (`tests/test_import_diagramme.py`, `tests/test_table_ajout.py`),
   traduction en lignes de tables, route de santé avec une session factice.
@@ -611,7 +623,7 @@ présentes.
 ### Fixtures (`tests/conftest.py`)
 
 `client` (session factice, sans base), `client_db` (vraie session), `db_session`, `monde` (trois utilisateurs : responsable
-et concepteur, relecteur, étranger ; plus un projet), `en_tete(id)` (en-tête `X-User-Id`).
+et concepteur, relecteur, étranger ; plus un projet), `en_tete(id)` (en-tête `Authorization`, JWT signé avec le secret des tests).
 
 ### Pièges connus
 

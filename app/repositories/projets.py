@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, func, or_, select, update
 
 from app.modeles import Participation, Projet, Utilisateur
 from app.repositories.base import Repository
@@ -31,6 +31,28 @@ class ProjetRepository(Repository):
             requete = requete.with_for_update()  # FOR UPDATE : sérialise les écritures (RG-16)
         ligne = (await self._db.execute(requete)).mappings().first()
         return None if ligne is None else dict(ligne)
+
+    async def lister_pour(self, id_utilisateur: UUID) -> list[dict[str, Any]]:
+        """Projets dont l'utilisateur est responsable ou participant (RG-05), du plus récent au plus ancien."""
+        requete = (
+            select(
+                Projet.id_projet,
+                Projet.nom,
+                Projet.description,
+                Projet.type_base,
+                Projet.date_creation,
+                (Projet.id_responsable == id_utilisateur).label("est_responsable"),
+                func.coalesce(Participation.est_concepteur, False).label("est_concepteur"),
+                func.coalesce(Participation.est_relecteur, False).label("est_relecteur"),
+            )
+            .outerjoin(
+                Participation,
+                and_(Participation.id_projet == Projet.id_projet, Participation.id_utilisateur == id_utilisateur),
+            )
+            .where(or_(Projet.id_responsable == id_utilisateur, Participation.id_utilisateur.is_not(None)))
+            .order_by(Projet.date_creation.desc(), Projet.id_projet)
+        )
+        return [dict(ligne) for ligne in (await self._db.execute(requete)).mappings()]
 
     async def nom_pris(self, nom: str) -> bool:
         """Un projet porte-t-il déjà ce nom ?"""

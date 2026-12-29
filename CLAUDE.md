@@ -61,7 +61,7 @@ des fichiers `.sql`.
 | Base de l'application | PostgreSQL 16, lancée par `docker-compose.yml` (port hôte **5433**) |
 | Tests | pytest (+ pytest-asyncio), `httpx.AsyncClient`, vraie base PostgreSQL |
 | Temps réel | WebSocket de FastAPI, messages JSON (**sans Yjs**) : REST écrit, le canal diffuse. Séances en mémoire, une seule instance |
-| Sprints suivants | Argon2 (mots de passe), Docker et Jenkins (livraison) |
+| Sprints suivants | Docker et Jenkins (livraison) |
 
 ## Structure du dépôt
 
@@ -70,10 +70,10 @@ app/
   main.py            création de l'application, toutes les routes sous /api
   config.py          configuration lue dans .env (connexion base, pool, taille max d'un import)
   database.py        DBEngine (engine asynchrone, asyncpg, dépendance de portée « lifespan ») + get_session_async : une session par requête, validée à la fin de la route (annulée sur erreur)
-  security.py        get_current_user : identification (provisoire, en-tête X-User-Id)
+  security.py        get_current_user : identification par le JWT d'accès (en-tête Authorization: Bearer)
   diffusion.py       accès des routes aux séances temps réel
-  routers/           une route par sujet (disposition, health, imports, ouverture, participants, projets, relations, tables, temps_reel, versions)
-  services/          logique métier (acces, disposition, ecritures, importer, lecture, modification_table, participants, projets, relations, tables, temps_reel, versions) : AUCUNE requête SQL
+  routers/           une route par sujet (auth, disposition, health, imports, ouverture, participants, projets, relations, tables, temps_reel, versions)
+  services/          logique métier (acces, auth, disposition, ecritures, importer, lecture, modification_table, participants, projets, relations, tables, temps_reel, versions) : AUCUNE requête SQL
   repositories/      persistance : seule couche qui écrit du SQL (un dépôt par domaine) ; `Depots` les regroupe, injecté par `DepotsRequete`
   schemas/           DTO Pydantic : objets ChartDB (chartdb.py), requêtes et réponses
   modeles/           modèles ORM des 19 tables (un fichier par domaine), décrivent db/01_schema.sql sans le créer
@@ -103,8 +103,8 @@ uv run fastapi dev                         # http://127.0.0.1:8000/api/docs
 - Le schéma et le seed ne se jouent qu'au **premier démarrage du volume**. Pour les rejouer :
   `docker compose down -v` puis `docker compose up -d` (**efface les données locales**). Pour garder les
   données après une modification du schéma, écrire un `ALTER TABLE` et le communiquer à l'équipe.
-- Données de test (Swagger) : en-tête `X-User-Id` = `00000000-0000-0000-0000-000000000001` (responsable et
-  concepteur), `…0002` (relecteur), `…0003` (étranger au projet) ; projet `00000000-0000-0000-0000-0000000000a1`.
+- Données de test : comptes `responsable` (responsable et concepteur), `relecteur`, `etranger` (hors projet), mots de passe
+  de développement en tête de `db/02_seed.sql` ; projet `00000000-0000-0000-0000-0000000000a1`.
 - Ne jamais commiter `.env` ni `.idea/`.
 
 ## Tester
@@ -137,14 +137,15 @@ uv run pytest tests/test_x.py -v           # un fichier
 (Le détail est dans `docs/CONTRAT_API.md`.)
 
 - Préfixe `/api`, JSON, documentation sur `/api/docs`. Les objets du schéma suivent le format **ChartDB** (P1).
-- **Identification provisoire** : en-tête `X-User-Id` (401 sinon). Elle sera remplacée par le login (CU 0.1 à 0.3)
-  sans changer les routes.
+- **Identification** : JWT d'accès de 5 minutes (`Authorization: Bearer`, 401 sinon), vérifié sans lire la base ; refresh
+  token à usage unique dans un cookie `HttpOnly`. Un échec de connexion est renvoyé (`Refus`), jamais levé : une
+  `HTTPException` annulerait son enregistrement.
 - **Ordre des contrôles** : 401, puis 403 (droits), puis 404/422/409. Les droits sont vérifiés avant de valider
   le corps (voir `projet_modifiable` dans `app/routers/tables.py`).
 - **Erreurs** : `{"detail": ...}`. Liste pour une validation du corps, texte ou objet pour une erreur métier.
   Confirmation requise : **409** `{"detail": {"code": "CONFIRMATION_REQUISE", ...}}`, rien n'est modifié.
 - Une valeur refusée par la base (caractère NUL) donne un **422** avec rollback, jamais un 500.
-- Routes : `GET /api/health`, `POST /api/projets`, `GET /api/projets/{id}`, `POST /api/projets/{id}/import`,
+- Routes : `GET /api/health`, `/api/auth/…` (inscription, connexion, rafraichir, deconnexion, mot-de-passe), `GET` et `POST /api/projets`, `GET /api/projets/{id}`, `POST /api/projets/{id}/import`,
   `POST /api/projets/{id}/tables`, `PATCH /api/projets/{id}/tables/{id_table}`, `DELETE /api/projets/{id}/tables/{id_table}`,
   `POST /api/projets/{id}/relations` (source = colonne qui porte la clé étrangère, cible = colonne référencée),
   `DELETE /api/projets/{id}/relations/{id_relation}` (retire la ligne, l'état avant reste dans l'opération),

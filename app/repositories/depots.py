@@ -21,6 +21,7 @@ from app.repositories.imports import ImportRepository
 from app.repositories.projets import ProjetRepository
 from app.repositories.relations import RelationRepository
 from app.repositories.schema import SchemaRepository
+from app.repositories.sessions import SessionRepository
 from app.repositories.utilisateurs import UtilisateurRepository
 from app.repositories.versions import VersionRepository
 
@@ -31,6 +32,7 @@ class Depots:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
         self.utilisateurs = UtilisateurRepository(session)
+        self.sessions = SessionRepository(session)
         self.projets = ProjetRepository(session)
         self.schema = SchemaRepository(session)
         self.colonnes = ColonneRepository(session)

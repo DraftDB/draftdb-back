@@ -27,8 +27,8 @@ Statuts d'un test : **auto** (rejoué par un test), **manuel** (à jouer dans l'
 **partiel** (une partie seulement est automatisée, voir la remarque).
 
 Les tests « Reporté » du sprint 1 l'étaient parce que **l'application** (l'éditeur) ne demandait pas d'identification ni
-de rôle. Côté API, l'identification provisoire (en-tête `X-User-Id`) existe : ces cas sont donc **automatisés** et peuvent
-être rejoués dès maintenant. Dans l'éditeur, ils restent à rejouer quand le login sera en place (CU 0.1 à 0.3).
+de rôle. La connexion existe maintenant (CU 0.1 à 0.3) : ces cas sont **automatisés** côté API et peuvent être rejoués dans
+l'éditeur.
 
 ## Lancer les tests et lire le rapport
 
@@ -44,6 +44,14 @@ Manuel). En CI, le job `e2e-api` publie le rapport et le JUnit en artefacts (`re
 
 Les fichiers de test sont `e2e/test_cu_<x>_<y>_<sujet>.py` ; le nom d'un test est `test_tNN_…` (NN = numéro dans le
 cahier) ou `test_extra_…` (cas ajouté, absent du cahier). Pour jouer un test : `pytest e2e/<fichier> -k t01`.
+
+---
+
+## CU 0.1 à 0.3 · Comptes et connexion
+
+Fichiers : `e2e/test_cu_0_1_creer_compte.py`, `test_cu_0_2_s_authentifier.py`, `test_cu_0_3_modifier_mot_de_passe.py` ·
+Routes : `/api/auth/…` et `GET /api/projets` · Dossier V1.6 : § 4.1 à 4.3. Le dossier n'a pas de cahier de recette pour ces
+CU : tous les cas sont en `test_extra_…`, à y reporter. Côté navigateur : `auth.spec.ts` du dépôt front.
 
 ---
 

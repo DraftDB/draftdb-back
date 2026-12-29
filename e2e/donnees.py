@@ -14,14 +14,31 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+import jwt
 from websockets.sync.client import connect
 
 Ids = Callable[[str], str]
 
 
+# JWT d'accès des comptes créés pendant la session, par identifiant (rempli par `Base.creer_utilisateur`).
+JETONS: dict[UUID, str] = {}
+
+
+def jeton_de(id_utilisateur: UUID | str) -> str:
+    """JWT d'accès reçu à l'inscription du compte.
+
+    Pour un identifiant sans compte, un JWT bien formé mais signé avec un autre secret : le serveur doit le refuser.
+    """
+    jeton = JETONS.get(UUID(str(id_utilisateur)))
+    if jeton is None:
+        revendications = {"sub": str(id_utilisateur), "sid": str(id_utilisateur), "iat": 0, "exp": 4102444800}
+        jeton = jwt.encode(revendications, "secret-inconnu-du-serveur-0123456789", algorithm="HS256")
+    return jeton
+
+
 def en_tete(id_utilisateur: UUID | str) -> dict[str, str]:
-    """En-tête d'identification provisoire (X-User-Id)."""
-    return {"X-User-Id": str(id_utilisateur)}
+    """En-tête d'identification des routes HTTP."""
+    return {"Authorization": f"Bearer {jeton_de(id_utilisateur)}"}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -348,7 +365,7 @@ def canal(base_url, id_projet, id_utilisateur=None):
     # max_queue=None : un client qui ne lit pas tout doit quand même voir la réponse à sa fermeture
     with connect(url, open_timeout=DELAI_S, close_timeout=2, max_queue=None) as socket:
         if id_utilisateur is not None:
-            socket.send(json.dumps({"type": "auth", "id_utilisateur": str(id_utilisateur)}))
+            socket.send(json.dumps({"type": "auth", "jeton_acces": jeton_de(id_utilisateur)}))
         yield socket
 
 
