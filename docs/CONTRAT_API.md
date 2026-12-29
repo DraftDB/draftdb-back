@@ -1553,5 +1553,5 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **Transmettre le rôle de responsable** : `PUT …/responsable`, sur 409 afficher les conséquences, puis renvoyer avec
   `confirme_transmission: true` **dans le corps** (et non dans la requête).
 - **Inviter** : `POST …/participants` avec le login exact et les deux rôles (booléens). Un login inconnu donne un 422 avec `detail.code` =
-  `UTILISATEUR_INCONNU` ; un 404 porte toujours sur le projet. L'invité doit connaître
-  l'identifiant ou l'URL du projet : aucune route ne liste encore ses projets.
+  `UTILISATEUR_INCONNU` ; un 404 porte toujours sur le projet. L'invité retrouve le
+  projet dans sa liste, par `GET /api/projets` (§ 3.13).
