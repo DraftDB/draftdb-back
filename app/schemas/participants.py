@@ -1,4 +1,4 @@
-"""Participants d'un projet (CU 1.2, 1.3) : requêtes et réponses des routes /participants et /responsable."""
+"""Participants d'un projet (CU 1.2 à 1.4) : requêtes et réponses des routes /participants et /responsable."""
 
 from datetime import datetime
 from typing import Annotated
@@ -48,6 +48,13 @@ class ParticipantModifie(BaseModel):
     """Réponse 200 de PATCH."""
 
     participant: Participant
+    main_liberee: bool  # vrai si une prise de main en cours a pris fin
+
+
+class ParticipantRetrait(BaseModel):
+    """Réponse 200 de DELETE (CU 1.4)."""
+
+    id_utilisateur: UUID
     main_liberee: bool  # vrai si une prise de main en cours a pris fin
 
 

@@ -61,6 +61,21 @@ class ResponsableTransmis(BaseModel):
     ancien_responsable: Participant
 
 
+class AccesRetire(BaseModel):
+    """À la personne retirée du projet (CU 1.4) : dernier message avant la fermeture de ses connexions (4403)."""
+
+    type: Literal["acces_retire"] = "acces_retire"
+    id_projet: UUID
+    id_utilisateur: UUID
+
+
+class ParticipantRetire(BaseModel):
+    """Aux autres participants : cette personne ne fait plus partie du projet (CU 1.4)."""
+
+    type: Literal["participant_retire"] = "participant_retire"
+    id_utilisateur: UUID
+
+
 MotifFinMain = Literal["RETIREE", "RETRAIT"]
 
 
