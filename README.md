@@ -47,6 +47,7 @@ Les cas d'utilisation suivants sont réalisés côté serveur.
 | CU 1.2 Inviter un participant, lister les participants | `POST` et `GET /api/projets/{id_projet}/participants` | responsable ; liste : participant |
 | CU 1.3 Modifier les rôles d'un participant | `PATCH /api/projets/{id_projet}/participants/{id_utilisateur}` | responsable du projet |
 | CU 1.3 Transmettre le rôle de responsable | `PUT /api/projets/{id_projet}/responsable` | responsable du projet |
+| CU 1.4 Retirer un participant | `DELETE /api/projets/{id_projet}/participants/{id_utilisateur}` | responsable du projet |
 | CU 1.2 Canal temps réel de la séance | WebSocket `/api/projets/{id_projet}/temps-reel` | participant du projet |
 | CU 1.2 Position, largeur et couleur des tables | `PATCH /api/projets/{id_projet}/disposition` | concepteur du projet |
 | CU 1.6 Ouvrir un projet | `GET /api/projets/{id_projet}` | participant du projet |

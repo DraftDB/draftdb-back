@@ -2,10 +2,10 @@
 
 Contrat entre le **front** (éditeur ChartDB adapté) et le **back** (ce dépôt) : pour chaque route, ce que le front
 envoie, ce que le serveur renvoie, et dans quels cas il refuse. **Les exemples sont de vraies réponses du serveur**
-(sprint 1 au 22/11/2026 ; routes des versions au 15/12/2026 ; routes du CU 1.3 au 29/12/2026).
+(sprint 1 au 22/11/2026 ; routes des versions au 15/12/2026 ; routes des CU 1.3 et 1.4 au 29/12/2026).
 
 Source : dossier de conception V1.2, chapitre 5.1, complété par ce qui a été réalisé ; pour le CU 1.3, les documents
-« CU 1.3 V2.1 » (§ 4.3) et « CU 1.2 à 1.4, ajouts au chapitre 05 » (§ 5.1.10 et 5.1.11). Les écarts avec le dossier sont
+« CU 1.3 V2.1 » (§ 4.3) et « CU 1.2 à 1.4, ajouts au chapitre 05 » (§ 5.1.10 et 5.1.11) ; pour le CU 1.4, le § 4.4 et le § 5.1.12. Les écarts avec le dossier sont
 listés au [§ 5](#5-écarts-et-choix-par-rapport-au-dossier). Toute modification de ce contrat se discute avec le
 développeur du front **avant** d'être codée.
 
@@ -29,6 +29,7 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`GET /api/projets/{id_projet}/versions/{id_version}`](#311-get-apiprojetsid_projetversionsid_version-cu-32) | CU 3.2 | participant |
 | [`PATCH /api/projets/{id_projet}/participants/{id_utilisateur}`](#318-patch-apiprojetsid_projetparticipantsid_utilisateur-cu-13) | CU 1.3 | responsable |
 | [`PUT /api/projets/{id_projet}/responsable`](#319-put-apiprojetsid_projetresponsable-cu-13) | CU 1.3 | responsable |
+| [`DELETE /api/projets/{id_projet}/participants/{id_utilisateur}`](#320-delete-apiprojetsid_projetparticipantsid_utilisateur-cu-14) | CU 1.4 | responsable |
 
 ---
 
@@ -1115,7 +1116,9 @@ Trames texte JSON seulement ; `ws://` en développement, `wss://` derrière HTTP
 | `operation_appliquee` | voir ci-dessous | toute la séance, **auteur compris** | après une modification du schéma validée |
 | `roles_modifies` | `participant` : les champs du participant (§ 3.18) | toute la séance | après un changement de rôles |
 | `responsable_transmis` | `nouveau_responsable`, `ancien_responsable` : deux participants | toute la séance | après une transmission |
-| `main_liberee` | `id_utilisateur`, `motif` (`RETIREE` ; `RETRAIT` avec le CU 1.4) | toute la séance | une prise de main en cours a été terminée par le serveur |
+| `main_liberee` | `id_utilisateur`, `motif` (`RETIREE` : rôle perdu ; `RETRAIT` : personne retirée) | toute la séance, sauf une personne retirée | une prise de main en cours a été terminée par le serveur |
+| `acces_retire` | `id_projet`, `id_utilisateur` | la personne retirée, sur **tous** ses onglets ; dernier message avant la fermeture 4403 | après son retrait (§ 3.20) |
+| `participant_retire` | `id_utilisateur` | les autres | après un retrait (§ 3.20) |
 
 Le client traite `connexion_ouverte` et `connexion_fermee` par `id_connexion`, sans erreur si l'entrée est déjà connue
 ou absente (une arrivée simultanée à la sienne peut figurer dans `auth_ok` **et** être annoncée).
@@ -1127,6 +1130,16 @@ de `connectes` qui portent ce `id_utilisateur`, et ses propres droits si c'est l
 {"type": "roles_modifies", "participant": {"id_utilisateur": "90acf2a3-56d4-4ee9-9b61-b30aff49c2b4", "login": "sasha_78f9",
  "est_concepteur": false, "est_relecteur": true, "est_responsable": false, "date_invitation": "2026-12-29T17:03:13.570778Z"}}
 {"type": "main_liberee", "id_utilisateur": "90acf2a3-56d4-4ee9-9b61-b30aff49c2b4", "motif": "RETIREE"}
+```
+
+**Retrait d'un participant (CU 1.4).** Les connexions de la personne sur ce projet reçoivent `acces_retire`, puis sont
+fermées en 4403 ; ses connexions sur d'autres projets ne sont pas touchées. Les autres reçoivent un `connexion_fermee`
+par onglet fermé, puis `participant_retire`, puis `main_liberee` s'il y a lieu. Une connexion qui n'a pas encore reçu
+`auth_ok` est fermée en 4403 **sans** `acces_retire` : le front traite donc 4403 même sans ce message.
+
+```json
+{"type": "acces_retire", "id_projet": "11ccb456-6aa0-457e-b00f-136ea20dd5eb", "id_utilisateur": "58526d09-cd81-4631-a3d2-6be4d4efcabe"}
+{"type": "participant_retire", "id_utilisateur": "58526d09-cd81-4631-a3d2-6be4d4efcabe"}
 ```
 
 **Messages éphémères** (du client, après `auth_ok`)
@@ -1224,7 +1237,7 @@ index d'une table existante et la modification d'une relation n'ont pas encore d
 |---|---|---|
 | 4401 | `auth` absent, tardif ou mal formé, JWT invalide ou expiré | rafraîchir le JWT (`POST /api/auth/rafraichir`) puis se reconnecter une fois ; si le rafraîchissement échoue, retour à la connexion |
 | 4404 | projet inexistant | retour aux projets |
-| 4403 | ne participe pas au projet | retour aux projets |
+| 4403 | ne participe pas au projet, à l'ouverture ou parce qu'elle vient d'en être retirée | retour aux projets |
 | 1013 | client trop lent (256 messages en attente, ou envoi bloqué plus de 10 s) | se reconnecter |
 | autre (1006, 1011, 1012…) | coupure, erreur ou redémarrage | se reconnecter après 1 s, 2 s, 4 s… (30 s au plus) |
 
@@ -1379,6 +1392,47 @@ qui sont les rôles de l'ancien). `numero_sequence` ne change pas.
 
 ---
 
+### 3.20 `DELETE /api/projets/{id_projet}/participants/{id_utilisateur}` (CU 1.4)
+
+Retire une personne du projet. Son accès cesse **dès la requête suivante**, et ses connexions temps réel sont fermées.
+Ses contributions (opérations, versions, messages, décisions) restent (RG-07). Elle peut être invitée de nouveau (§ 3.14).
+
+**Droits** : responsable du projet.
+
+**Entrée** : `id_projet` et `id_utilisateur` (la personne à retirer) dans le chemin. Ni corps, ni confirmation côté
+serveur : **le front demande confirmation avant d'appeler**.
+
+**Réponse 200**
+
+```json
+{"id_utilisateur": "58526d09-cd81-4631-a3d2-6be4d4efcabe", "main_liberee": false}
+```
+
+`main_liberee` est vrai si une **prise de main en cours** a pris fin.
+
+**Écrit en base** : la ligne `participation` est **supprimée** ; la prise de main en cours de la personne passe à
+`TERMINEE` (`date_fin`, `motif_fin` = `RETRAIT`) et sa demande en attente à `ANNULEE` (RG-28) ; un événement `RETRAIT`
+(`id_utilisateur` = le responsable ; `details` = `id_utilisateur_concerne`, `login`, `avant`). Tout est dans la même
+transaction. `numero_sequence` ne change pas.
+
+**Diffusé à la séance** : `acces_retire`, puis `participant_retire`, puis `main_liberee` s'il y a lieu (§ 3.16).
+
+**Erreurs**, dans l'ordre des contrôles (rien n'est écrit)
+
+| Code | Cas | `detail` |
+|---|---|---|
+| 401 | Utilisateur non identifié | texte |
+| 404 | Projet introuvable | texte `"Projet introuvable."` |
+| 403 | N'est pas le responsable | texte |
+| 422 | `id_utilisateur` qui n'est pas un UUID | **liste** |
+| 404 | La personne ne participe pas au projet (déjà retirée, par exemple) | `{"code": "PARTICIPANT_INTROUVABLE", "message": "…"}` |
+| 409 | La personne est le responsable, y compris soi-même : transmettre d'abord le rôle (§ 3.19) | `{"code": "RESPONSABLE_NON_RETIRABLE", "message": "…"}` |
+| 422 | Valeur refusée par la base | texte |
+
+Ici, le 409 n'est pas une demande de confirmation.
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -1400,6 +1454,7 @@ qui sont les rôles de l'ancien). `numero_sequence` ne change pas.
 | `POST …/participants` | 401 → 404 → 403 → 422 (corps) → 422 (`AUCUN_ROLE`) → 422 (caractère NUL) → 422 (compte inconnu) → 409 → écriture |
 | `PATCH …/participants/{id_utilisateur}` | 401 → 404 (projet) → 403 → 422 (corps, identifiant) → 422 (`AUCUN_ROLE`) → 404 (participant) → écriture |
 | `PUT …/responsable` | 401 → 404 → 403 → 422 (corps) → 422 (`DEJA_RESPONSABLE`) → 422 (`NON_PARTICIPANT`) → 409 → écriture |
+| `DELETE …/participants/{id_utilisateur}` | 401 → 404 (projet) → 403 → 422 (identifiant) → 404 (participant) → 409 (responsable) → écriture |
 | `PATCH …/disposition` | 401 → 404 → 403 → 422 (corps) → 404 (tables) → écriture |
 | `GET …/participants` | 401 → 404 → 403 → lecture |
 | WebSocket `…/temps-reel` | 4401 → 4404 → 4403 → `auth_ok` |
@@ -1454,6 +1509,11 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | `main_liberee` (CU 1.3) | Diffusé seulement si une prise de main **en cours** a pris fin (§ 5.1.10) ; le § 4.3.7 le prévoit aussi pour une simple demande, annulée ici sans message |
 | `responsable_transmis` (CU 1.3) | Porte les deux participants complets ; le § 5.1.13 ne prévoit que les rôles de l'ancien |
 | Détails non fixés (CU 1.3) | Contenu de `nouveau_responsable` et `roles_ancien_apres` dans le 409, clés de `details` au journal ; un `PATCH` sans changement répond 200 et est journalisé : à valider |
+| `main_liberee` (CU 1.4) | Comme au CU 1.3, seulement si une prise **en cours** a pris fin (§ 5.1.12 ; le § 4.4.7 le prévoit aussi pour une simple demande). La personne retirée, déjà sortie de la séance, ne le reçoit pas |
+| `acces_retire` (CU 1.4) | Porte `id_projet` et `id_utilisateur`. Une connexion qui n'a pas encore reçu `auth_ok` est fermée en 4403 sans ce message (le § 4.4.7 le prévoit toujours avant la fermeture) |
+| Détails au journal (CU 1.4) | Clés non fixées par le dossier (§ 4.4.9) : `id_utilisateur_concerne`, `login`, `avant` |
+| Nom d'un auteur retiré (CU 1.4, RG-07) | Les contributions sont gardées, mais les routes ne renvoient que `id_auteur` : le nom d'une personne retirée n'est donné par aucune route |
+| Retrait puis nouvelle invitation (CU 1.4) | La fermeture part après la réponse : une personne réinvitée et reconnectée entre les deux pourrait recevoir un 4403 ; la reconnexion suivante est acceptée |
 | Canal temps réel | Messages JSON propres à DraftDB, **sans Yjs**, contrairement au dossier. `connexion_ouverte` et `connexion_fermee` sont proposés en plus : à reporter dans le dossier et à confirmer avec le front |
 | Messages éphémères | Le dossier n'admet que la présence sur le canal : `deplacement` et `curseur` sont des ajouts, à reporter dans le dossier |
 | Disposition des tables | Route non prévue par le dossier. Choix **à confirmer avec le front** : un déplacement est une opération numérotée (la position est dans les instantanés de version, RG-16 et RG-17) ; réservé aux concepteurs ; route à part, pour qu'un geste sur plusieurs tables reste une seule opération |
@@ -1488,6 +1548,8 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
   diagramme figé, en lecture seule. Un 404 `"Version introuvable."` veut dire inexistante ou d'un autre projet.
 - **Changer les rôles** : `PATCH …/participants/{id_utilisateur}` avec **les deux** rôles. Ne pas envoyer deux rôles à
   `false` : pour cela, il faut retirer le participant (CU 1.4).
+- **Retirer un participant** : demander confirmation, puis `DELETE …/participants/{id_utilisateur}`, sans corps. À la
+  réception de `acces_retire` ou d'un 4403, quitter le projet ; à celle de `participant_retire`, l'ôter de la liste.
 - **Transmettre le rôle de responsable** : `PUT …/responsable`, sur 409 afficher les conséquences, puis renvoyer avec
   `confirme_transmission: true` **dans le corps** (et non dans la requête).
 - **Inviter** : `POST …/participants` avec le login exact et les deux rôles (booléens). Un login inconnu donne un 422 avec `detail.code` =
