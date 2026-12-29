@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 
 from app.modeles import Participation, Projet, Utilisateur
 from app.repositories.base import Repository
@@ -109,6 +109,18 @@ class ProjetRepository(Repository):
             update(Participation)
             .where(Participation.id_utilisateur == id_utilisateur, Participation.id_projet == id_projet)
             .values(est_concepteur=est_concepteur, est_relecteur=est_relecteur),
+        )
+
+    async def supprimer_participation(self, id_utilisateur: UUID, id_projet: UUID) -> None:
+        """Retire l'utilisateur des participants du projet (DELETE envoyé tout de suite).
+
+        La suppression est physique : ses contributions restent, elles pointent vers `utilisateur` (RG-07).
+        """
+        await self._db.execute(
+            delete(Participation).where(
+                Participation.id_utilisateur == id_utilisateur,
+                Participation.id_projet == id_projet,
+            ),
         )
 
     async def changer_responsable(self, id_projet: UUID, id_responsable: UUID) -> None:
