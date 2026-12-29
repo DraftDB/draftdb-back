@@ -1,4 +1,4 @@
-"""Participants d'un projet : requête et réponses des routes /api/projets/{id_projet}/participants (CU 1.2)."""
+"""Participants d'un projet : requêtes et réponses des routes /api/projets/{id_projet}/participants (CU 1.2, 1.3)."""
 
 from datetime import datetime
 from typing import Annotated
@@ -35,3 +35,17 @@ class ListeParticipants(BaseModel):
 
     id_responsable: UUID
     participants: list[Participant]
+
+
+class ModificationRoles(BaseModel):
+    """Corps de PATCH : la nouvelle combinaison complète des rôles (RG-06 : au moins un, contrôlé par le service)."""
+
+    est_concepteur: StrictBool
+    est_relecteur: StrictBool
+
+
+class ParticipantModifie(BaseModel):
+    """Réponse 200 de PATCH."""
+
+    participant: Participant
+    main_liberee: bool  # vrai si une prise de main en cours a pris fin

@@ -1,17 +1,23 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends, Path
 
 from app.diffusion import SeancesRequete
 from app.repositories import DepotsRequete
 from app.routers.versions import GetProjetConsultable
-from app.schemas.participants import Invitation, ListeParticipants, Participant
+from app.schemas.participants import (
+    Invitation,
+    ListeParticipants,
+    ModificationRoles,
+    Participant,
+    ParticipantModifie,
+)
 from app.schemas.projets import ProjetOuvertComplet
-from app.schemas.temps_reel import ParticipantAjoute
+from app.schemas.temps_reel import MainLiberee, ParticipantAjoute, RolesModifies
 from app.security import CurrentUser
 from app.services.acces import charger_projet, exiger_responsable
-from app.services.participants import inviter_participant, lister_participants
+from app.services.participants import inviter_participant, lister_participants, modifier_roles
 
 router = APIRouter(tags=["Participants"])
 
@@ -79,3 +85,36 @@ async def lister(
 ) -> ListeParticipants:
     """Renvoie le responsable en premier, puis les autres participants par login. Ouvert à tout participant."""
     return await lister_participants(depots, projet)
+
+
+@router.patch(
+    "/projets/{id_projet}/participants/{id_utilisateur}",  # ruff: ignore[fast-api-unused-path-parameter]
+    summary="Modifier les rôles d'un participant (CU 1.3)",
+    responses={
+        401: {"description": "Utilisateur non identifié"},
+        403: {"description": "N'est pas le responsable du projet"},
+        404: {"description": "Projet introuvable ; la personne ne participe pas au projet (PARTICIPANT_INTROUVABLE)"},
+        422: {
+            "description": "Identifiant ou rôle absent ou invalide ; aucun rôle (AUCUN_ROLE, RG-06) ; "
+            "valeur refusée par la base",
+        },
+    },
+)
+async def modifier(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    roles: ModificationRoles,
+    depots: DepotsRequete,
+    id_utilisateur: CurrentUser,
+    # La personne visée : dans ce code, `id_utilisateur` désigne l'appelant.
+    id_participant: Annotated[UUID, Path(alias="id_utilisateur")],
+    projet: GetProjetAdministrable,
+    seances: SeancesRequete,
+    taches: BackgroundTasks,
+) -> ParticipantModifie:
+    """Remplace les deux rôles d'un participant. Le changement vaut dès la requête suivante."""
+    resultat = await modifier_roles(depots, projet, id_utilisateur, id_participant, roles)
+    # Les tâches partent dans l'ordre, après la validation de la transaction.
+    taches.add_task(seances.notifier, projet.id_projet, RolesModifies(participant=resultat.participant))
+    if resultat.main_liberee:
+        liberation = MainLiberee(id_utilisateur=id_participant, motif="RETIREE")
+        taches.add_task(seances.notifier, projet.id_projet, liberation)
+    return resultat

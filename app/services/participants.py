@@ -1,4 +1,4 @@
-"""Participants d'un projet (CU 1.2) : inviter et lister.
+"""Participants d'un projet : inviter, lister (CU 1.2) et modifier les rôles (CU 1.3).
 
 Les lectures et les écritures passent par les dépôts (app/repositories) : ce module ne contient aucune requête.
 """
@@ -9,8 +9,15 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from app.repositories import ContrainteViolee, Depots, ValeurRefusee
-from app.schemas.participants import Invitation, ListeParticipants, Participant
+from app.schemas.participants import (
+    Invitation,
+    ListeParticipants,
+    ModificationRoles,
+    Participant,
+    ParticipantModifie,
+)
 from app.schemas.projets import ProjetOuvertComplet
+from app.schemas.temps_reel import MotifFinMain
 from app.services.ecritures import nom_contrainte, refuser_ecriture
 
 
@@ -18,6 +25,13 @@ def _deja_participant() -> HTTPException:
     return HTTPException(
         status_code=409,
         detail={"code": "DEJA_PARTICIPANT", "message": "Cette personne participe déjà au projet."},
+    )
+
+
+def _aucun_role() -> HTTPException:  # RG-06
+    return HTTPException(
+        status_code=422,
+        detail={"code": "AUCUN_ROLE", "message": "Attribuez au moins un rôle : concepteur ou relecteur."},
     )
 
 
@@ -66,11 +80,8 @@ async def inviter_participant(
     Le projet a été chargé avec verrou : deux invitations simultanées sont sérialisées. Le numéro de séquence ne
     change pas, le schéma n'étant pas modifié (RG-16).
     """
-    if not (invitation.est_concepteur or invitation.est_relecteur):  # RG-06
-        raise HTTPException(
-            status_code=422,
-            detail={"code": "AUCUN_ROLE", "message": "Attribuez au moins un rôle : concepteur ou relecteur."},
-        )
+    if not (invitation.est_concepteur or invitation.est_relecteur):
+        raise _aucun_role()
     try:
         id_invite, date_invitation = await _ecrire_invitation(depots, projet.id_projet, id_responsable, invitation)
     except (ContrainteViolee, ValeurRefusee) as err:
@@ -96,4 +107,61 @@ async def lister_participants(depots: Depots, projet: ProjetOuvertComplet) -> Li
         participants=[
             Participant(**ligne, est_responsable=ligne["id_utilisateur"] == projet.id_responsable) for ligne in lignes
         ],
+    )
+
+
+async def _terminer_main(depots: Depots, id_projet: UUID, id_participant: UUID, motif: MotifFinMain) -> bool:
+    """Termine la prise de main de la personne et annule sa demande (RG-28) ; vrai si elle avait la main."""
+    liberee = await depots.prises_de_main.terminer(id_projet, id_participant, motif)
+    await depots.prises_de_main.annuler_demande(id_projet, id_participant)
+    return liberee
+
+
+async def modifier_roles(
+    depots: Depots,
+    projet: ProjetOuvertComplet,
+    id_responsable: UUID,
+    id_participant: UUID,
+    roles: ModificationRoles,
+) -> ParticipantModifie:
+    """Remplace les rôles d'un participant et trace l'événement CHANGEMENT_ROLES (RG-30, P4).
+
+    La perte du rôle de concepteur termine la prise de main, dans la même transaction. Le numéro de séquence ne
+    change pas, le schéma n'étant pas modifié (RG-16).
+    """
+    if not (roles.est_concepteur or roles.est_relecteur):
+        raise _aucun_role()
+    participation = await depots.projets.lire_participation(id_participant, projet.id_projet)
+    if participation is None:  # la personne est désignée par l'URL : 404
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "PARTICIPANT_INTROUVABLE", "message": "Cette personne ne participe pas au projet."},
+        )
+    main_liberee = False
+    try:
+        await depots.projets.modifier_roles(id_participant, projet.id_projet, **roles.model_dump())
+        if participation["est_concepteur"] and not roles.est_concepteur:
+            main_liberee = await _terminer_main(depots, projet.id_projet, id_participant, "RETIREE")
+        await depots.historique.inscrire_evenement(
+            "CHANGEMENT_ROLES",
+            {
+                "id_utilisateur_concerne": str(id_participant),
+                "avant": {cle: participation[cle] for cle in ("est_concepteur", "est_relecteur")},
+                "apres": roles.model_dump(),
+            },
+            id_responsable,
+            projet.id_projet,
+        )
+    except (ContrainteViolee, ValeurRefusee) as err:
+        await refuser_ecriture(depots, err, "Changement de rôles refusé")
+
+    return ParticipantModifie(
+        participant=Participant(
+            id_utilisateur=id_participant,
+            login=participation["login"],
+            **roles.model_dump(),
+            est_responsable=id_participant == projet.id_responsable,
+            date_invitation=participation["date_invitation"],
+        ),
+        main_liberee=main_liberee,
     )
