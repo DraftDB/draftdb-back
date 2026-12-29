@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Path
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path
 
 from app.diffusion import SeancesRequete
 from app.repositories import DepotsRequete
@@ -12,12 +12,19 @@ from app.schemas.participants import (
     ModificationRoles,
     Participant,
     ParticipantModifie,
+    Transmission,
+    TransmissionFaite,
 )
 from app.schemas.projets import ProjetOuvertComplet
-from app.schemas.temps_reel import MainLiberee, ParticipantAjoute, RolesModifies
+from app.schemas.temps_reel import MainLiberee, ParticipantAjoute, ResponsableTransmis, RolesModifies
 from app.security import CurrentUser
 from app.services.acces import charger_projet, exiger_responsable
-from app.services.participants import inviter_participant, lister_participants, modifier_roles
+from app.services.participants import (
+    inviter_participant,
+    lister_participants,
+    modifier_roles,
+    transmettre_responsable,
+)
 
 router = APIRouter(tags=["Participants"])
 
@@ -118,3 +125,40 @@ async def modifier(  # ruff: ignore[too-many-arguments, too-many-positional-argu
         liberation = MainLiberee(id_utilisateur=id_participant, motif="RETIREE")
         taches.add_task(seances.notifier, projet.id_projet, liberation)
     return resultat
+
+
+@router.put(
+    "/projets/{id_projet}/responsable",  # ruff: ignore[fast-api-unused-path-parameter]
+    summary="Transmettre le rôle de responsable (CU 1.3)",
+    responses={
+        401: {"description": "Utilisateur non identifié"},
+        403: {"description": "N'est pas le responsable du projet"},
+        404: {"description": "Projet introuvable"},
+        409: {
+            "description": "Confirmation requise, rien n'est modifié. detail = {code: CONFIRMATION_REQUISE, message, "
+            "nouveau_responsable: {...}, roles_ancien_apres: {...}}",
+        },
+        422: {
+            "description": "Corps invalide ; se désigne soi-même (DEJA_RESPONSABLE) ; la personne ne participe pas au "
+            "projet (NON_PARTICIPANT) ; valeur refusée par la base",
+        },
+    },
+)
+async def transmettre(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    transmission: Transmission,
+    depots: DepotsRequete,
+    id_utilisateur: CurrentUser,
+    projet: GetProjetAdministrable,
+    seances: SeancesRequete,
+    taches: BackgroundTasks,
+) -> TransmissionFaite:
+    """Transmet en deux appels : sans `confirme_transmission`, répond 409 avec les conséquences."""
+    if transmission.id_utilisateur == id_utilisateur:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "DEJA_RESPONSABLE", "message": "Vous êtes déjà le responsable du projet."},
+        )
+    nouveau, ancien = await transmettre_responsable(depots, projet, id_utilisateur, transmission)
+    annonce = ResponsableTransmis(nouveau_responsable=nouveau, ancien_responsable=ancien)
+    taches.add_task(seances.notifier, projet.id_projet, annonce)
+    return TransmissionFaite(id_responsable=nouveau.id_utilisateur, ancien_responsable=ancien)

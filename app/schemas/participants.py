@@ -1,4 +1,4 @@
-"""Participants d'un projet : requêtes et réponses des routes /api/projets/{id_projet}/participants (CU 1.2, 1.3)."""
+"""Participants d'un projet (CU 1.2, 1.3) : requêtes et réponses des routes /participants et /responsable."""
 
 from datetime import datetime
 from typing import Annotated
@@ -49,3 +49,17 @@ class ParticipantModifie(BaseModel):
 
     participant: Participant
     main_liberee: bool  # vrai si une prise de main en cours a pris fin
+
+
+class Transmission(BaseModel):
+    """Corps de PUT : le futur responsable, déjà participant ; sans confirmation, la route répond 409."""
+
+    id_utilisateur: UUID
+    confirme_transmission: StrictBool = False
+
+
+class TransmissionFaite(BaseModel):
+    """Réponse 200 de PUT : l'ancien responsable est rendu avec ses rôles après la transmission."""
+
+    id_responsable: UUID
+    ancien_responsable: Participant

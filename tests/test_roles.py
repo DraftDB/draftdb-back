@@ -1,4 +1,4 @@
-"""Tests de la modification des rôles (CU 1.3) contre la vraie base PostgreSQL."""
+"""Tests de la modification des rôles et de la transmission (CU 1.3) contre la vraie base PostgreSQL."""
 
 from uuid import uuid4
 
@@ -327,3 +327,184 @@ async def test_patch_demande_annulee_sans_main_liberee(client_db, monde, db_sess
     await _patch(client_db, monde, "relecteur", _roles(False, True))
 
     assert [message["type"] for _, message in annonces] == ["roles_modifies"]
+
+
+# --- PUT …/responsable : transmission ---------------------------------------------------------------
+
+
+async def _put(client, monde, cible="relecteur", confirme=None, utilisateur="responsable", id_projet=None, corps=None):
+    """Sans `corps`, désigne `cible` ; `confirme` n'est envoyé que s'il est donné."""
+    if corps is None:
+        corps = {"id_utilisateur": str(monde.get(cible, cible))}
+        if confirme is not None:
+            corps["confirme_transmission"] = confirme
+    url = f"/api/projets/{id_projet or monde['projet']}/responsable"
+    return await client.put(url, json=corps, headers=en_tete(monde[utilisateur]))
+
+
+async def _responsable(db, monde):
+    ((id_responsable,),) = await _lire(db, "SELECT id_responsable FROM projet WHERE id_projet = :p", p=monde["projet"])
+    return id_responsable
+
+
+async def _rien_transmis(db, monde, annonces):
+    assert await _responsable(db, monde) == monde["responsable"]
+    await _rien_ecrit(db, monde)
+    assert annonces == []
+
+
+async def test_put_409_puis_confirmation(client_db, monde, db_session, annonces):
+    r = await _put(client_db, monde)
+    assert r.status_code == 409
+    assert r.json() == {
+        "detail": {
+            "code": "CONFIRMATION_REQUISE",
+            "message": "Vous ne serez plus responsable du projet. Confirmez la transmission.",
+            "nouveau_responsable": {
+                "id_utilisateur": str(monde["relecteur"]),
+                "login": f"relecteur-{monde['relecteur']}"[:50],
+            },
+            "roles_ancien_apres": _roles(True, False),
+        }
+    }
+    await _rien_transmis(db_session, monde, annonces)
+
+    r = await _put(client_db, monde, confirme=True)
+    assert r.status_code == 200
+    corps = r.json()
+    assert corps["id_responsable"] == str(monde["relecteur"])
+    assert corps["ancien_responsable"]["id_utilisateur"] == str(monde["responsable"])
+    assert corps["ancien_responsable"]["est_responsable"] is False
+    assert await _responsable(db_session, monde) == monde["relecteur"]
+
+
+async def test_put_ancien_relecteur_seul_devient_concepteur_et_relecteur(client_db, monde, db_session):
+    await _donner_roles(db_session, monde, "responsable", False, True)
+    r = await _put(client_db, monde, confirme=True)
+    ancien = r.json()["ancien_responsable"]
+    assert (ancien["est_concepteur"], ancien["est_relecteur"]) == (True, True)
+    assert (await _participations(db_session, monde["projet"]))[monde["responsable"]] == (True, True)
+
+
+async def test_put_nouveau_garde_ses_roles(client_db, monde, db_session):
+    assert (await _put(client_db, monde, confirme=True)).status_code == 200
+    assert await _participations(db_session, monde["projet"]) == {
+        monde["responsable"]: (True, False),
+        monde["relecteur"]: (False, True),
+    }
+
+
+async def test_put_droits_echanges(client_db, monde):
+    assert (await _put(client_db, monde, confirme=True)).status_code == 200
+    r = await _patch(client_db, monde, "relecteur", _roles(True, True))
+    assert r.status_code == 403
+    r = await _patch(client_db, monde, "responsable", _roles(True, True), "relecteur")
+    assert r.status_code == 200
+
+
+async def test_put_journal_exact(client_db, monde, db_session):
+    assert (await _put(client_db, monde, confirme=True)).status_code == 200
+    assert await _evenements(db_session, monde["projet"]) == [
+        (
+            "CHANGEMENT_ROLES",
+            monde["responsable"],
+            {
+                "ancien_responsable": str(monde["responsable"]),
+                "nouveau_responsable": str(monde["relecteur"]),
+                "avant": _roles(True, False),
+                "apres": _roles(True, False),
+            },
+        )
+    ]
+    p = monde["projet"]
+    assert await _lire(db_session, "SELECT numero_sequence FROM projet WHERE id_projet = :p", p=p) == [(0,)]
+    assert await _lire(db_session, "SELECT count(*) FROM operation WHERE id_projet = :p", p=p) == [(0,)]
+
+
+@pytest.mark.parametrize("en_tetes", EN_TETES_REFUSES)
+async def test_put_401(client_db, monde, db_session, annonces, en_tetes):
+    url = f"/api/projets/{monde['projet']}/responsable"
+    corps = {"id_utilisateur": str(monde["relecteur"]), "confirme_transmission": True}
+    assert (await client_db.put(url, json=corps, headers=en_tetes)).status_code == 401
+    await _rien_transmis(db_session, monde, annonces)
+
+
+async def test_put_404_projet(client_db, monde, db_session, annonces):
+    r = await _put(client_db, monde, utilisateur="etranger", id_projet=uuid4(), corps={})
+    assert r.status_code == 404 and r.json()["detail"] == "Projet introuvable."
+    await _rien_transmis(db_session, monde, annonces)
+
+
+@pytest.mark.parametrize("utilisateur", ["relecteur", "etranger"])
+async def test_put_403_avant_422(client_db, monde, db_session, annonces, utilisateur):
+    assert (await _put(client_db, monde, utilisateur=utilisateur, corps={})).status_code == 403
+    await _rien_transmis(db_session, monde, annonces)
+
+
+@pytest.mark.parametrize(
+    "corps",
+    [
+        {},
+        {"confirme_transmission": True},
+        {"id_utilisateur": "pas-un-uuid", "confirme_transmission": True},
+        {"id_utilisateur": None},
+        {"id_utilisateur": str(uuid4()), "confirme_transmission": "true"},
+        {"id_utilisateur": str(uuid4()), "confirme_transmission": 1},
+        {"id_utilisateur": str(uuid4()), "confirme_transmission": None},
+    ],
+)
+async def test_put_422_corps(client_db, monde, db_session, annonces, corps):
+    r = await _put(client_db, monde, corps=corps)
+    assert r.status_code == 422 and isinstance(r.json()["detail"], list)
+    await _rien_transmis(db_session, monde, annonces)
+
+
+@pytest.mark.parametrize("confirme", [None, True])
+async def test_put_deja_responsable(client_db, monde, db_session, annonces, confirme):
+    r = await _put(client_db, monde, "responsable", confirme)
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "DEJA_RESPONSABLE"
+    await _rien_transmis(db_session, monde, annonces)
+
+
+@pytest.mark.parametrize("confirme", [None, True])
+@pytest.mark.parametrize("cible", ["etranger", str(uuid4())])
+async def test_put_non_participant_avant_409(client_db, monde, db_session, annonces, cible, confirme):
+    r = await _put(client_db, monde, cible, confirme)
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "NON_PARTICIPANT"
+    await _rien_transmis(db_session, monde, annonces)
+
+
+async def test_put_annule_si_le_journal_echoue(client_db, monde, db_session, annonces, monkeypatch):
+    from app.repositories import historique
+
+    await _donner_roles(db_session, monde, "responsable", False, True)
+    reel = historique.EvenementJournal
+    monkeypatch.setattr(historique, "EvenementJournal", lambda **k: reel(**{**k, "nature": "X" * 41}))
+
+    r = await _put(client_db, monde, confirme=True)
+
+    assert r.status_code == 422
+    assert await _responsable(db_session, monde) == monde["responsable"]
+    assert (await _participations(db_session, monde["projet"]))[monde["responsable"]] == (False, True)
+    assert annonces == []
+
+
+async def test_put_rien_annonce_si_le_commit_echoue(client_db, monde, annonces, monkeypatch):
+    async def echec(_self):
+        raise RuntimeError("commit impossible")
+
+    monkeypatch.setattr(AsyncSession, "commit", echec)
+    with pytest.raises(RuntimeError):
+        await _put(client_db, monde, confirme=True)
+    assert annonces == []
+
+
+async def test_put_annonce_les_deux_participants(client_db, monde, annonces):
+    r = await _put(client_db, monde, confirme=True)
+
+    ((id_projet, message),) = annonces
+    assert id_projet == monde["projet"] and message["type"] == "responsable_transmis"
+    assert message["ancien_responsable"] == r.json()["ancien_responsable"]
+    nouveau = message["nouveau_responsable"]
+    assert nouveau["id_utilisateur"] == str(monde["relecteur"])
+    assert (nouveau["est_concepteur"], nouveau["est_relecteur"], nouveau["est_responsable"]) == (False, True, True)

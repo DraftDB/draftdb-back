@@ -1,9 +1,10 @@
-"""Participants d'un projet : inviter, lister (CU 1.2) et modifier les rôles (CU 1.3).
+"""Participants d'un projet : inviter, lister (CU 1.2), modifier les rôles et transmettre le rôle (CU 1.3).
 
 Les lectures et les écritures passent par les dépôts (app/repositories) : ce module ne contient aucune requête.
 """
 
 from datetime import datetime
+from typing import Any, cast
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -15,6 +16,7 @@ from app.schemas.participants import (
     ModificationRoles,
     Participant,
     ParticipantModifie,
+    Transmission,
 )
 from app.schemas.projets import ProjetOuvertComplet
 from app.schemas.temps_reel import MotifFinMain
@@ -164,4 +166,60 @@ async def modifier_roles(
             date_invitation=participation["date_invitation"],
         ),
         main_liberee=main_liberee,
+    )
+
+
+async def transmettre_responsable(
+    depots: Depots,
+    projet: ProjetOuvertComplet,
+    id_responsable: UUID,
+    transmission: Transmission,
+) -> tuple[Participant, Participant]:
+    """Désigne le nouveau responsable (RG-04) et trace l'événement CHANGEMENT_ROLES ; renvoie (nouveau, ancien).
+
+    Le nouveau garde ses rôles ; l'ancien reçoit celui de concepteur et garde celui de relecteur (RG-06). Sans
+    confirmation : 409, rien n'est écrit. Le numéro de séquence ne change pas (RG-16).
+    """
+    id_nouveau = transmission.id_utilisateur
+    nouveau = await depots.projets.lire_participation(id_nouveau, projet.id_projet)
+    if nouveau is None:  # la personne est désignée par le corps : 422
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "NON_PARTICIPANT", "message": "Cette personne ne participe pas au projet."},
+        )
+    # Le responsable participe toujours à son projet (RG-05).
+    ancien = cast(dict[str, Any], await depots.projets.lire_participation(id_responsable, projet.id_projet))
+    roles_apres: dict[str, Any] = {"est_concepteur": True, "est_relecteur": ancien["est_relecteur"]}
+
+    if not transmission.confirme_transmission:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "CONFIRMATION_REQUISE",
+                "message": "Vous ne serez plus responsable du projet. Confirmez la transmission.",
+                # Le détail d'une erreur n'est pas converti par FastAPI : un UUID brut donnerait un 500.
+                "nouveau_responsable": {"id_utilisateur": str(id_nouveau), "login": nouveau["login"]},
+                "roles_ancien_apres": roles_apres,
+            },
+        )
+    try:
+        await depots.projets.changer_responsable(projet.id_projet, id_nouveau)
+        await depots.projets.modifier_roles(id_responsable, projet.id_projet, **roles_apres)
+        await depots.historique.inscrire_evenement(
+            "CHANGEMENT_ROLES",
+            {
+                "ancien_responsable": str(id_responsable),
+                "nouveau_responsable": str(id_nouveau),
+                "avant": {cle: ancien[cle] for cle in ("est_concepteur", "est_relecteur")},
+                "apres": roles_apres,
+            },
+            id_responsable,
+            projet.id_projet,
+        )
+    except (ContrainteViolee, ValeurRefusee) as err:
+        await refuser_ecriture(depots, err, "Transmission refusée")
+
+    return (
+        Participant(id_utilisateur=id_nouveau, **nouveau, est_responsable=True),
+        Participant(id_utilisateur=id_responsable, **(ancien | roles_apres), est_responsable=False),
     )
