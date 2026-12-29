@@ -14,7 +14,7 @@ Le dossier de conception (chapitres 4 et 5, version 1.2) fait foi. Ce document l
 flowchart LR
     N["Navigateur<br/>éditeur ChartDB adapté<br/>(dépôt front)"] -- "HTTP, JSON<br/>préfixe /api" --> A["Serveur FastAPI<br/>(ce dépôt)"]
     A -- "SQL (SQLAlchemy asynchrone + asyncpg)" --> P[("PostgreSQL 16<br/>19 tables")]
-    N -. "temps réel (sprints suivants)<br/>pycrdt-websocket" .-> A
+    N -- "WebSocket, JSON<br/>temps réel" --> A
     A -. "jamais" .-> C["Bases du client<br/>MySQL, PostgreSQL"]
 ```
 
@@ -22,8 +22,7 @@ flowchart LR
 - Le serveur **fait foi** (P2) : il vérifie les droits et les règles, et calcule lui-même les numéros de séquence.
 - La base ne contient que les données de DraftDB. Le serveur **ne se connecte jamais aux bases du client** et ne
   conserve jamais le contenu d'un dump (P6).
-- Le temps réel (synchronisation, présence, prise de main) arrivent aux sprints
-  suivants (voir [§ 10](#10-limites-connues-et-évolutions-prévues)).
+- Temps réel : **REST écrit, WebSocket diffuse** (voir « Séances temps réel », § 4). La prise de main arrive ensuite (voir [§ 10](#10-limites-connues-et-évolutions-prévues)).
 
 ---
 
@@ -53,6 +52,10 @@ app/
                          DELETE /api/projets/{id_projet}/relations/{id_relation}
     versions.py          POST et GET /api/projets/{id_projet}/versions, GET …/versions/{id_version}
                          + les dépendances projet_versionnable (responsable) et projet_consultable (participant)
+    participants.py      POST et GET /api/projets/{id_projet}/participants
+                         + la dépendance projet_administrable (responsable)
+    temps_reel.py        WebSocket /api/projets/{id_projet}/temps-reel
+    disposition.py       PATCH /api/projets/{id_projet}/disposition
 
   services/              couche 2 : logique métier. Aucune requête, aucune session : ils appellent les dépôts
     acces.py             charger_projet, exiger_participant, exiger_responsable, exiger_concepteur
@@ -66,13 +69,16 @@ app/
     modification_table.py  modifier_table (CU 2.2) : six changements, un par requête, état avant et après
     relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles), supprimer_relation (+ _relation_visible)
     versions.py          creer_version (CU 3.1), lister_versions et consulter_version (CU 3.2)
+    participants.py      inviter_participant et lister_participants (CU 1.2)
+    disposition.py       modifier_disposition : position, largeur et couleur des tables
+    temps_reel.py        GestionnaireSeances et Connexion (séances en mémoire), lire_acces
 
   repositories/          couche 3 : persistance. Seule couche qui écrit du SQL (SQLAlchemy, modèles ORM)
     depots.py            Depots (tous les dépôts d'une requête, sur la même session ; rollback())
                          et get_depots / DepotsRequete (l'injection FastAPI)
     base.py              Repository (garde la session), toutes_les_colonnes
     erreurs.py           ValeurRefusee, ContrainteViolee, ErreurBase : les erreurs de la base, vues des services
-    utilisateurs.py      UtilisateurRepository : comptes, compteur d'échecs et blocage
+    utilisateurs.py      UtilisateurRepository : comptes, compte par son login, compteur d'échecs et blocage
     sessions.py          SessionRepository : connexions ouvertes, rotation et fermeture
     projets.py           ProjetRepository : projet (lecture, verrou FOR UPDATE, création), participations et rôles
     historique.py        HistoriqueRepository : opérations numérotées (RG-16) et journal d'activité
@@ -99,6 +105,11 @@ app/
     modification_table.py  ModificationTable (union discriminée sur `nature`), TableModifiee
     relations.py         RelationAjout, RelationAjoutee, RelationSupprimee
     versions.py          VersionCreation, VersionCreee, VersionResume, VersionConsultee
+    participants.py      Invitation, Participant, ListeParticipants
+    disposition.py       DispositionModification, DispositionModifiee
+    temps_reel.py        messages du canal temps réel
+
+  diffusion.py           SeancesRequete, et diffuser_operations (dépendance DIFFUSION des routes d'écriture)
     regles.py            règles de nommage (RG-10), Avertissement, avertissements de nommage, de clé primaire et de relation
                          (compatibilité de types : FAMILLES_TYPES, compatibilite_types)
     mots_reserves.py     mots réservés de MySQL 8.4 et de PostgreSQL 16 (avec leur source)
@@ -251,6 +262,29 @@ la transaction. Vérifié avec 40 ajouts simultanés sur le même projet : 40 nu
 
 ---
 
+### Séances temps réel (CU 1.2)
+
+Un `GestionnaireSeances` par application (`application.state.seances`) garde en mémoire une séance par projet : le
+serveur doit donc tourner en **une seule instance** (un seul *worker* uvicorn). Chaque onglet est une `Connexion`, avec
+une file bornée (256 messages) et sa tâche d'écriture : annoncer un message revient à le déposer dans les files, sans
+attendre le réseau. Un client trop lent est fermé en 1013.
+
+Le canal n'utilise pas la session de la requête, qui retiendrait une connexion du pool pendant toute la séance :
+`FabriqueDepots` ouvre des sessions courtes. La connexion **rejoint la séance, puis relit** les rôles et le numéro de
+séquence : une nouvelle est ainsi soit dans ce qu'elle lit, soit dans sa file.
+
+Une route annonce un message par une tâche de fond (`BackgroundTasks`) : elle part après la validation de la
+transaction, et jamais si la route échoue.
+
+**Messages éphémères.** `presence`, `deplacement` et `curseur` sont contrôlés (8 Kio, 30 par seconde, forme, droits lus
+à la connexion) puis relayés aux autres sans rien lire ni écrire en base. Une file pleine les abandonne, sans fermer la
+connexion.
+
+**Diffusion des modifications.** `HistoriqueRepository` note dans `operations` chaque opération qu'il écrit. La
+dépendance `DIFFUSION` (`app/diffusion.py`), placée dans le décorateur d'une route d'écriture, programme leur envoi :
+ni le corps des routes ni la signature des services ne changent. **Toute nouvelle route qui modifie le schéma doit la
+porter** (`tests/test_diffusion.py` le vérifie pour les routeurs qu'il liste : y ajouter les nouveaux).
+
 ## 5. Identification et droits
 
 ### Identification (CU 0.1 à 0.3)
@@ -276,8 +310,8 @@ déclenche une vérification factice, pour que le temps de réponse n'apprenne p
 | Fonction | Refuse (403) quand… | Utilisée par |
 |---|---|---|
 | `charger_projet` | (404 si le projet n'existe pas) | toutes les routes sur un projet |
-| `exiger_participant` | l'utilisateur ne participe pas au projet (le responsable est toujours accepté) | ouverture, import |
-| `exiger_responsable` | l'utilisateur n'est pas le responsable du projet | import |
+| `exiger_participant` | l'utilisateur ne participe pas au projet (le responsable est toujours accepté) | ouverture, import, versions, liste des participants |
+| `exiger_responsable` | l'utilisateur n'est pas le responsable du projet | import, création d'une version, invitation |
 | `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) ; un non-participant est refusé de la même façon | ajout, modification et suppression de table, ajout et suppression de relation |
 
 Le responsable n'est concepteur que s'il a ce rôle : il le reçoit à la création du projet (CU 1.1) et pourra l'ajuster.
@@ -551,7 +585,7 @@ Corps d'erreur : `{"detail": …}`.
 | Sujet | État |
 |---|---|
 | Authentification | Réalisée (CU 0.1 à 0.3). Pas de mot de passe oublié (aucun e-mail), pas de limite du nombre d'inscriptions, connexions expirées jamais purgées. |
-| Temps réel | Non réalisé. `pycrdt-websocket` pour la synchronisation, la présence et la prise de main. |
+| Temps réel | Modifications du schéma, connectés et invitations diffusés ; présence, déplacements et curseurs relayés. Prise de main à venir. Une seule instance du serveur. |
 | Prise de main (RG-29) | Non contrôlée : l'ajout, la modification et la suppression de table, et l'ajout et la suppression de relation, ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
 | Contrôles de cohérence complets | Non réalisés (CU 2.5). Existent : avertissement « table sans clé primaire », avertissements de nommage et de type, et à l'ajout d'une relation `TYPE_INCOMPATIBLE`, `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE`, `RELATION_REFLEXIVE` (EX-05). |
 | Modification d'une relation | Non réalisée : le contrat de `PATCH` sur `…/relations/{id_relation}` n'est pas écrit. |

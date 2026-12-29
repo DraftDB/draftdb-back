@@ -17,6 +17,7 @@ from app.config import API_PREFIX
 from app.database import get_session_async
 from app.routers import ouverture, tables, versions
 from app.schemas.versions import VersionCreation
+from app.services.temps_reel import GestionnaireSeances
 from tests.conftest import EN_TETES_REFUSES, en_tete, i, session_de_la_requete
 
 integration = pytest.mark.integration
@@ -25,6 +26,7 @@ integration = pytest.mark.integration
 @pytest_asyncio.fixture
 async def client_v(db_session):
     application = FastAPI()
+    application.state.seances = GestionnaireSeances()  # les routes d'écriture diffusent (create_app)
     api = APIRouter(prefix=API_PREFIX)
     for module in (versions, tables, ouverture):
         api.include_router(module.router)

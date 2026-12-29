@@ -7,12 +7,14 @@ fin de la route, par `get_session_async` (`app/database.py`) : ni les routes ni 
 
 # pylint: disable=too-many-instance-attributes,too-few-public-methods
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.database import AsyncDBSession
+from app.database import AsyncDBSession, DBEngine
 from app.repositories.colonnes import ColonneRepository
 from app.repositories.historique import HistoriqueRepository
 from app.repositories.imports import ImportRepository
@@ -53,3 +55,26 @@ def get_depots(session: AsyncDBSession) -> Depots:
 
 
 DepotsRequete = Annotated[Depots, Depends(get_depots)]
+
+
+class FabriqueDepots:
+    """Ouvre des dépôts sur une session courte, hors du cycle d'une requête HTTP (canal temps réel).
+
+    Un WebSocket reste ouvert longtemps : la session de la requête retiendrait une connexion du pool tout ce temps.
+    """
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._engine = engine
+
+    @asynccontextmanager
+    async def ouvrir(self) -> AsyncGenerator[Depots]:
+        """Pour des lectures : rien n'est validé, la session est fermée à la sortie."""
+        async with AsyncSession(self._engine, expire_on_commit=False) as session:
+            yield Depots(session)
+
+
+def get_fabrique_depots(engine: DBEngine) -> FabriqueDepots:
+    return FabriqueDepots(engine)
+
+
+FabriqueDepotsRequete = Annotated[FabriqueDepots, Depends(get_fabrique_depots)]

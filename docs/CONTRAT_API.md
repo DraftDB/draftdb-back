@@ -1007,6 +1007,261 @@ Projets dont l'utilisateur est responsable ou participant (RG-05), du plus réce
 
 ---
 
+### 3.14 `POST /api/projets/{id_projet}/participants` (CU 1.2)
+
+Ajoute un compte **existant** au projet, avec au moins un rôle (RG-06).
+
+**Droits** : responsable du projet.
+
+**Entrée** : `id_projet` (chemin, UUID), `Authorization` (en-tête) et le corps :
+
+| Champ | Type | Obligatoire | Règle |
+|---|---|---|---|
+| `login` | texte | oui | 1 à 50 caractères, comparé **exactement** (casse et espaces compris) |
+| `est_concepteur` | booléen | oui | booléen strict : `"true"` et `1` sont refusés |
+| `est_relecteur` | booléen | oui | booléen strict ; au moins un des deux rôles à `true` |
+
+```json
+{"login": "etranger", "est_concepteur": true, "est_relecteur": false}
+```
+
+**Réponse 201**
+
+```json
+{"id_utilisateur": "00000000-0000-0000-0000-000000000003", "login": "etranger", "est_concepteur": true,
+ "est_relecteur": false, "est_responsable": false, "date_invitation": "2026-12-28T14:58:09.787423Z"}
+```
+
+**Écrit en base** : la ligne `participation` et un événement `INVITATION` (`id_utilisateur` = le responsable ; `details` =
+`id_utilisateur_invite`, `login`, `est_concepteur`, `est_relecteur`), dans la même transaction. `numero_sequence` ne
+change pas : le schéma n'est pas modifié. Le projet est verrouillé, deux invitations simultanées sont donc sérialisées.
+
+**Erreurs**, dans l'ordre des contrôles
+
+| Code | Cas | `detail` |
+|---|---|---|
+| 401 | Utilisateur non identifié | texte |
+| 404 | Projet introuvable | texte `"Projet introuvable."` |
+| 403 | N'est pas le responsable | texte |
+| 422 | `login` absent, vide ou de plus de 50 caractères ; rôle absent ou non booléen | **liste** |
+| 422 | Les deux rôles à `false` | `{"code": "AUCUN_ROLE", "message": "…"}` |
+| 422 | Valeur refusée par la base (caractère NUL dans le login) | texte |
+| 404 | Aucun compte pour ce login | `{"code": "UTILISATEUR_INCONNU", "message": "…"}` |
+| 409 | La personne participe déjà au projet (responsable compris) | `{"code": "DEJA_PARTICIPANT", "message": "…"}` |
+
+Les deux 404 se distinguent par la forme de `detail` : texte pour le projet, objet pour le compte. Ici, le 409 n'est
+pas une demande de confirmation.
+
+---
+
+### 3.15 `GET /api/projets/{id_projet}/participants` (CU 1.2)
+
+Liste les participants : **le responsable en premier**, puis les autres par `login`.
+
+**Droits** : participant du projet, quel que soit son rôle.
+
+**Réponse 200**
+
+```json
+{"id_responsable": "00000000-0000-0000-0000-000000000001",
+ "participants": [
+  {"id_utilisateur": "00000000-0000-0000-0000-000000000001", "login": "responsable", "est_concepteur": true,
+   "est_relecteur": false, "est_responsable": true, "date_invitation": "2026-12-28T14:52:07.099686Z"},
+  {"id_utilisateur": "00000000-0000-0000-0000-000000000003", "login": "etranger", "est_concepteur": true,
+   "est_relecteur": false, "est_responsable": false, "date_invitation": "2026-12-28T14:58:09.787423Z"}]}
+```
+
+**Erreurs** : 401, 404 (projet), 403, 422 (`id_projet` n'est pas un UUID).
+
+---
+
+### 3.16 WebSocket `/api/projets/{id_projet}/temps-reel` (CU 1.2)
+
+Principe : **REST écrit, WebSocket diffuse.** Le canal ne modifie rien : le serveur y pousse les nouvelles de la séance.
+Trames texte JSON seulement ; `ws://` en développement, `wss://` derrière HTTPS. Une connexion par **onglet**.
+
+**Ouverture**
+
+1. Le client ouvre le canal, puis envoie **en premier**, sous 5 s :
+   `{"type": "auth", "jeton_acces": "eyJ…"}`, le JWT d'accès renvoyé par la connexion (§ 3.12). Il passe dans un message,
+   jamais dans l'URL, qui finirait dans les journaux.
+2. Le serveur répond `auth_ok`, toujours son premier message :
+
+```json
+{"type": "auth_ok", "id_connexion": "c1a5298f-9396-4e2b-8c58-2f1b0c7f9d11", "numero_sequence": 0,
+ "roles": {"est_concepteur": true, "est_relecteur": false, "est_responsable": true},
+ "connectes": [{"est_concepteur": true, "est_relecteur": false, "est_responsable": true,
+                "id_connexion": "c1a5298f-9396-4e2b-8c58-2f1b0c7f9d11",
+                "id_utilisateur": "00000000-0000-0000-0000-000000000001", "login": "responsable",
+                "id_element": null}]}
+```
+
+`connectes` a une entrée par onglet, **celui du client compris** : regrouper par `id_utilisateur` pour l'affichage.
+
+**Messages du serveur**
+
+| `type` | Contenu | Envoyé à | Quand |
+|---|---|---|---|
+| `auth_ok` | voir ci-dessus | la nouvelle connexion | après un `auth` accepté |
+| `presence`, `deplacement`, `curseur` | voir « Messages éphémères » | les autres | un client les envoie |
+| `erreur` | `code`, `message` | l'auteur seul | message refusé |
+| `connexion_ouverte` | `connexion` : une entrée de `connectes` | les autres | un onglet arrive |
+| `connexion_fermee` | `id_connexion` | les autres | un onglet part |
+| `participant_ajoute` | `participant` : les champs du 201 de la route d'invitation (§ 3.14) | toute la séance | après une invitation validée |
+| `operation_appliquee` | voir ci-dessous | toute la séance, **auteur compris** | après une modification du schéma validée |
+
+Le client traite `connexion_ouverte` et `connexion_fermee` par `id_connexion`, sans erreur si l'entrée est déjà connue
+ou absente (une arrivée simultanée à la sienne peut figurer dans `auth_ok` **et** être annoncée).
+
+**Messages éphémères** (du client, après `auth_ok`)
+
+Relayés aux **autres** connexions du projet, jamais enregistrés ni garantis (un message peut être abandonné si un client
+est lent).
+
+| `type` | Exemple | Droits |
+|---|---|---|
+| `presence` (élément sélectionné) | `{"type": "presence", "id_element": "tbl_client"}`, ou `null` | tout participant |
+| `deplacement` (pendant le glisser, 1 à 50 tables) | `{"type": "deplacement", "numero_sequence": 42, "tables": [{"id": "tbl_client", "x": 130, "y": 42}]}` | concepteur |
+| `curseur` | `{"type": "curseur", "x": 512.5, "y": 88}` | tout participant |
+
+`numero_sequence` est le dernier numéro appliqué par l'auteur au moment de l'envoi. Le serveur ajoute l'auteur :
+
+```json
+{"type": "presence", "id_connexion": "e07b6c1a-52b4-4d0e-9a59-6b0d3f6f8a02",
+ "id_utilisateur": "00000000-0000-0000-0000-000000000001", "id_element": "tbl_client"}
+```
+
+La sélection est retenue : un nouvel arrivant la lit dans `connectes[].id_element`.
+
+**Limites** : 8 Kio par message, 30 messages par seconde et par connexion (au-delà, ils sont **ignorés** sans erreur).
+Envoyer au plus un message toutes les 50 ms.
+
+Un message refusé reçoit une erreur, à l'auteur seul ; le canal reste ouvert :
+
+```json
+{"type": "erreur", "code": "DROIT_INSUFFISANT", "message": "Seul un concepteur peut déplacer une table."}
+```
+
+| `code` | Cas |
+|---|---|
+| `MESSAGE_INVALIDE` | pas du JSON, trame binaire, champ absent, inconnu ou hors limites |
+| `TYPE_INCONNU` | `type` inconnu (un second `auth` compris) |
+| `MESSAGE_TROP_GROS` | plus de 8 Kio |
+| `DROIT_INSUFFISANT` | `deplacement` sans le rôle de concepteur |
+
+**Fin d'un déplacement (à appliquer par le front)**
+
+Le client garde deux positions par table : l'**enregistrée** (`GET`, `apres`, `disposition`) et une **temporaire**,
+tirée des messages `deplacement`. Il affiche la temporaire si elle existe. Une opération reçue pendant un glisser, un
+renommage par exemple, met à jour l'enregistrée sans faire sauter la table ; l'auteur du glisser fait de même.
+
+1. **Au relâchement**, l'auteur annule l'envoi en attente, n'envoie plus de `deplacement` pour ce geste, puis appelle
+   `PATCH …/disposition`.
+2. À la réception de l'opération `disposition`, chacun enregistre la position, retire la temporaire et retient le
+   numéro de l'opération pour chaque table.
+3. Un `deplacement` arrivé en retard est **ignoré**, table par table, si son `numero_sequence` est inférieur au numéro
+   de la dernière `disposition` de la table (après un `GET`, au numéro du `GET`).
+4. À `connexion_fermee`, retirer les positions temporaires venues de cet `id_connexion`.
+5. Geste abandonné ou `PATCH` refusé (proposé, à confirmer) : retirer une position temporaire sans nouveau message
+   depuis 5 s ; l'auteur qui garde la souris immobile renvoie sa position toutes les 2 s ; chez lui, un refus ramène la
+   table à la position enregistrée.
+
+Le serveur ne garde aucune position temporaire.
+
+**`operation_appliquee`**
+
+```json
+{"type": "operation_appliquee", "numero_sequence": 43, "cible": "colonne", "action": "modification",
+ "id_entite": "col_nom", "id_auteur": "00000000-0000-0000-0000-000000000001", "recharger": false,
+ "apres": {"id": "tbl_client", "name": "client", "...": "la table entière"}}
+```
+
+| Route | `cible` / `action` | `id_entite` | `apres` | Ce que fait le client |
+|---|---|---|---|---|
+| `POST …/tables` | `table` / `ajout` | table | la table | ajouter ou remplacer ; recharger si `recharger` (restauration : les relations réapparaissent) |
+| `PATCH`, table ou clé primaire | `table` / `modification` | table | table entière | remplacer |
+| `PATCH`, colonne | `colonne` / `modification` (aussi pour un ajout ou une suppression de colonne) | colonne | table entière | remplacer la table `apres.id`, retirer les relations d'une colonne disparue |
+| `DELETE …/tables` | `table` / `suppression` | table | `null` | retirer la table **et ses relations** |
+| `POST …/relations` | `relation` / `ajout` | relation | la relation | ajouter |
+| `DELETE …/relations` | `relation` / `suppression` | relation | `null` | retirer |
+| `POST …/import` | `projet` / `import` | `null` | `{"tables", "colonnes", "index", "relations"}` (nombres) | `recharger: true` : refaire le `GET` |
+| `PATCH …/disposition` | `projet` / `modification` | `null` | `{"disposition": [...]}`, comme `tables` au § 3.17 | déplacer, redimensionner, recolorer |
+
+Une requête refusée (401 à 422) n'envoie rien. Les zones, les notes, le commentaire d'une table, les
+index d'une table existante et la modification d'une relation n'ont pas encore de route : ils ne sont pas diffusés.
+
+**Règles à suivre par le client**
+
+1. **Ouverture** : connecter le canal, attendre `auth_ok`, garder les événements en attente, faire le
+   `GET /api/projets/{id}`, puis appliquer les événements dont le numéro dépasse celui du `GET`. Il n'y a pas de trou :
+   le `GET` lit le numéro **avant** le contenu, et réappliquer une opération est sans effet (`apres` est un état complet).
+2. **Chaque opération**, reçue par le canal **ou** par sa propre réponse HTTP, suit la même règle, `local` étant le
+   dernier numéro appliqué : `numero <= local`, ignorer ; `numero == local + 1`, appliquer ; `numero > local + 1`,
+   garder, et refaire le `GET` si le trou dure plus de 2 s (deux messages peuvent arriver dans le désordre).
+3. **Reconnexion** : si `auth_ok.numero_sequence == local`, rien à recharger, sinon reprendre la règle 1.
+4. **Modification sans réponse au moment d'une coupure** : recharger **d'abord**, puis renvoyer seulement ce qui manque.
+5. **Refus (4xx)** : annuler l'affichage anticipé.
+
+**Fermetures**
+
+| Code | Sens | Réaction du front |
+|---|---|---|
+| 4401 | `auth` absent, tardif ou mal formé, JWT invalide ou expiré | rafraîchir le JWT (`POST /api/auth/rafraichir`) puis se reconnecter une fois ; si le rafraîchissement échoue, retour à la connexion |
+| 4404 | projet inexistant | retour aux projets |
+| 4403 | ne participe pas au projet | retour aux projets |
+| 1013 | client trop lent (256 messages en attente, ou envoi bloqué plus de 10 s) | se reconnecter |
+| autre (1006, 1011, 1012…) | coupure, erreur ou redémarrage | se reconnecter après 1 s, 2 s, 4 s… (30 s au plus) |
+
+Contrôles dans l'ordre : 4401, 4404, 4403. Un `id_projet` qui n'est pas un UUID est refusé **avant** l'ouverture.
+Après une reconnexion, recharger la liste des participants.
+
+Le JWT est vérifié **à l'ouverture seulement** : son expiration ne ferme pas un canal ouvert, chaque reconnexion exige un
+JWT valable. À la déconnexion du compte, **le front ferme ses canaux** : le serveur ne le fait pas.
+
+---
+
+### 3.17 `PATCH /api/projets/{id_projet}/disposition` (CU 1.2)
+
+Enregistre la position, la largeur et la couleur d'une ou plusieurs tables.
+
+**Quand l'appeler** : **au relâchement** de la souris, jamais pendant le glisser (chaque appel ajoute une opération à
+l'historique). Un geste sur plusieurs tables = une requête = **une** opération numérotée.
+
+**Droits** : concepteur.
+
+**Entrée**
+
+```json
+{"tables": [{"id": "tbl_client", "x": 120.5, "y": 40}, {"id": "tbl_commande", "color": "#8eb7ff"}]}
+```
+
+| Champ | Règle |
+|---|---|
+| `tables` | 1 à 500 entrées, sans doublon |
+| `id` | identifiant ChartDB d'une table du schéma courant |
+| `x`, `y`, `width` | -999999,99 à 999999,99, arrondis à 2 décimales ; `width` à `null` retire la largeur |
+| `color` | `#rrggbb` |
+
+Au moins une propriété par table. Une propriété absente ne change pas ; `x`, `y` et `color` ne peuvent pas être `null` ;
+un champ inconnu est refusé.
+
+**Réponse 200** : l'état complet de la disposition des tables touchées.
+
+```json
+{"numero_sequence": 3,
+ "tables": [{"id": "tbl_client", "x": 120.5, "y": 40.0, "width": null, "color": "#ffb3ba"},
+            {"id": "tbl_commande", "x": 0.0, "y": 0.0, "width": null, "color": "#8eb7ff"}]}
+```
+
+**Écrit en base** : `table_schema` et une opération `projet` / `modification` (`avant` et `apres` :
+`{"disposition": [...]}`). La séance reçoit cette opération (§ 3.16).
+
+**Erreurs** : 401, 404 (projet, texte), 403, 422 (liste), puis 404
+`{"code": "TABLE_INTROUVABLE", "message": "…", "ids": ["tbl_x"]}` (inconnue, supprimée ou d'un autre projet) : **rien
+n'est écrit**.
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -1025,6 +1280,10 @@ Projets dont l'utilisateur est responsable ou participant (RG-05), du plus réce
 | `POST …/versions` | 401 → 404 → 403 (participant) → 403 (responsable) → 422 (corps) → 422 (nom pris) → écriture |
 | `GET …/versions` | 401 → 404 → 403 → lecture |
 | `GET …/versions/{id_version}` | 401 → 404 (projet) → 403 → 404 (version) → lecture et événement `CONSULTATION` |
+| `POST …/participants` | 401 → 404 → 403 → 422 (corps) → 422 (`AUCUN_ROLE`) → 422 (caractère NUL) → 404 (compte) → 409 → écriture |
+| `PATCH …/disposition` | 401 → 404 → 403 → 422 (corps) → 404 (tables) → écriture |
+| `GET …/participants` | 401 → 404 → 403 → lecture |
+| WebSocket `…/temps-reel` | 4401 → 4404 → 4403 → `auth_ok` |
 
 ---
 
@@ -1070,6 +1329,11 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Longueurs d'une version | Nom 100 caractères, description 500 : longueurs de `db/01_schema.sql`, le dossier ne les précise pas (§ 4.9.12, à valider) |
 | Unicité du nom d'une version (RG-18) | Comparaison **exacte**, casse comprise (contrainte `uq_version_nom`), à la différence des noms de tables (RG-10) |
 | Droit de créer une version | Responsable du projet seulement (CU 3.1) ; tout participant peut lister et consulter (CU 3.2) |
+| Invitation (CU 1.2) | Le dossier ne donne ni cas détaillé ni contrat (seulement la matrice des droits, RG-06 et l'événement `INVITATION`) : routes, réponses et codes d'erreur sont à valider et à ajouter aux chapitres 4 et 5 |
+| Liste des participants | Non prévue par le dossier : ouverte à tout participant |
+| Canal temps réel | Messages JSON propres à DraftDB, **sans Yjs**, contrairement au dossier. `connexion_ouverte` et `connexion_fermee` sont proposés en plus : à reporter dans le dossier et à confirmer avec le front |
+| Messages éphémères | Le dossier n'admet que la présence sur le canal : `deplacement` et `curseur` sont des ajouts, à reporter dans le dossier |
+| Disposition des tables | Route non prévue par le dossier. Choix **à confirmer avec le front** : un déplacement est une opération numérotée (la position est dans les instantanés de version, RG-16 et RG-17) ; réservé aux concepteurs ; route à part, pour qu'un geste sur plusieurs tables reste une seule opération |
 
 ---
 
@@ -1090,9 +1354,15 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **Un changement par `PATCH`** : plusieurs propriétés à modifier, plusieurs requêtes ; la réponse donne la table à jour, à afficher telle quelle.
 - **Supprimer une colonne** : envoyer `supprimer_colonne` ; sur un 409, afficher les liens, demander, puis renvoyer avec `?confirme_suppression=true` (dans la requête).
 - **`avertissements` de `PATCH` est une liste** (vide ou non), `avertissement` son premier élément ou `null` : table sans clé primaire, relation incompatible.
-- **Pas de temps réel** pour l'instant : un ajout, une modification ou une suppression n'est pas poussé aux autres participants.
+- **Temps réel** : le canal (§ 3.16) pousse les modifications du schéma, les arrivées, les départs et les invitations.
+- **Déplacer, redimensionner, recolorer** : `PATCH …/disposition` au relâchement (§ 3.17). Sans cet appel, la table reprend
+  son ancienne place dès que quelqu'un la modifie.
+- **Proxy** : le proxy de développement du front et le reverse proxy doivent laisser passer les WebSockets (`Upgrade`).
 - **Un dump n'est jamais envoyé** : seul le diagramme, le nom, le dialecte et la taille du fichier, et le rapport.
 - **Créer une version** : `POST …/versions` avec `nom` et `description` seulement ; le serveur fige lui-même le dernier
   état. Réservé au responsable (403 sinon) ; un nom déjà pris donne un 422 avec un `detail` en texte.
 - **Historique** : `GET …/versions` pour la liste (sans diagramme), puis `GET …/versions/{id_version}` pour afficher un
   diagramme figé, en lecture seule. Un 404 `"Version introuvable."` veut dire inexistante ou d'un autre projet.
+- **Inviter** : `POST …/participants` avec le login exact et les deux rôles (booléens). Un 404 avec `detail.code` =
+  `UTILISATEUR_INCONNU` porte sur le compte, un 404 avec `detail` en texte porte sur le projet. L'invité doit connaître
+  l'identifiant ou l'URL du projet : aucune route ne liste encore ses projets.

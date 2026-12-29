@@ -261,8 +261,8 @@ class ProjetE2E:
 def projet(base, api) -> ProjetE2E:  # api : le serveur doit répondre avant de préparer les données
     """Crée par SQL un projet vide (generic, séquence 0) et ses participants.
 
-    Les comptes passent par la route d'inscription (CU 0.1). Le SQL direct remplace la route d'invitation, qui
-    n'existe pas encore (CU 1.2).
+    Les comptes passent par la route d'inscription (CU 0.1). Le SQL direct évite de faire dépendre les autres CU de
+    l'invitation (CU 1.2).
     """
     responsable = base.creer_utilisateur("responsable")
     concepteur2 = base.creer_utilisateur("concepteur2")

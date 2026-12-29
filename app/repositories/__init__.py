@@ -5,7 +5,7 @@ dépôts, reçus dans l'objet `Depots` que FastAPI injecte (`DepotsRequete`).
 """
 
 from app.repositories.colonnes import PROPRIETES_MODIFIABLES
-from app.repositories.depots import Depots, DepotsRequete, get_depots
+from app.repositories.depots import Depots, DepotsRequete, FabriqueDepots, FabriqueDepotsRequete, get_depots
 from app.repositories.erreurs import ContrainteViolee, ErreurBase, ValeurRefusee
 from app.repositories.schema import LignesSchema
 
@@ -15,6 +15,8 @@ __all__ = [
     "Depots",
     "DepotsRequete",
     "ErreurBase",
+    "FabriqueDepots",
+    "FabriqueDepotsRequete",
     "LignesSchema",
     "ValeurRefusee",
     "get_depots",

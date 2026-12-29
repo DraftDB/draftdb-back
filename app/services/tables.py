@@ -125,7 +125,8 @@ async def ajouter_table(
         else:
             await depots.schema.inserer_lignes(lignes)  # nouvelle table : la table, ses colonnes et ses index
 
-        operation = {"cible": "table", "action": "ajout", "id_entite": table.id, "apres": enregistree}
+        operation: dict = {"cible": "table", "action": "ajout", "id_entite": table.id, "apres": enregistree}
+        operation["restauree"] = restauree
         await depots.historique.inscrire_operation(id_projet, id_utilisateur, numero_sequence, operation)
     except (ContrainteViolee, ValeurRefusee) as erreur:  # valeur refusée par PostgreSQL (NUL) ou contrainte violée
         await refuser_ecriture(

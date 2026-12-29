@@ -18,7 +18,7 @@ _BEARER = HTTPBearer(auto_error=False, description="JWT d'accès renvoyé par /a
 
 
 def identifier(reglages: Settings, jeton: str | None) -> Identite:
-    """Identité d'un JWT d'accès, sinon 401. Commune aux routes et au futur canal temps réel (§ 5.3.3)."""
+    """Identité d'un JWT d'accès, sinon 401. Commune aux routes et au canal temps réel (§ 5.3.3)."""
     identite = None if jeton is None else lire_jwt(reglages, jeton)
     if identite is None:
         raise HTTPException(

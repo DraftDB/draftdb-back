@@ -2,6 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Path
 
+from app.diffusion import DIFFUSION
 from app.repositories import DepotsRequete
 from app.routers.tables import GetProjetModifiable
 from app.schemas.relations import RelationAjout, RelationAjoutee, RelationSupprimee
@@ -14,6 +15,7 @@ router = APIRouter(tags=["Relations"])
 @router.post(
     "/projets/{id_projet}/relations",  # ruff: ignore[fast-api-unused-path-parameter]
     status_code=201,
+    dependencies=DIFFUSION,
     summary="Relier deux tables par une clé étrangère (CU 2.4)",
     responses={
         401: {"description": "Utilisateur non identifié"},
@@ -42,6 +44,7 @@ async def ajouter(
 
 @router.delete(
     "/projets/{id_projet}/relations/{id_relation}",  # ruff: ignore[fast-api-unused-path-parameter]
+    dependencies=DIFFUSION,
     summary="Supprimer une relation (suite du CU 2.4)",
     responses={
         401: {"description": "Utilisateur non identifié"},

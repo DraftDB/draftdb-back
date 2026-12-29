@@ -33,7 +33,7 @@ en atelier, le versionnent, le font approuver par un relecteur, puis en tirent l
 et de migration pour **MySQL et PostgreSQL**. Elle ne se connecte jamais aux bases du client : elle produit
 des fichiers `.sql`.
 
-- Le **front** est l'éditeur open source **ChartDB** (AGPL-3.0) adapté (TypeScript, React 18, React Flow, Yjs),
+- Le **front** est l'éditeur open source **ChartDB** (AGPL-3.0) adapté (TypeScript, React 18, React Flow),
   dans un **dépôt séparé**. **Ce dépôt ne contient que le serveur (back-end).**
 - Profils : utilisateur, participant, **responsable** de projet (unique, transmissible), **concepteur** (modifie
   le schéma), **relecteur** (approuve ou refuse une version). Les rôles se cumulent, projet par projet.
@@ -60,7 +60,8 @@ des fichiers `.sql`.
 | Validation | Pydantic 2 (DTO dans `app/schemas/`), `pydantic-settings` pour la configuration |
 | Base de l'application | PostgreSQL 16, lancée par `docker-compose.yml` (port hôte **5433**) |
 | Tests | pytest (+ pytest-asyncio), `httpx.AsyncClient`, vraie base PostgreSQL |
-| Sprints suivants | `pycrdt-websocket` (temps réel), Docker et Jenkins (livraison) |
+| Temps réel | WebSocket de FastAPI, messages JSON (**sans Yjs**) : REST écrit, le canal diffuse. Séances en mémoire, une seule instance |
+| Sprints suivants | Docker et Jenkins (livraison) |
 
 ## Structure du dépôt
 
@@ -70,8 +71,9 @@ app/
   config.py          configuration lue dans .env (connexion base, pool, taille max d'un import)
   database.py        DBEngine (engine asynchrone, asyncpg, dépendance de portée « lifespan ») + get_session_async : une session par requête, validée à la fin de la route (annulée sur erreur)
   security.py        get_current_user : identification par le JWT d'accès (en-tête Authorization: Bearer)
-  routers/           une route par sujet (auth, health, imports, ouverture, projets, relations, tables, versions)
-  services/          logique métier (acces, auth, ecritures, importer, lecture, modification_table, projets, relations, tables, versions) : AUCUNE requête SQL
+  diffusion.py       accès des routes aux séances temps réel
+  routers/           une route par sujet (auth, disposition, health, imports, ouverture, participants, projets, relations, tables, temps_reel, versions)
+  services/          logique métier (acces, auth, disposition, ecritures, importer, lecture, modification_table, participants, projets, relations, tables, temps_reel, versions) : AUCUNE requête SQL
   repositories/      persistance : seule couche qui écrit du SQL (un dépôt par domaine) ; `Depots` les regroupe, injecté par `DepotsRequete`
   schemas/           DTO Pydantic : objets ChartDB (chartdb.py), requêtes et réponses
   modeles/           modèles ORM des 19 tables (un fichier par domaine), décrivent db/01_schema.sql sans le créer
@@ -86,6 +88,8 @@ docker-compose.e2e.yml  base PostgreSQL jetable des tests e2e (port 5434)
 
 Pour ajouter une fonctionnalité : un fichier dans `app/routers/` (+ `app/services/` et `app/schemas/`),
 puis l'inclure dans `app/main.py`.
+Une route qui modifie le schéma porte `dependencies=DIFFUSION` (`app/diffusion.py`), pour que les participants
+connectés reçoivent l'opération.
 
 ## Lancer le projet
 
@@ -145,7 +149,9 @@ uv run pytest tests/test_x.py -v           # un fichier
   `POST /api/projets/{id}/tables`, `PATCH /api/projets/{id}/tables/{id_table}`, `DELETE /api/projets/{id}/tables/{id_table}`,
   `POST /api/projets/{id}/relations` (source = colonne qui porte la clé étrangère, cible = colonne référencée),
   `DELETE /api/projets/{id}/relations/{id_relation}` (retire la ligne, l'état avant reste dans l'opération),
-  `POST /api/projets/{id}/versions` (responsable), `GET /api/projets/{id}/versions` et `GET …/versions/{id_version}` (participant).
+  `POST /api/projets/{id}/versions` (responsable), `GET /api/projets/{id}/versions` et `GET …/versions/{id_version}` (participant),
+  `POST /api/projets/{id}/participants` (responsable), `GET /api/projets/{id}/participants` (participant),
+  WebSocket `/api/projets/{id}/temps-reel` (participant), `PATCH /api/projets/{id}/disposition` (concepteur).
 
 ## Base de données
 

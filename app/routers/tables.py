@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path
 
+from app.diffusion import DIFFUSION
 from app.repositories import DepotsRequete
 from app.schemas.avertissements import TableAjoutee
 from app.schemas.modification_table import ModificationTable, SupprimerColonne, TableModifiee
@@ -38,6 +39,7 @@ GetProjetModifiable = Annotated[ProjetOuvertComplet, Depends(projet_modifiable)]
 @router.post(
     "/projets/{id_projet}/tables",  # ruff: ignore[fast-api-unused-path-parameter]
     status_code=201,
+    dependencies=DIFFUSION,
     summary="Ajouter une table au schéma du projet (CU 2.1)",
     responses={
         401: {"description": "Utilisateur non identifié"},
@@ -61,6 +63,7 @@ async def ajouter(
 
 @router.delete(
     "/projets/{id_projet}/tables/{id_table}",  # ruff: ignore[fast-api-unused-path-parameter]
+    dependencies=DIFFUSION,
     summary="Supprimer une table du schéma du projet (CU 2.3)",
     responses={
         401: {"description": "Utilisateur non identifié"},
@@ -87,6 +90,7 @@ async def supprimer(
 
 @router.patch(
     "/projets/{id_projet}/tables/{id_table}",  # ruff: ignore[fast-api-unused-path-parameter]
+    dependencies=DIFFUSION,
     summary="Modifier une table ou l'une de ses colonnes (CU 2.2)",
     responses={
         401: {"description": "Utilisateur non identifié"},

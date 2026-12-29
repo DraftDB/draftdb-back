@@ -2,6 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
+from app.diffusion import DIFFUSION
 from app.repositories import DepotsRequete
 from app.schemas.imports import ImportRequest, ImportResponse
 from app.security import CurrentUser
@@ -13,6 +14,7 @@ router = APIRouter(tags=["Import de dump"])
 @router.post(
     "/projets/{id_projet}/import",
     status_code=201,
+    dependencies=DIFFUSION,
     summary="Importer le diagramme obtenu à partir d'un dump (CU 1.5)",
     responses={
         401: {"description": "Utilisateur non identifié"},

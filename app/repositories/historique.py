@@ -3,17 +3,37 @@
 from uuid import UUID
 
 from sqlalchemy import insert, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modeles import EvenementJournal, Operation, Projet
 from app.repositories.base import Repository
 
 
 class HistoriqueRepository(Repository):
+    def __init__(self, session: AsyncSession) -> None:
+        super().__init__(session)
+        # Opérations écrites par la requête, à diffuser après sa validation (app/diffusion.py).
+        self.operations: list[dict] = []
+
+    def _noter_operation(self, id_auteur: UUID, numero_sequence: int, details: dict, *, recharger: bool) -> None:
+        self.operations.append(
+            {
+                "numero_sequence": numero_sequence,
+                "cible": details["cible"],
+                "action": details["action"],
+                "id_entite": details.get("id_entite"),
+                "id_auteur": id_auteur,
+                "apres": details.get("apres"),
+                "recharger": recharger,
+            },
+        )
+
     async def inscrire_operation(self, id_projet: UUID, id_auteur: UUID, numero_sequence: int, details: dict) -> None:
         """RG-16 : numéro de séquence écrit dans `projet` et dans `operation`, dans la même transaction.
 
         `details` : `cible`, `action` et `id_entite` de l'opération, avec `avant` et/ou `apres` (état au format
         ChartDB, P1) ; une clé absente est enregistrée à NULL. Le projet doit avoir été chargé avec verrou.
+        `restauree` (ajout d'une table) signale aux clients que l'état complet n'est pas dans `apres`.
         Les deux écritures passent par execute() : elles partent tout de suite, dans le try de l'appelant.
         """
         await self._db.execute(
@@ -32,6 +52,8 @@ class HistoriqueRepository(Repository):
                 id_auteur=id_auteur,
             ),
         )
+        # Restaurer une table fait aussi réapparaître ses relations, absentes de l'opération : recharger.
+        self._noter_operation(id_auteur, numero_sequence, details, recharger=details.get("restauree", False))
 
     async def inscrire_operation_import(
         self,
@@ -56,6 +78,8 @@ class HistoriqueRepository(Repository):
             ),
         )
         await self._db.flush()
+        details = {"cible": "projet", "action": "import", "apres": resume}
+        self._noter_operation(id_auteur, numero_sequence, details, recharger=True)
 
     async def inscrire_evenement(
         self,

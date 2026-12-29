@@ -44,6 +44,9 @@ Les cas d'utilisation suivants sont réalisés côté serveur.
 |---|---|---|
 | Santé de l'API | `GET /api/health` | public |
 | CU 1.1 Créer un projet | `POST /api/projets` | utilisateur identifié |
+| CU 1.2 Inviter un participant, lister les participants | `POST` et `GET /api/projets/{id_projet}/participants` | responsable ; liste : participant |
+| CU 1.2 Canal temps réel de la séance | WebSocket `/api/projets/{id_projet}/temps-reel` | participant du projet |
+| CU 1.2 Position, largeur et couleur des tables | `PATCH /api/projets/{id_projet}/disposition` | concepteur du projet |
 | CU 1.6 Ouvrir un projet | `GET /api/projets/{id_projet}` | participant du projet |
 | CU 1.5 Importer le dump d'une base existante | `POST /api/projets/{id_projet}/import` | responsable du projet |
 | CU 2.1 Ajouter une table | `POST /api/projets/{id_projet}/tables` | concepteur du projet |
@@ -230,6 +233,9 @@ Le front est dans un **dépôt séparé** de l'organisation [DraftDB](https://gi
 décrite dans son propre README. Ce serveur doit tourner en même temps, sur http://127.0.0.1:8000, avec ses routes sous
 `/api`.
 
+Le canal temps réel (modifications en direct) est un **WebSocket** : un proxy placé devant le serveur (celui de développement du front compris) doit
+laisser passer l'`Upgrade`. Les séances sont en mémoire : lancer **une seule instance** (pas de `--workers`).
+
 L'API ne configure pas de **CORS** : le front et l'API doivent avoir la même adresse. En développement, le proxy de Vite s'en
 charge ; en déploiement, le nginx du front transmet `/api/` au serveur (variable `BACK_URL` de son image).
 
@@ -412,8 +418,8 @@ app/
   config.py        configuration lue dans .env
   database.py      connexion PostgreSQL asynchrone (asyncpg), une session par requête, validée à la fin de la route ; engine créé au démarrage (dépendance de portée « lifespan »)
   security.py      identification de l'utilisateur (JWT d'accès)
-  routers/         une route par sujet : auth, health, imports, ouverture, projets, relations, tables
-  services/        logique métier (aucune requête SQL) : acces, auth, ecritures, importer, lecture, modification_table, projets, relations, tables, versions
+  routers/         une route par sujet : auth, disposition, health, imports, ouverture, participants, projets, relations, tables, temps_reel, versions
+  services/        logique métier (aucune requête SQL) : acces, auth, disposition, ecritures, importer, lecture, modification_table, participants, projets, relations, tables, temps_reel, versions
   repositories/    persistance : les requêtes SQL, un dépôt par domaine (projets, schéma, colonnes, relations, historique, versions…)
   schemas/         objets Pydantic : format ChartDB, requêtes et réponses
   modeles/         modèles ORM des 19 tables, qui décrivent db/01_schema.sql sans le créer

@@ -4,7 +4,20 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.config import API_PREFIX
-from app.routers import auth, health, imports, ouverture, projets, relations, tables, versions
+from app.routers import (
+    auth,
+    disposition,
+    health,
+    imports,
+    ouverture,
+    participants,
+    projets,
+    relations,
+    tables,
+    temps_reel,
+    versions,
+)
+from app.services.temps_reel import GestionnaireSeances
 
 
 async def _repondre_validation(requete: Request, erreur: Exception) -> JSONResponse:  # ruff: ignore[unused-async]
@@ -26,16 +39,22 @@ def create_app() -> FastAPI:
 
     application.add_exception_handler(RequestValidationError, _repondre_validation)
 
+    # Séances temps réel en mémoire : une seule instance du serveur.
+    application.state.seances = GestionnaireSeances()
+
     # Toutes les routes sont sous /api. Pour ajouter une route : créer
     # app/routers/<sujet>.py puis l'inclure ici (ex. projets.py pour DRAFTDB-8).
     api = APIRouter(prefix=API_PREFIX)
     api.include_router(auth.router)
+    api.include_router(disposition.router)
     api.include_router(health.router)
     api.include_router(imports.router)
     api.include_router(ouverture.router)
+    api.include_router(participants.router)
     api.include_router(projets.router)
     api.include_router(relations.router)
     api.include_router(tables.router)
+    api.include_router(temps_reel.router)
     api.include_router(versions.router)
     application.include_router(api)
     return application

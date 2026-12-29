@@ -6,13 +6,16 @@ de conception. Les identifiants ChartDB viennent de la fixture ``i`` (25 caract�
 
 from __future__ import annotations
 
+import json
 import threading
 from collections.abc import Callable
+from contextlib import contextmanager
 from typing import Any
 from uuid import UUID
 
 import httpx
 import jwt
+from websockets.sync.client import connect
 
 Ids = Callable[[str], str]
 
@@ -21,8 +24,8 @@ Ids = Callable[[str], str]
 JETONS: dict[UUID, str] = {}
 
 
-def en_tete(id_utilisateur: UUID | str) -> dict[str, str]:
-    """En-tête d'identification : le JWT reçu à l'inscription du compte.
+def jeton_de(id_utilisateur: UUID | str) -> str:
+    """JWT d'accès reçu à l'inscription du compte.
 
     Pour un identifiant sans compte, un JWT bien formé mais signé avec un autre secret : le serveur doit le refuser.
     """
@@ -30,7 +33,12 @@ def en_tete(id_utilisateur: UUID | str) -> dict[str, str]:
     if jeton is None:
         revendications = {"sub": str(id_utilisateur), "sid": str(id_utilisateur), "iat": 0, "exp": 4102444800}
         jeton = jwt.encode(revendications, "secret-inconnu-du-serveur-0123456789", algorithm="HS256")
-    return {"Authorization": f"Bearer {jeton}"}
+    return jeton
+
+
+def en_tete(id_utilisateur: UUID | str) -> dict[str, str]:
+    """En-tête d'identification des routes HTTP."""
+    return {"Authorization": f"Bearer {jeton_de(id_utilisateur)}"}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -341,3 +349,41 @@ def en_meme_temps(url_serveur: str, appels: list[Callable[[httpx.Client], httpx.
 def ids_de(liste: list) -> set[str]:
     """Identifiants d'une liste de liens (objets avec « id », ou identifiants bruts)."""
     return {x["id"] if isinstance(x, dict) else x for x in liste}
+
+
+# ---------------------------------------------------------------------------------------------
+# Canal temps réel
+# ---------------------------------------------------------------------------------------------
+
+DELAI_S = 10
+
+
+@contextmanager
+def canal(base_url, id_projet, id_utilisateur=None):
+    """Ouvre le canal ; envoie le message `auth` si un utilisateur est donné."""
+    url = f"{base_url.replace('http', 'ws', 1)}/api/projets/{id_projet}/temps-reel"
+    # max_queue=None : un client qui ne lit pas tout doit quand même voir la réponse à sa fermeture
+    with connect(url, open_timeout=DELAI_S, close_timeout=2, max_queue=None) as socket:
+        if id_utilisateur is not None:
+            socket.send(json.dumps({"type": "auth", "jeton_acces": jeton_de(id_utilisateur)}))
+        yield socket
+
+
+def recevoir(socket) -> dict:
+    return json.loads(socket.recv(timeout=DELAI_S))
+
+
+@contextmanager
+def deux_canaux(base_url, id_projet, premier, second):
+    """Deux participants connectés, dans cet ordre ; les messages d'arrivée sont déjà consommés.
+
+    Rend (canal du premier, son `auth_ok`, canal du second). Le second n'est ouvert qu'une fois le premier accueilli :
+    sinon le serveur peut les traiter dans un ordre ou dans l'autre.
+    """
+    with canal(base_url, id_projet, premier) as a:
+        accueil = recevoir(a)
+        assert accueil["type"] == "auth_ok", accueil
+        with canal(base_url, id_projet, second) as b:
+            assert recevoir(b)["type"] == "auth_ok"
+            assert recevoir(a)["type"] == "connexion_ouverte"
+            yield a, accueil, b

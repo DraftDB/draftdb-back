@@ -1,11 +1,12 @@
 """Dépôt des projets et de leurs participants (tables `projet` et `participation`)."""
 
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import and_, func, or_, select, update
 
-from app.modeles import Participation, Projet
+from app.modeles import Participation, Projet, Utilisateur
 from app.repositories.base import Repository
 
 # Toutes les colonnes de `projet` (l'ancien « SELECT * »), lues comme des valeurs et non comme un objet Projet :
@@ -80,17 +81,54 @@ class ProjetRepository(Repository):
         *,
         est_concepteur: bool,
         est_relecteur: bool,
-    ) -> None:
-        """Inscrit l'utilisateur comme participant du projet, avec ses rôles (INSERT envoyé tout de suite)."""
-        self._db.add(
-            Participation(
-                id_utilisateur=id_utilisateur,
-                id_projet=id_projet,
-                est_concepteur=est_concepteur,
-                est_relecteur=est_relecteur,
-            ),
+    ) -> datetime:
+        """Inscrit l'utilisateur comme participant du projet, avec ses rôles (INSERT envoyé tout de suite).
+
+        Renvoie la date d'invitation fixée par la base.
+        """
+        participation = Participation(
+            id_utilisateur=id_utilisateur,
+            id_projet=id_projet,
+            est_concepteur=est_concepteur,
+            est_relecteur=est_relecteur,
         )
-        await self._db.flush()
+        self._db.add(participation)
+        await self._db.flush()  # INSERT … RETURNING : date_invitation est un défaut de la table
+        return participation.date_invitation
+
+    async def lister_participants(self, id_projet: UUID, id_responsable: UUID) -> list[dict[str, Any]]:
+        """Participants du projet avec leur login et leurs rôles : le responsable d'abord, puis par login."""
+        lignes = await self._db.execute(
+            select(
+                Participation.id_utilisateur,
+                Utilisateur.login,
+                Participation.est_concepteur,
+                Participation.est_relecteur,
+                Participation.date_invitation,
+            )
+            .join(Utilisateur, Utilisateur.id_utilisateur == Participation.id_utilisateur)
+            .where(Participation.id_projet == id_projet)
+            .order_by(Participation.id_utilisateur != id_responsable, Utilisateur.login),
+        )
+        return [dict(ligne) for ligne in lignes.mappings()]
+
+    async def lire_participation(self, id_utilisateur: UUID, id_projet: UUID) -> dict[str, Any] | None:
+        """Login et rôles de l'utilisateur dans le projet, ou None s'il n'y participe pas."""
+        ligne = (
+            (
+                await self._db.execute(
+                    select(Utilisateur.login, Participation.est_concepteur, Participation.est_relecteur)
+                    .join(Utilisateur, Utilisateur.id_utilisateur == Participation.id_utilisateur)
+                    .where(
+                        Participation.id_utilisateur == id_utilisateur,
+                        Participation.id_projet == id_projet,
+                    ),
+                )
+            )
+            .mappings()
+            .first()
+        )
+        return None if ligne is None else dict(ligne)
 
     async def est_participant(self, id_utilisateur: UUID, id_projet: UUID) -> bool:
         """L'utilisateur figure-t-il dans les participants du projet ?"""
