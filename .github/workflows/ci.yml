@@ -36,6 +36,10 @@ jobs:
       POSTGRES_HOST: localhost
       POSTGRES_PORT: 5433
       PGPASSWORD: draftdb
+      # Valeurs de test, sans valeur de secret : l'API refuse de démarrer sans JWT_SECRET (32 caractères
+      # au moins), et les tests passent par HTTP.
+      JWT_SECRET: secret-de-test-pour-la-ci-jamais-en-production
+      COOKIE_SECURE: "false"
 
     steps:
       - uses: actions/checkout@v4
@@ -105,6 +109,10 @@ jobs:
       E2E_PG_PASSWORD: draftdb
       E2E_PG_DB: draftdb
       PGPASSWORD: draftdb
+      # Valeurs de test, sans valeur de secret : l'API refuse de démarrer sans JWT_SECRET (32 caractères
+      # au moins), et les tests passent par HTTP.
+      JWT_SECRET: secret-de-test-pour-la-ci-jamais-en-production
+      COOKIE_SECURE: "false"
 
     steps:
       - uses: actions/checkout@v4
@@ -146,6 +154,35 @@ jobs:
             e2e/serveur.log
           retention-days: 14
           if-no-files-found: ignore
+
+  # Vérifie que l'image Docker se construit et démarre avec un code importable (sans la publier).
+  docker:
+    name: "Construit l'image Docker de l'API (sans la publier)."
+    runs-on: 'ubuntu-26.04'
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Construire l'image (sans push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: draftdb-back:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Vérifier que l'application se charge, sans les droits root
+        run: |
+          docker run --rm -e POSTGRES_USER=draftdb -e POSTGRES_PASSWORD=draftdb -e POSTGRES_DB=draftdb \
+            -e JWT_SECRET=secret-de-test-pour-la-ci-jamais-en-production \
+            draftdb-back:ci python -c "import os, app.main; assert os.getuid() != 0"
 
   lint:
     name: "Installe Python, les dépendances et lance les outils de lint."

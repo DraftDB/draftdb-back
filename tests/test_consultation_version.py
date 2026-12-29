@@ -14,7 +14,7 @@ from sqlalchemy import event, text
 from sqlalchemy.exc import DataError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.conftest import en_tete, i
+from tests.conftest import EN_TETES_REFUSES, en_tete, i
 
 integration = pytest.mark.integration
 
@@ -260,7 +260,7 @@ async def test_consultation_un_seul_commit(client_db, monde, db_session, monkeyp
 
 
 @integration
-@pytest.mark.parametrize("en_tetes", [{}, {"X-User-Id": "pas-un-uuid"}, {"X-User-Id": str(uuid4())}])
+@pytest.mark.parametrize("en_tetes", EN_TETES_REFUSES)
 async def test_401_sur_les_deux_routes(client_db, monde, db_session, en_tetes):
     id_version = await _version_auto(db_session, monde)
     avant = await _compteurs(db_session, monde["projet"])

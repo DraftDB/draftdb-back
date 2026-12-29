@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
-from tests.conftest import en_tete, i
+from tests.conftest import EN_TETES_REFUSES, en_tete, i
 
 pytestmark = pytest.mark.integration
 
@@ -222,7 +222,7 @@ async def test_nul_dans_l_identifiant_donne_404(client_db, monde):
     assert (await _supprimer(client_db, monde, "a%00b", confirme=True)).status_code == 404
 
 
-@pytest.mark.parametrize("en_tetes", [{}, {"X-User-Id": "pas-un-uuid"}, {"X-User-Id": str(uuid4())}])
+@pytest.mark.parametrize("en_tetes", EN_TETES_REFUSES)
 async def test_401(client_db, monde, en_tetes):
     assert (
         await client_db.delete(

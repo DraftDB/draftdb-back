@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from app.schemas.avertissements import avertissements_relation
 from app.schemas.regles import compatibilite_types
-from tests.conftest import en_tete, i
+from tests.conftest import EN_TETES_REFUSES, en_tete, i
 
 # --------------------------------------------------------------------------------------------------
 # Unitaires (sans base) : table de compatibilité de types et avertissements (RG-13, EX-05)
@@ -256,10 +256,10 @@ async def test_deux_ajouts_successifs_donnent_n_plus_1_puis_n_plus_2(client_db, 
     assert (a.json()["numero_sequence"], b.json()["numero_sequence"]) == (avant + 1, avant + 2)
 
 
-@pytest.mark.parametrize("en_tetes", [{}, {"X-User-Id": "pas-un-uuid"}, {"X-User-Id": str(uuid4())}])
+@pytest.mark.parametrize("en_tetes", EN_TETES_REFUSES)
 @integration
 async def test_401(client_db, monde, en_tetes):
-    """Sans en-tête X-User-Id, avec un UUID invalide ou avec un utilisateur inconnu : 401."""
+    """Jeton absent, illisible ou mal signé : 401."""
     assert (
         await client_db.post(f"/api/projets/{monde['projet']}/relations", json=_corps(), headers=en_tetes)
     ).status_code == 401

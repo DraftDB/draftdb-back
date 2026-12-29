@@ -13,6 +13,8 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | Route | Cas d'utilisation | Droits |
 |---|---|---|
 | [`GET /api/health`](#31-get-apihealth) | — | public |
+| `/api/auth/inscription`, `/connexion`, `/rafraichir`, `/deconnexion`, `/mot-de-passe` ([§ 3.12](#312-comptes-et-connexion-cu-01-à-03)) | CU 0.1 à 0.3 | public, sauf le mot de passe |
+| [`GET /api/projets`](#313-get-apiprojets-cu-02) | CU 0.2 | utilisateur identifié |
 | [`POST /api/projets`](#32-post-apiprojets-cu-11) | CU 1.1 | utilisateur identifié |
 | [`GET /api/projets/{id_projet}`](#33-get-apiprojetsid_projet-cu-16) | CU 1.6 | participant |
 | [`POST /api/projets/{id_projet}/import`](#34-post-apiprojetsid_projetimport-cu-15) | CU 1.5 | responsable |
@@ -33,7 +35,7 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 |---|---|
 | Préfixe | `/api` pour toutes les routes, Swagger compris (`/api/docs`, `/api/redoc`, `/api/openapi.json`) |
 | Format | JSON, UTF-8. Les objets du schéma suivent le **format ChartDB** (noms en camelCase : `primaryKey`, `fieldIds`…) |
-| Identification | En-tête **`X-User-Id`** : l'UUID d'un utilisateur existant. **Provisoire** : il ne protège rien et disparaîtra avec le login. Absent, invalide ou inconnu : **401** |
+| Identification | En-tête **`Authorization: Bearer <JWT>`** (voir § 3.12). Absent, mal signé ou expiré : **401** avec `WWW-Authenticate: Bearer` |
 | Identifiants du schéma | Identifiants ChartDB (table, colonne, index, relation) : chaîne de **25 caractères au plus**, fournie par le navigateur, **jamais régénérée** par le serveur. Un identifiant déjà utilisé est refusé, sauf pour **restaurer** une table supprimée du même projet (RG-09 précisée, voir l'ajout d'une table) |
 | Noms et types | Voir « Règles de nommage » et « Types de colonnes » au § 2 (RG-10 et RG-11 précisées) |
 | Autres identifiants | UUID (projet, import, utilisateur) |
@@ -197,7 +199,7 @@ dialecte n'est pas demandé : il est fixé plus tard (import ou export).
 
 | Paramètre | Où | Obligatoire | Règle |
 |---|---|---|---|
-| `X-User-Id` | en-tête | oui | UUID d'un utilisateur existant |
+| `Authorization` | en-tête | oui | `Bearer <JWT d'accès>` |
 | `nom` | corps | oui | 1 à 100 caractères ; les espaces autour sont retirés ; non vide |
 | `description` | corps | non | 500 caractères au plus ; les espaces autour sont retirés ; **vide ou absente : enregistrée comme `null`** |
 
@@ -222,7 +224,7 @@ dialecte n'est pas demandé : il est fixé plus tard (import ou export).
 
 | Code | Cas |
 |---|---|
-| 401 | Utilisateur non identifié (`"Utilisateur non identifié (en-tête X-User-Id manquant)."`) |
+| 401 | Utilisateur non identifié (`"Utilisateur non identifié : jeton d'accès absent, invalide ou expiré."`) |
 | 422 | `nom` absent, vide ou de plus de 100 caractères ; `description` de plus de 500 caractères ; valeur refusée par la base (caractère NUL) |
 
 Deux projets peuvent porter le même nom : aucune règle n'impose un nom unique.
@@ -236,7 +238,7 @@ Ouvre un projet : ses informations et le **dernier état de son schéma**, au fo
 
 **Droits** : participant du projet (le responsable participe d'office).
 
-**Entrée** : `id_projet` (chemin, UUID), `X-User-Id` (en-tête).
+**Entrée** : `id_projet` (chemin, UUID), `Authorization` (en-tête).
 
 **Réponse 200** (projet vide)
 
@@ -308,7 +310,7 @@ reçoit le diagramme (produit par ChartDB dans le navigateur), les caractéristi
 | Paramètre | Où | Obligatoire | Règle |
 |---|---|---|---|
 | `id_projet` | chemin | oui | UUID |
-| `X-User-Id` | en-tête | oui | |
+| `Authorization` | en-tête | oui | `Bearer <JWT d'accès>` |
 | `confirme_remplacement` | corps | non (`false`) | `true` pour remplacer un schéma non vide |
 | `fichier.nom` | corps | oui | 1 à 255 caractères |
 | `fichier.dialecte` | corps | oui | `mysql` ou `postgresql` |
@@ -397,7 +399,7 @@ avec ses colonnes et ses index, attribue le numéro de séquence suivant du proj
 
 **Droits** : **concepteur** du projet.
 
-**Entrée** : `id_projet` (chemin), `X-User-Id` (en-tête), et le corps : un objet `DBTable` (voir § 2).
+**Entrée** : `id_projet` (chemin), `Authorization` (en-tête), et le corps : un objet `DBTable` (voir § 2).
 
 ```json
 {
@@ -488,7 +490,7 @@ même route.
 | `id_projet` | chemin | oui | UUID |
 | `id_table` | chemin | oui | identifiant ChartDB de la table, 1 à 25 caractères |
 | `confirme_suppression` | requête | non (`false`) | `true` pour confirmer (accepte `true`, `1`, `True`…) |
-| `X-User-Id` | en-tête | oui | |
+| `Authorization` | en-tête | oui | `Bearer <JWT d'accès>` |
 
 **1er appel, sans confirmation : 409**, rien n'est modifié. `detail` liste les liens de la table :
 
@@ -550,7 +552,7 @@ d'arrivée (le projet est verrouillé pendant le calcul).
 
 **Droits** : **concepteur** du projet.
 
-**Entrée** : `id_projet` et `id_table` (chemin, 1 à 25 caractères), `X-User-Id` (en-tête), et le corps : un objet dont
+**Entrée** : `id_projet` et `id_table` (chemin, 1 à 25 caractères), `Authorization` (en-tête), et le corps : un objet dont
 le champ **`nature`** choisit le changement. Le paramètre de requête `confirme_suppression` (booléen, `false` par
 défaut) confirme la suppression d'une colonne liée.
 
@@ -651,7 +653,7 @@ que dit le navigateur, P2), applique RG-13, attribue le numéro de séquence sui
 
 **Droits** : **concepteur** du projet.
 
-**Entrée** : `id_projet` (chemin), `X-User-Id` (en-tête), et le corps : un objet `DBRelationship` (voir § 2), **tous les champs obligatoires**.
+**Entrée** : `id_projet` (chemin), `Authorization` (en-tête), et le corps : un objet `DBRelationship` (voir § 2), **tous les champs obligatoires**.
 
 | Champ | Règle |
 |---|---|
@@ -759,7 +761,7 @@ relation. Le dossier ne décrit pas ce cas : les choix ci-dessous sont **à vali
 |---|---|---|---|
 | `id_projet` | chemin | oui | UUID |
 | `id_relation` | chemin | oui | identifiant ChartDB de la relation, 1 à 25 caractères |
-| `X-User-Id` | en-tête | oui | |
+| `Authorization` | en-tête | oui | `Bearer <JWT d'accès>` |
 
 **Réponse 200**
 
@@ -810,7 +812,7 @@ lui-même l'instantané à partir du dernier état du projet (P2) : le front n'e
 | Paramètre | Où | Obligatoire | Règle |
 |---|---|---|---|
 | `id_projet` | chemin | oui | UUID |
-| `X-User-Id` | en-tête | oui | |
+| `Authorization` | en-tête | oui | `Bearer <JWT d'accès>` |
 | `nom` | corps | oui | 1 à 100 caractères, espaces de bord retirés ; unique dans le projet (RG-18) |
 | `description` | corps | oui | 1 à 500 caractères, espaces de bord retirés |
 
@@ -846,7 +848,7 @@ modifiés** : une version est une étiquette, pas une opération.
 
 | Code | Cas |
 |---|---|
-| 401 | Utilisateur non identifié : `{"detail": "Utilisateur non identifié (en-tête X-User-Id manquant)."}` |
+| 401 | Utilisateur non identifié : `{"detail": "Utilisateur non identifié : jeton d'accès absent, invalide ou expiré."}` |
 | 404 | Projet introuvable : `{"detail": "Projet introuvable."}` |
 | 403 | Ne participe pas au projet (`"Vous ne participez pas à ce projet."`), ou n'en est pas le responsable (`"Seul le responsable du projet peut effectuer cette action."`) |
 | 422 | Nom ou description absent, vide ou trop long (`detail` en liste) |
@@ -862,7 +864,7 @@ puis date). Liste légère : **jamais l'instantané**. Lecture seule : rien n'es
 
 **Droits** : participant du projet, quel que soit son rôle.
 
-**Entrée** : `id_projet` (chemin, UUID), `X-User-Id` (en-tête).
+**Entrée** : `id_projet` (chemin, UUID), `Authorization` (en-tête).
 
 **Réponse 200** (liste vide `[]` si le projet n'a aucune version)
 
@@ -898,7 +900,7 @@ versions et le journal des opérations ne sont pas modifiés.
 
 **Droits** : participant du projet, quel que soit son rôle.
 
-**Entrée** : `id_projet` et `id_version` (chemin, UUID), `X-User-Id` (en-tête).
+**Entrée** : `id_projet` et `id_version` (chemin, UUID), `Authorization` (en-tête).
 
 **Réponse 200** : les champs de la liste, plus `diagramme`.
 
@@ -953,10 +955,65 @@ Les discussions de l'époque (EX-13) ne sont pas encore jointes : elles viendron
 
 ---
 
+### 3.12 Comptes et connexion (CU 0.1 à 0.3)
+
+| Route | Corps | Succès | Refus |
+|---|---|---|---|
+| `POST /api/auth/inscription` | `login` (1 à 50), `mot_de_passe` (12 à 128) | **201** connexion et cookie | 422 |
+| `POST /api/auth/connexion` | `login` (1 à 50), `mot_de_passe` (1 à 128) | **200** connexion et cookie | 422, 429, 401 |
+| `POST /api/auth/rafraichir` | aucun (cookie) | **200** connexion et nouveau cookie | 401 |
+| `POST /api/auth/deconnexion` | aucun (cookie) | **204**, cookie effacé | aucun |
+| `PUT /api/auth/mot-de-passe` | `mot_de_passe_actuel`, `nouveau_mot_de_passe` (12 à 128, différent) | **204** | 401, 422, 429 |
+
+**Connexion** (201 ou 200)
+
+```json
+{
+  "utilisateur": { "id_utilisateur": "6f0c…", "login": "camille" },
+  "jeton_acces": "eyJ…",
+  "jeton_acces_expire_le": "2026-12-29T14:05:00Z"
+}
+```
+
+**Cookie** `draftdb_refresh` : `HttpOnly`, `SameSite=Strict`, `Path=/api/auth`, `Secure` (sauf `COOKIE_SECURE=false`), valable
+120 minutes après la dernière activité. Chaque rafraîchissement le remplace ; l'ancien est alors refusé.
+
+**Refus**
+
+| Code | `detail` | Cas |
+|---|---|---|
+| 401 | `"Login ou mot de passe incorrect."` | Même réponse pour un login inconnu et un mot de passe faux. L'échec est enregistré |
+| 401 | `"Connexion absente ou expirée : reconnectez-vous."` | Rafraîchissement sans connexion ouverte |
+| 429 | `{"code": "COMPTE_BLOQUE", "message", "bloque_jusqu_au"}` et `Retry-After` | Après 5 échecs successifs, pendant 5 minutes (RG-03) ; compteur commun à la connexion et au changement de mot de passe |
+| 422 | `{"code": "MOT_DE_PASSE_ACTUEL_FAUX", "message"}` | Changement de mot de passe |
+| 422 | texte | Login déjà pris, valeur refusée par la base |
+| 422 | liste | Corps invalide |
+
+Changer de mot de passe ferme toutes les autres connexions du compte ; celle qui fait la demande reste ouverte.
+
+---
+
+### 3.13 `GET /api/projets` (CU 0.2)
+
+Projets dont l'utilisateur est responsable ou participant (RG-05), du plus récent au plus ancien ; `[]` s'il n'y en a pas.
+
+```json
+[{
+  "id_projet": "00000000-0000-0000-0000-0000000000a1", "nom": "Projet de test", "description": "Projet créé par le seed",
+  "type_base": "generic", "date_creation": "2026-12-29T14:00:00Z",
+  "est_responsable": true, "est_concepteur": true, "est_relecteur": false
+}]
+```
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
 |---|---|
+| `POST /api/auth/inscription` | 422 (corps) → 422 (login pris) → écriture |
+| `POST /api/auth/connexion` | 422 → 429 (rien n'est écrit) → 401 (échec enregistré) → écriture |
+| `PUT /api/auth/mot-de-passe` | 401 → 422 (corps) → 429 → 422 (actuel faux, échec enregistré) → écriture |
 | `POST /api/projets` | 401 → 422 |
 | `GET /api/projets/{id}` | 401 → 404 → 403 |
 | `POST …/import` | 401 → 422 (corps) → 404 → 403 → 413 → 409 → écriture (422 si la base refuse) |
@@ -977,6 +1034,11 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 
 | Sujet | Choix réalisé |
 |---|---|
+| Refresh token (CU 0.1, 0.2) | Dans un cookie `HttpOnly`, `SameSite=Strict`, `Path=/api/auth`, et non dans le corps JSON : un script ne peut pas le lire |
+| Déconnexion et `GET /api/projets` | Deux routes ajoutées, absentes du dossier V1.6 |
+| Fermeture des autres connexions (CU 0.3) | Leur refresh token est refusé tout de suite ; leur JWT, vérifié sans lire la base, vaut encore 5 minutes au plus |
+| Natures d'événement | `CHANGEMENT_MDP` et `DECONNEXION` ajoutées |
+| Erreurs 422 des routes `/api/auth` | Sans le champ `input`, qui recopierait le mot de passe |
 | Ordre des contrôles de l'ajout et de la suppression | 401 → 404 (projet) → 403 → 422, obtenu avec une dépendance FastAPI : la validation du corps passe **après** les droits |
 | Projet inexistant | 404 sur toutes les routes de projet (le dossier ne prévoit pas ce cas pour l'ajout et la suppression) |
 | Table inconnue à la suppression | 404 (le dossier ne prévoit pas ce cas), après les droits |
@@ -1013,7 +1075,9 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 
 ## 6. Ce que le front doit savoir
 
-- **L'en-tête `X-User-Id` va dans les en-têtes HTTP**, pas dans le corps.
+- **Le JWT d'accès reste en mémoire**, jamais dans `localStorage`. Sur un 401, appeler une fois `/api/auth/rafraichir`, puis relancer la requête.
+- **Un refresh token ne sert qu'une fois** : ne jamais lancer deux rafraîchissements en même temps, onglets compris.
+- **Afficher la fin du blocage** : un 429 porte `detail.bloque_jusqu_au`.
 - **Afficher les avertissements** : `avertissements` (liste) est présent dans chaque réponse d'ajout de table et d'import, même vide ; `avertissement` (un seul, clé primaire) reste présent pour compatibilité.
 - **Annuler une suppression** : renvoyer la table supprimée telle quelle par `POST …/tables` ; la réponse a `restauree: true`.
 - **Proposer les types** de la liste admise pour le dialecte du projet (l'éditeur ChartDB le fait déjà) : un autre type donne un 422.

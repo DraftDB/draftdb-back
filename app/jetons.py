@@ -9,6 +9,7 @@
 
 import hashlib
 import secrets
+from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
@@ -17,6 +18,14 @@ import jwt
 from app.config import Settings
 
 ALGORITHME_JWT = "HS256"
+
+
+@dataclass(frozen=True)
+class Identite:
+    """Ce que prouve un JWT d'accès : l'utilisateur (`sub`) et sa connexion (`sid`)."""
+
+    id_utilisateur: UUID
+    id_session: UUID
 
 
 def nouveau_refresh_token() -> str:
@@ -36,14 +45,25 @@ def signer_jwt(
     emis_le: datetime,
     expire_le: datetime,
 ) -> str:
-    """JWT d'accès signé HS256. Refuse de signer si le secret n'est pas configuré (JWT_SECRET)."""
-    secret = reglages.jwt_secret.get_secret_value()
-    if not secret:
-        raise RuntimeError("JWT_SECRET n'est pas défini : impossible de signer un jeton d'accès.")
+    """JWT d'accès signé HS256 avec JWT_SECRET."""
     revendications = {
         "sub": str(id_utilisateur),
         "sid": str(id_session),
         "iat": int(emis_le.timestamp()),
         "exp": int(expire_le.timestamp()),
     }
-    return jwt.encode(revendications, secret, algorithm=ALGORITHME_JWT)
+    return jwt.encode(revendications, reglages.jwt_secret.get_secret_value(), algorithm=ALGORITHME_JWT)
+
+
+def lire_jwt(reglages: Settings, jeton: str) -> Identite | None:
+    """Identité portée par un JWT d'accès, ou None s'il est mal signé, expiré ou incomplet. Ne lit pas la base."""
+    try:
+        revendications = jwt.decode(
+            jeton,
+            reglages.jwt_secret.get_secret_value(),
+            algorithms=[ALGORITHME_JWT],  # liste fermée : un jeton « none » est refusé
+            options={"require": ["exp", "sub", "sid"]},
+        )
+        return Identite(id_utilisateur=UUID(revendications["sub"]), id_session=UUID(revendications["sid"]))
+    except (jwt.PyJWTError, ValueError, TypeError, AttributeError):  # les trois dernières : identifiant mal formé
+        return None

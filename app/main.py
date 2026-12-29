@@ -1,7 +1,18 @@
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from app.config import API_PREFIX
 from app.routers import auth, health, imports, ouverture, projets, relations, tables, versions
+
+
+async def _repondre_validation(requete: Request, erreur: Exception) -> JSONResponse:  # ruff: ignore[unused-async]
+    """422 habituel de FastAPI ; sur les routes des comptes, sans `input`, qui recopierait le mot de passe saisi."""
+    erreurs = erreur.errors() if isinstance(erreur, RequestValidationError) else []
+    if requete.url.path.startswith(f"{API_PREFIX}/auth/"):
+        erreurs = [{cle: valeur for cle, valeur in e.items() if cle != "input"} for e in erreurs]
+    return JSONResponse({"detail": jsonable_encoder(erreurs)}, status_code=422)
 
 
 def create_app() -> FastAPI:
@@ -13,9 +24,10 @@ def create_app() -> FastAPI:
         openapi_url=f"{API_PREFIX}/openapi.json",
     )
 
+    application.add_exception_handler(RequestValidationError, _repondre_validation)
+
     # Toutes les routes sont sous /api. Pour ajouter une route : créer
     # app/routers/<sujet>.py puis l'inclure ici (ex. projets.py pour DRAFTDB-8).
-    # C'est aussi ici que se branchera l'authentification (dependencies=[...]).
     api = APIRouter(prefix=API_PREFIX)
     api.include_router(auth.router)
     api.include_router(health.router)

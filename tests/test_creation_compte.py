@@ -6,25 +6,20 @@ from uuid import UUID, uuid4
 
 import jwt
 import pytest
-from pydantic import SecretStr
 from sqlalchemy import text
 
 from app.config import Settings, get_settings
-from app.main import app
 from app.repositories.utilisateurs import UtilisateurRepository
 
 pytestmark = pytest.mark.integration
 
-SECRET = "secret-de-test-0123456789-0123456789"
 MOT_DE_PASSE = "un-mot-de-passe-solide"
+COOKIE = "draftdb_refresh"
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def reglages() -> Settings:
-    """Réglages du serveur pour ces tests : un secret JWT connu, sans dépendre du .env."""
-    reglages = get_settings().model_copy(update={"jwt_secret": SecretStr(SECRET)})
-    app.dependency_overrides[get_settings] = lambda: reglages
-    return reglages
+    return get_settings()
 
 
 def _login() -> str:
@@ -53,8 +48,9 @@ async def test_creation_nominale(client_db, db_session, reglages):
     avant = datetime.now(UTC)
     r = await _inscrire(client_db, login)
     assert r.status_code == 201
-    c = r.json()
-    assert set(c) == {"utilisateur", "jeton_acces", "jeton_acces_expire_le", "refresh_token", "refresh_token_expire_le"}
+    c, refresh_token = r.json(), r.cookies[COOKIE]
+    assert refresh_token not in r.text
+    assert set(c) == {"utilisateur", "jeton_acces", "jeton_acces_expire_le"}
     assert set(c["utilisateur"]) == {"id_utilisateur", "login"}
     assert c["utilisateur"]["login"] == login
 
@@ -68,14 +64,14 @@ async def test_creation_nominale(client_db, db_session, reglages):
     assert compte["nb_echecs_connexion"] == 0 and compte["bloque_jusqu_au"] is None
 
     # La connexion : seule l'empreinte SHA-256 du refresh token est en base (P6).
-    assert connexion["empreinte_jeton"] == hashlib.sha256(c["refresh_token"].encode()).hexdigest()
-    assert c["refresh_token"] not in connexion["empreinte_jeton"]
+    assert connexion["empreinte_jeton"] == hashlib.sha256(refresh_token.encode()).hexdigest()
+    assert refresh_token not in connexion["empreinte_jeton"]
     assert connexion["date_fermeture"] is None
     attendu = avant + timedelta(minutes=reglages.refresh_inactivite_minutes)
     assert abs(connexion["date_expiration"] - attendu) < timedelta(seconds=30)
 
     # Le JWT d'accès : sub = utilisateur, sid = connexion, courte durée, signé avec le secret du serveur.
-    jeton = jwt.decode(c["jeton_acces"], SECRET, algorithms=["HS256"])
+    jeton = jwt.decode(c["jeton_acces"], reglages.jwt_secret.get_secret_value(), algorithms=["HS256"])
     assert jeton["sub"] == c["utilisateur"]["id_utilisateur"] and jeton["sid"] == str(connexion["id_session"])
     assert set(jeton) == {"sub", "sid", "iat", "exp"}  # ni rôles ni droits : relus en base à chaque action (EX-08)
     duree = datetime.fromtimestamp(jeton["exp"], UTC) - datetime.fromtimestamp(jeton["iat"], UTC)
@@ -88,10 +84,11 @@ async def test_creation_nominale(client_db, db_session, reglages):
 
 async def test_rien_de_sensible_en_base_ni_au_journal(client_db, db_session):
     login = _login()
-    c = (await _inscrire(client_db, login)).json()
+    r = await _inscrire(client_db, login)
+    c = r.json()
     _, sessions, evenements = await _ecrit_pour(db_session, login)
     ecrit = str([dict(s) for s in sessions] + [dict(e) for e in evenements])
-    for secret in (MOT_DE_PASSE, c["refresh_token"], c["jeton_acces"]):
+    for secret in (MOT_DE_PASSE, r.cookies[COOKIE], c["jeton_acces"]):
         assert secret not in ecrit
 
 
@@ -104,10 +101,10 @@ async def test_le_nouveau_compte_ne_participe_a_aucun_projet(client_db, db_sessi
 
 
 async def test_deux_comptes_ont_des_jetons_differents(client_db):
-    a = (await _inscrire(client_db, _login())).json()
-    b = (await _inscrire(client_db, _login())).json()
-    assert a["refresh_token"] != b["refresh_token"] and a["jeton_acces"] != b["jeton_acces"]
-    assert len(a["refresh_token"]) >= 43  # 256 bits en base 64 : 43 caractères
+    a = await _inscrire(client_db, _login())
+    b = await _inscrire(client_db, _login())
+    assert a.cookies[COOKIE] != b.cookies[COOKIE] and a.json()["jeton_acces"] != b.json()["jeton_acces"]
+    assert len(a.cookies[COOKIE]) >= 43  # 256 bits en base 64 : 43 caractères
 
 
 @pytest.mark.parametrize(
@@ -175,6 +172,6 @@ async def test_valeur_refusee_par_la_base(client_db, corps):
 
 
 async def test_la_route_est_publique(client_db):
-    """Pas d'en-tête X-User-Id ni de JWT : le visiteur n'a pas encore de compte."""
+    """Pas de JWT : le visiteur n'a pas encore de compte."""
     r = await _inscrire(client_db, _login())
     assert r.status_code == 201
