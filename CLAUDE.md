@@ -151,6 +151,7 @@ uv run pytest tests/test_x.py -v           # un fichier
   `DELETE /api/projets/{id}/relations/{id_relation}` (retire la ligne, l'état avant reste dans l'opération),
   `POST /api/projets/{id}/versions` (responsable), `GET /api/projets/{id}/versions` et `GET …/versions/{id_version}` (participant),
   `POST /api/projets/{id}/participants` (responsable), `GET /api/projets/{id}/participants` (participant),
+  `PATCH /api/projets/{id}/participants/{id_utilisateur}` et `PUT /api/projets/{id}/responsable` (CU 1.3, responsable),
   WebSocket `/api/projets/{id}/temps-reel` (participant), `PATCH /api/projets/{id}/disposition` (concepteur).
 
 ## Base de données

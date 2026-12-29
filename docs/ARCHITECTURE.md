@@ -52,7 +52,7 @@ app/
                          DELETE /api/projets/{id_projet}/relations/{id_relation}
     versions.py          POST et GET /api/projets/{id_projet}/versions, GET …/versions/{id_version}
                          + les dépendances projet_versionnable (responsable) et projet_consultable (participant)
-    participants.py      POST et GET /api/projets/{id_projet}/participants
+    participants.py      POST, GET et PATCH /api/projets/{id_projet}/participants, PUT …/responsable
                          + la dépendance projet_administrable (responsable)
     temps_reel.py        WebSocket /api/projets/{id_projet}/temps-reel
     disposition.py       PATCH /api/projets/{id_projet}/disposition
@@ -69,7 +69,8 @@ app/
     modification_table.py  modifier_table (CU 2.2) : six changements, un par requête, état avant et après
     relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles), supprimer_relation (+ _relation_visible)
     versions.py          creer_version (CU 3.1), lister_versions et consulter_version (CU 3.2)
-    participants.py      inviter_participant et lister_participants (CU 1.2)
+    participants.py      inviter_participant, lister_participants (CU 1.2), modifier_roles et transmettre_responsable
+                         (CU 1.3)
     disposition.py       modifier_disposition : position, largeur et couleur des tables
     temps_reel.py        GestionnaireSeances et Connexion (séances en mémoire), lire_acces
 
@@ -80,6 +81,7 @@ app/
     erreurs.py           ValeurRefusee, ContrainteViolee, ErreurBase : les erreurs de la base, vues des services
     utilisateurs.py      UtilisateurRepository : comptes, compte par son login, compteur d'échecs et blocage
     sessions.py          SessionRepository : connexions ouvertes, rotation et fermeture
+    prises_de_main.py    PriseDeMainRepository : terminer une prise de main, annuler une demande (CU 1.3)
     projets.py           ProjetRepository : projet (lecture, verrou FOR UPDATE, création), participations et rôles
     historique.py        HistoriqueRepository : opérations numérotées (RG-16) et journal d'activité
     schema.py            SchemaRepository : tables et index (lecture du schéma, contrôles, ajout, restauration,
@@ -105,7 +107,8 @@ app/
     modification_table.py  ModificationTable (union discriminée sur `nature`), TableModifiee
     relations.py         RelationAjout, RelationAjoutee, RelationSupprimee
     versions.py          VersionCreation, VersionCreee, VersionResume, VersionConsultee
-    participants.py      Invitation, Participant, ListeParticipants
+    participants.py      Invitation, Participant, ListeParticipants, ModificationRoles, ParticipantModifie,
+                         Transmission, TransmissionFaite
     disposition.py       DispositionModification, DispositionModifiee
     temps_reel.py        messages du canal temps réel
 
@@ -273,11 +276,16 @@ Le canal n'utilise pas la session de la requête, qui retiendrait une connexion 
 `FabriqueDepots` ouvre des sessions courtes. La connexion **rejoint la séance, puis relit** les rôles et le numéro de
 séquence : une nouvelle est ainsi soit dans ce qu'elle lit, soit dans sa file.
 
+**Copie des rôles.** Chaque connexion garde les rôles de la personne (ils servent à refuser `deplacement`). Sur
+`roles_modifies` et `responsable_transmis`, `notifier` les recopie dans toutes les connexions concernées avant de
+diffuser. Si l'annonce passe pendant la relecture faite à la connexion, la relecture, plus ancienne, est ignorée.
+`notifier` ne lève jamais : une panne n'empêche pas les tâches de fond suivantes.
+
 Une route annonce un message par une tâche de fond (`BackgroundTasks`) : elle part après la validation de la
 transaction, et jamais si la route échoue.
 
-**Messages éphémères.** `presence`, `deplacement` et `curseur` sont contrôlés (8 Kio, 30 par seconde, forme, droits lus
-à la connexion) puis relayés aux autres sans rien lire ni écrire en base. Une file pleine les abandonne, sans fermer la
+**Messages éphémères.** `presence`, `deplacement` et `curseur` sont contrôlés (8 Kio, 30 par seconde, forme, droits de la
+copie de la séance) puis relayés aux autres sans rien lire ni écrire en base. Une file pleine les abandonne, sans fermer la
 connexion.
 
 **Diffusion des modifications.** `HistoriqueRepository` note dans `operations` chaque opération qu'il écrit. La
@@ -311,10 +319,10 @@ déclenche une vérification factice, pour que le temps de réponse n'apprenne p
 |---|---|---|
 | `charger_projet` | (404 si le projet n'existe pas) | toutes les routes sur un projet |
 | `exiger_participant` | l'utilisateur ne participe pas au projet (le responsable est toujours accepté) | ouverture, import, versions, liste des participants |
-| `exiger_responsable` | l'utilisateur n'est pas le responsable du projet | import, création d'une version, invitation |
+| `exiger_responsable` | l'utilisateur n'est pas le responsable du projet | import, création d'une version, invitation, changement de rôles, transmission |
 | `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) ; un non-participant est refusé de la même façon | ajout, modification et suppression de table, ajout et suppression de relation |
 
-Le responsable n'est concepteur que s'il a ce rôle : il le reçoit à la création du projet (CU 1.1) et pourra l'ajuster.
+Le responsable n'est concepteur que s'il a ce rôle : il le reçoit à la création du projet (CU 1.1) et peut l'ajuster (CU 1.3).
 
 ### Ordre des contrôles
 
@@ -585,7 +593,8 @@ Corps d'erreur : `{"detail": …}`.
 | Sujet | État |
 |---|---|
 | Authentification | Réalisée (CU 0.1 à 0.3). Pas de mot de passe oublié (aucun e-mail), pas de limite du nombre d'inscriptions, connexions expirées jamais purgées. |
-| Temps réel | Modifications du schéma, connectés et invitations diffusés ; présence, déplacements et curseurs relayés. Prise de main à venir. Une seule instance du serveur. |
+| Temps réel | Modifications du schéma, connectés et invitations diffusés ; présence, déplacements et curseurs relayés ; changements de rôles annoncés. Prise de main à venir. Une seule instance du serveur. |
+| Ordre des annonces de rôles | Deux changements presque simultanés sur la même personne peuvent être annoncés dans l'ordre inverse de leur validation : seule la copie de la séance serait fausse, jusqu'au prochain changement ou à la reconnexion ; la base et les routes restent justes. |
 | Prise de main (RG-29) | Non contrôlée : l'ajout, la modification et la suppression de table, et l'ajout et la suppression de relation, ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
 | Contrôles de cohérence complets | Non réalisés (CU 2.5). Existent : avertissement « table sans clé primaire », avertissements de nommage et de type, et à l'ajout d'une relation `TYPE_INCOMPATIBLE`, `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE`, `RELATION_REFLEXIVE` (EX-05). |
 | Modification d'une relation | Non réalisée : le contrat de `PATCH` sur `…/relations/{id_relation}` n'est pas écrit. |

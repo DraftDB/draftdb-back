@@ -12,7 +12,7 @@ l'automatise. Il sert de référence pour la recette : on y voit ce qui est rejo
 - **Périmètre** : les CU dont la route est dans `develop`, soit les CU 1.1, 1.5, 1.6, 2.1 et 2.3 (sprint 1) et les
   CU 2.2, 2.4 et 3.1 (sprint 2). Les CU **3.2** (route livrée, tests à écrire), **2.5** et **3.3** (rien côté
   serveur, ou calcul fait dans le navigateur) ne sont pas encore traités ici. Le CU **1.2** a des tests, mais son
-  cahier (DRAFTDB-104) n'est pas encore disponible.
+  cahier (DRAFTDB-104) n'est pas encore disponible. Il en est de même du CU **1.3** (cahier DRAFTDB-108).
 
 ## Lire ce document
 
@@ -355,6 +355,29 @@ contrat proposé (le dossier ne détaille pas ce CU).
 | `test_extra_presence_deplacement_et_curseur_relayes` | Les trois messages arrivent à l'autre, avec l'auteur | EX-02 |
 | `test_extra_relecteur_ne_deplace_pas_en_direct` | `erreur` à l'auteur, qui reste connecté | RG-06 |
 | `test_extra_auteur_coupe_en_plein_glisser` | `connexion_fermee` reçu ; position et historique inchangés | |
+
+## CU 1.3 · Modifier les rôles d'un participant
+
+Fichiers : `e2e/test_cu_1_3_modifier_roles.py` et `e2e/test_cu_1_3_transmettre_responsable.py` · Routes :
+`PATCH …/participants/{id_utilisateur}` et `PUT …/responsable` · Cahier DRAFTDB-108 **non disponible** : tous les cas
+sont `extra`, et les attendus viennent du § 4.3 (document « CU 1.3 V2.1 »). La prise de main est insérée en SQL, le
+CU 2.6 n'existant pas.
+
+| Test API | Ce qu'il vérifie | Règles |
+|---|---|---|
+| `test_extra_perte_du_role_effet_immediat` | Ajout de table 201 puis 403 avec le même jeton ; journal | P2, RG-30 |
+| `test_extra_perte_du_role_termine_la_main` | Prise `TERMINEE` / `RETIREE`, demande `ANNULEE` | RG-28 |
+| `test_extra_refus_sans_effet` (rôles, 6 variantes) | 403, 422, `AUCUN_ROLE`, `PARTICIPANT_INTROUVABLE` : rien ne change | RG-06, EX-08 |
+| `test_extra_non_identifie` (rôles) | 401 | EX-08 |
+| `test_extra_la_seance_est_prevenue` | `roles_modifies` puis `main_liberee` reçus par un autre client | P2 |
+| `test_extra_deux_onglets_perdent_le_role` | `deplacement` refusé sur les deux onglets | RG-06 |
+| `test_extra_confirmation_puis_droits_echanges` | 409 sans effet, puis transmission, annonce et droits échangés | RG-04, RG-05 |
+| `test_extra_refus_sans_effet` (transmission, 4 variantes) | 403, `DEJA_RESPONSABLE`, `NON_PARTICIPANT` : rien ne change | RG-04, RG-05 |
+| `test_extra_corps_invalide` | Identifiant non UUID : 422 en liste | |
+| `test_extra_non_identifie` (transmission) | 401 | EX-08 |
+| `test_extra_transmissions_simultanees` | Un 200, un 403, un seul événement | P2, RG-04 |
+
+Non couvert : le contrôle « au moins un rôle » fait par l'éditeur.
 
 ## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
 
