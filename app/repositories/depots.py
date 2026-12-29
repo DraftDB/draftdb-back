@@ -18,6 +18,7 @@ from app.database import AsyncDBSession, DBEngine
 from app.repositories.colonnes import ColonneRepository
 from app.repositories.historique import HistoriqueRepository
 from app.repositories.imports import ImportRepository
+from app.repositories.prises_de_main import PriseDeMainRepository
 from app.repositories.projets import ProjetRepository
 from app.repositories.relations import RelationRepository
 from app.repositories.schema import SchemaRepository
@@ -40,6 +41,7 @@ class Depots:
         self.historique = HistoriqueRepository(session)
         self.versions = VersionRepository(session)
         self.imports = ImportRepository(session)
+        self.prises_de_main = PriseDeMainRepository(session)
 
     async def rollback(self) -> None:
         """Annule la transaction en cours (un service qui refuse une valeur annule tout avant de répondre 422).

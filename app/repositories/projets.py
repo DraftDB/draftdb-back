@@ -96,6 +96,27 @@ class ProjetRepository(Repository):
         await self._db.flush()  # INSERT … RETURNING : date_invitation est un défaut de la table
         return participation.date_invitation
 
+    async def modifier_roles(
+        self,
+        id_utilisateur: UUID,
+        id_projet: UUID,
+        *,
+        est_concepteur: bool,
+        est_relecteur: bool,
+    ) -> None:
+        """Remplace les rôles d'un participant dans ce projet (UPDATE envoyé tout de suite)."""
+        await self._db.execute(
+            update(Participation)
+            .where(Participation.id_utilisateur == id_utilisateur, Participation.id_projet == id_projet)
+            .values(est_concepteur=est_concepteur, est_relecteur=est_relecteur),
+        )
+
+    async def changer_responsable(self, id_projet: UUID, id_responsable: UUID) -> None:
+        """Désigne le nouveau responsable, unique, du projet (UPDATE envoyé tout de suite)."""
+        await self._db.execute(
+            update(Projet).where(Projet.id_projet == id_projet).values(id_responsable=id_responsable),
+        )
+
     async def lister_participants(self, id_projet: UUID, id_responsable: UUID) -> list[dict[str, Any]]:
         """Participants du projet avec leur login et leurs rôles : le responsable d'abord, puis par login."""
         lignes = await self._db.execute(
@@ -113,11 +134,16 @@ class ProjetRepository(Repository):
         return [dict(ligne) for ligne in lignes.mappings()]
 
     async def lire_participation(self, id_utilisateur: UUID, id_projet: UUID) -> dict[str, Any] | None:
-        """Login et rôles de l'utilisateur dans le projet, ou None s'il n'y participe pas."""
+        """Login, rôles et date d'invitation de l'utilisateur dans le projet, ou None s'il n'y participe pas."""
         ligne = (
             (
                 await self._db.execute(
-                    select(Utilisateur.login, Participation.est_concepteur, Participation.est_relecteur)
+                    select(
+                        Utilisateur.login,
+                        Participation.est_concepteur,
+                        Participation.est_relecteur,
+                        Participation.date_invitation,
+                    )
                     .join(Utilisateur, Utilisateur.id_utilisateur == Participation.id_utilisateur)
                     .where(
                         Participation.id_utilisateur == id_utilisateur,
