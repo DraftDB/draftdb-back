@@ -191,10 +191,10 @@ async def test_422_caractere_nul(client_db, monde, db_session):
 
 
 @pytest.mark.parametrize("variante", [str.upper, lambda s: f" {s}", lambda s: f"{s} "])
-async def test_404_login_compare_exactement(client_db, monde, db_session, variante):
+async def test_422_login_compare_exactement(client_db, monde, db_session, variante):
     _, login = await _creer_compte(db_session)
     r = await _inviter(client_db, monde, _corps(variante(login)))
-    assert r.status_code == 404 and r.json()["detail"]["code"] == "UTILISATEUR_INCONNU"
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "UTILISATEUR_INCONNU"
     assert await _ecrit(db_session, monde["projet"]) == (2, 0)
 
 

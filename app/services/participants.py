@@ -34,7 +34,7 @@ async def _ecrire_invitation(
     id_invite = await depots.utilisateurs.id_par_login(invitation.login)
     if id_invite is None:
         raise HTTPException(
-            status_code=404,
+            status_code=422,  # le login est dans le corps : 404 est réservé à ce que désigne l'URL
             detail={"code": "UTILISATEUR_INCONNU", "message": "Aucun compte ne porte ce login."},
         )
     if await depots.projets.est_participant(id_invite, id_projet):
