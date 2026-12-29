@@ -1,7 +1,10 @@
+import os
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import httpx
+import jwt
 import pytest
 import pytest_asyncio
 from pydantic import ValidationError
@@ -10,8 +13,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.pool import NullPool
 
+from app.config import get_settings
 from app.database import construire_engine_async, get_session_async, transaction_de_requete
+from app.jetons import signer_jwt
 from app.main import app
+
+# Secret propre aux tests : ils ne dépendent pas du JWT_SECRET du .env (Settings n'est lu qu'au premier appel).
+os.environ["JWT_SECRET"] = "secret-de-test-0123456789-0123456789"
+os.environ["COOKIE_SECURE"] = "true"
 
 
 class FakeSession:
@@ -128,7 +137,26 @@ async def monde(db_session):
 
 
 def en_tete(id_utilisateur) -> dict:
-    return {"X-User-Id": str(id_utilisateur)}
+    """En-tête d'un utilisateur connecté : un JWT d'accès valable, signé avec le secret des tests."""
+    maintenant = datetime.now(UTC)
+    jeton = signer_jwt(get_settings(), id_utilisateur, uuid4(), maintenant, maintenant + timedelta(minutes=5))
+    return {"Authorization": f"Bearer {jeton}"}
+
+
+# Identifications refusées (401) sur toute route protégée : absente, illisible, mal signée, mauvais schéma.
+EN_TETES_REFUSES = [
+    {},
+    {"Authorization": "Bearer pas-un-jwt"},
+    {
+        "Authorization": "Bearer "
+        + jwt.encode(
+            {"sub": str(uuid4()), "sid": str(uuid4()), "iat": 0, "exp": 4102444800},
+            "un-autre-secret-0123456789-0123456789",
+            algorithm="HS256",
+        )
+    },
+    {"Authorization": "Basic YTpi"},
+]
 
 
 # Les identifiants ChartDB sont des clés primaires globales en base : pour que les tests ne

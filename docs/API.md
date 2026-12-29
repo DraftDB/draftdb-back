@@ -4,7 +4,7 @@ Ce document répond à trois questions : **comment on utilise l'API**, **quelles
 du client elles répondent**. Le détail de chaque route (entrées, sorties, erreurs, exemples) est dans
 [`CONTRAT_API.md`](CONTRAT_API.md) ; la construction du code est dans [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
-État au 15/12/2026 (sprint 3, version 1.2.0) : **9 cas d'utilisation sur 27** sont réalisés côté serveur.
+État au 29/12/2026 (sprint 3) : **12 cas d'utilisation sur 27** sont réalisés côté serveur.
 
 ---
 
@@ -20,63 +20,66 @@ Quand le serveur tourne (`uv run fastapi dev`) :
 | http://127.0.0.1:8000/api/redoc | ReDoc : la même documentation, en lecture |
 | http://127.0.0.1:8000/api/openapi.json | Le contrat OpenAPI brut (pour générer un client, par exemple) |
 
-### Identification (provisoire)
+### Identification
 
-Les routes qui ne sont pas publiques demandent l'en-tête **`X-User-Id`**, l'UUID d'un utilisateur existant :
+Les routes qui ne sont pas publiques demandent un **JWT d'accès** dans l'en-tête `Authorization: Bearer <jeton_acces>`. Il
+est renvoyé par l'inscription, la connexion et le rafraîchissement, et vaut 5 minutes. Le refresh token, lui, est dans un
+cookie `HttpOnly` que le navigateur renvoie seul à `/api/auth/rafraichir`.
 
-```text
-X-User-Id: 00000000-0000-0000-0000-000000000001
-```
+Dans Swagger : `POST /api/auth/connexion`, copier `jeton_acces`, puis bouton **Authorize**. Comptes de la base de
+développement (`db/02_seed.sql`), publics, à ne jamais utiliser ailleurs :
 
-Il va dans les **en-têtes** de la requête, pas dans le corps JSON. Il ne protège rien et disparaîtra avec le login (CU 0.1
-à 0.3). Les utilisateurs de test sont dans la base de développement (`db/02_seed.sql`) :
-
-| Utilisateur | `X-User-Id` | Rôle dans le projet de test `00000000-0000-0000-0000-0000000000a1` |
+| Login | Mot de passe | Rôle dans le projet de test `00000000-0000-0000-0000-0000000000a1` |
 |---|---|---|
-| `responsable` | `00000000-0000-0000-0000-000000000001` | Responsable et concepteur |
-| `relecteur` | `00000000-0000-0000-0000-000000000002` | Relecteur seulement |
-| `etranger` | `00000000-0000-0000-0000-000000000003` | Ne participe pas |
+| `responsable` | `responsable-dev` | Responsable et concepteur |
+| `relecteur` | `relecteur-dev-1` | Relecteur seulement (ne peut pas modifier le schéma) |
+| `etranger` | `etranger-dev-12` | Ne participe pas |
 
 ### Exemples avec `curl` (bash)
 
 ```bash
-U=00000000-0000-0000-0000-000000000001
+# Se connecter : le JWT vaut 5 minutes, relancer cette commande ensuite
+JETON=$(curl -s -X POST http://127.0.0.1:8000/api/auth/connexion -H "Content-Type: application/json" \
+  -d '{"login": "responsable", "mot_de_passe": "responsable-dev"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["jeton_acces"])')
+
+# Lister mes projets
+curl -s http://127.0.0.1:8000/api/projets -H "Authorization: Bearer $JETON"
 
 # Créer un projet
 curl -s -X POST http://127.0.0.1:8000/api/projets \
-  -H "X-User-Id: $U" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $JETON" -H "Content-Type: application/json" \
   -d '{"nom": "Boutique en ligne", "description": "Schéma de la boutique"}'
 
 # Ajouter une table (remplacer <id_projet> par l'identifiant renvoyé)
 curl -s -X POST http://127.0.0.1:8000/api/projets/<id_projet>/tables \
-  -H "X-User-Id: $U" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $JETON" -H "Content-Type: application/json" \
   -d '{"id": "tbl_exemple_01", "name": "exemple", "fields": [{"id": "col_exemple_id", "name": "id", "type": {"id": "integer"}, "primaryKey": true, "nullable": false}]}'
 
 # Relier deux tables (source = colonne qui porte la clé étrangère, cible = colonne référencée)
 curl -s -X POST http://127.0.0.1:8000/api/projets/<id_projet>/relations \
-  -H "X-User-Id: $U" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $JETON" -H "Content-Type: application/json" \
   -d '{"id": "rel_exemple_01", "name": "commande_client_id_fk", "sourceTableId": "<table_fille>", "sourceFieldId": "<colonne_fk>", "targetTableId": "<table_mere>", "targetFieldId": "<colonne_pk>", "sourceCardinality": "many", "targetCardinality": "one"}'
 
 # Supprimer la relation (un seul appel, sans confirmation)
-curl -s -X DELETE http://127.0.0.1:8000/api/projets/<id_projet>/relations/rel_exemple_01 -H "X-User-Id: $U"
+curl -s -X DELETE http://127.0.0.1:8000/api/projets/<id_projet>/relations/rel_exemple_01 -H "Authorization: Bearer $JETON"
 
 # Créer une version nommée (responsable du projet), puis lister et consulter les versions
 curl -s -X POST http://127.0.0.1:8000/api/projets/<id_projet>/versions \
-  -H "X-User-Id: $U" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $JETON" -H "Content-Type: application/json" \
   -d '{"nom": "V1 avant revue", "description": "Schéma initial"}'
-curl -s http://127.0.0.1:8000/api/projets/<id_projet>/versions -H "X-User-Id: $U"
-curl -s http://127.0.0.1:8000/api/projets/<id_projet>/versions/<id_version> -H "X-User-Id: $U"
+curl -s http://127.0.0.1:8000/api/projets/<id_projet>/versions -H "Authorization: Bearer $JETON"
+curl -s http://127.0.0.1:8000/api/projets/<id_projet>/versions/<id_version> -H "Authorization: Bearer $JETON"
 
 # Ouvrir le projet
-curl -s http://127.0.0.1:8000/api/projets/<id_projet> -H "X-User-Id: $U"
+curl -s http://127.0.0.1:8000/api/projets/<id_projet> -H "Authorization: Bearer $JETON"
 
 # Modifier la table : un seul changement par requête (ici, renommer)
-curl -s -X PATCH http://127.0.0.1:8000/api/projets/<id_projet>/tables/tbl_exemple_01 -H "X-User-Id: $U" \
+curl -s -X PATCH http://127.0.0.1:8000/api/projets/<id_projet>/tables/tbl_exemple_01 -H "Authorization: Bearer $JETON" \
   -H "Content-Type: application/json" -d '{"nature": "renommer_table", "name": "exemple_renomme"}'
 
 # Supprimer la table : 1er appel sans confirmation (409), 2e appel avec confirmation (200)
-curl -s -X DELETE http://127.0.0.1:8000/api/projets/<id_projet>/tables/tbl_exemple_01 -H "X-User-Id: $U"
-curl -s -X DELETE "http://127.0.0.1:8000/api/projets/<id_projet>/tables/tbl_exemple_01?confirme_suppression=true" -H "X-User-Id: $U"
+curl -s -X DELETE http://127.0.0.1:8000/api/projets/<id_projet>/tables/tbl_exemple_01 -H "Authorization: Bearer $JETON"
+curl -s -X DELETE "http://127.0.0.1:8000/api/projets/<id_projet>/tables/tbl_exemple_01?confirme_suppression=true" -H "Authorization: Bearer $JETON"
 ```
 
 Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pénible.
@@ -92,6 +95,12 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | Méthode et route | Cas d'utilisation | Droits | Réponse de succès |
 |---|---|---|---|
 | `GET /api/health` | — | public | 200 `{status, database}` |
+| `POST /api/auth/inscription` | CU 0.1 Créer un compte | public | 201 l'utilisateur et son JWT, refresh token en cookie |
+| `POST /api/auth/connexion` | CU 0.2 S'authentifier | public | 200 comme l'inscription |
+| `POST /api/auth/rafraichir` | CU 0.2 Renouveler le JWT | cookie du refresh token | 200 comme l'inscription, cookie remplacé |
+| `POST /api/auth/deconnexion` | Se déconnecter | public (sans effet si non connecté) | 204 |
+| `PUT /api/auth/mot-de-passe` | CU 0.3 Modifier son mot de passe | utilisateur identifié | 204 |
+| `GET /api/projets` | CU 0.2 Lister mes projets | utilisateur identifié | 200 la liste, avec mes rôles |
 | `POST /api/projets` | CU 1.1 Créer un projet | utilisateur identifié | 201 le projet |
 | `GET /api/projets/{id_projet}` | CU 1.6 Ouvrir un projet | participant | 200 le projet et son diagramme |
 | `POST /api/projets/{id_projet}/import` | CU 1.5 Importer le dump d'une base existante | responsable | 201 `{id_import, numero_sequence, nb_elements_crees, avertissements}` |
@@ -109,6 +118,8 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | Route | Visiteur | Utilisateur identifié | Participant | Concepteur | Responsable |
 |---|---|---|---|---|---|
 | `GET /api/health` | oui | oui | oui | oui | oui |
+| `POST /api/auth/…` (inscription, connexion, rafraîchissement, déconnexion) | oui | oui | oui | oui | oui |
+| `PUT /api/auth/mot-de-passe`, `GET /api/projets` | 401 | oui | oui | oui | oui |
 | `POST /api/projets` | 401 | oui | oui | oui | oui |
 | `GET /api/projets/{id}` | 401 | 403 | oui | oui | oui |
 | `POST /api/projets/{id}/import` | 401 | 403 | 403 | 403 | **oui** |
@@ -120,7 +131,7 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `POST /api/projets/{id}/versions` | 401 | 403 | 403 | 403 | **oui** |
 | `GET /api/projets/{id}/versions` et `…/versions/{id_version}` | 401 | 403 | oui | oui | oui |
 
-Le « visiteur » est une requête sans `X-User-Id` valide. Un utilisateur qui n'est pas dans le projet reçoit 403. Le
+Le « visiteur » est une requête sans JWT valide. Un utilisateur qui n'est pas dans le projet reçoit 403. Le
 responsable reçoit le rôle de concepteur à la création du projet ; seul ce rôle autorise la modification du schéma.
 
 ---
@@ -136,7 +147,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 | EX-03 | Script de migration exécutable sans retouche | Must | CU 3.6 | ⬜ | |
 | EX-04 | Voir avant migration ce qui sera supprimé ou perdu | Must | CU 3.6 | ⬜ | |
 | EX-06 | Modifications visibles chez les autres sans attente | Must | CU 2.1, 2.2 | ⬜ | Temps réel à venir |
-| EX-08 | Seules les personnes invitées accèdent au projet | Must | CU 0.1 à 0.3, 1.1 à 1.4, 1.6 | 🟡 | Contrôle d'accès par projet (403) ; identification provisoire ; comptes, invitations et rôles à faire |
+| EX-08 | Seules les personnes invitées accèdent au projet | Must | CU 0.1 à 0.3, 1.1 à 1.4, 1.6 | 🟡 | Contrôle d'accès par projet (403) ; comptes, connexion et mot de passe (CU 0.1 à 0.3) ; invitations et rôles à faire |
 | EX-09 | Exporter le schéma pour le réutiliser | Must | CU 3.7 | ⬜ | |
 | EX-14 | Démarrer un projet depuis le dump d'une base existante | Must | CU 1.5 | ✅ | `POST …/import` |
 | EX-15 | Migration produite uniquement depuis une version approuvée | Must | CU 3.4 à 3.6 | ⬜ | |

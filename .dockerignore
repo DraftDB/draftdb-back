@@ -1,0 +1,11 @@
+# Tout est exclu (.env, .git, tests, docs, caches…), sauf ce que le Dockerfile copie :
+# un nouveau fichier du dépôt ne peut donc pas entrer dans l'image par oubli.
+*
+!pyproject.toml
+!uv.lock
+!app
+
+**/__pycache__
+**/*.pyc
+**/.env*
+**/.DS_Store

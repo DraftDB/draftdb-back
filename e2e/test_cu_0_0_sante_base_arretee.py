@@ -13,10 +13,10 @@ import time
 from uuid import uuid4
 
 import httpx
+import jwt
 import pytest
 
-from e2e.conftest import RACINE, _env
-from e2e.donnees import en_tete
+from e2e.conftest import RACINE, SECRET_JWT, _env
 
 pytestmark = pytest.mark.cu("0.0")
 
@@ -40,6 +40,7 @@ def serveur_sans_base():
         "POSTGRES_USER": _env("E2E_PG_USER", "draftdb"),
         "POSTGRES_PASSWORD": _env("E2E_PG_PASSWORD", "draftdb"),
         "POSTGRES_DB": _env("E2E_PG_DB", "draftdb"),
+        "JWT_SECRET": SECRET_JWT,
     }
     serveur = subprocess.Popen(  # noqa: S603 (commande fixe, sans entrée extérieure)
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
@@ -84,7 +85,11 @@ def test_extra_autres_routes_repondent_500(serveur_sans_base):
 
     Référence : § 5.6.3 (limites). Le serveur reste en vie et répond : il ne s'arrête pas.
     """
-    r = httpx.get(f"{serveur_sans_base}/api/projets/{uuid4()}", headers=en_tete(uuid4()), timeout=10)
+    revendications = {"sub": str(uuid4()), "sid": str(uuid4()), "exp": int(time.time()) + 60}
+    jeton = jwt.encode(revendications, SECRET_JWT, algorithm="HS256")  # sans base, aucun compte ne peut se connecter
+    en_tetes = {"Authorization": f"Bearer {jeton}"}
+
+    r = httpx.get(f"{serveur_sans_base}/api/projets/{uuid4()}", headers=en_tetes, timeout=10)
 
     assert r.status_code == 500
     assert httpx.get(f"{serveur_sans_base}/api/health", timeout=10).status_code == 503  # toujours debout

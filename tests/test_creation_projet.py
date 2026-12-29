@@ -1,11 +1,10 @@
 """Tests de la création d'un projet (CU 1.1) contre la vraie base PostgreSQL."""
 
-from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
 
-from tests.conftest import en_tete
+from tests.conftest import EN_TETES_REFUSES, en_tete
 
 pytestmark = pytest.mark.integration
 
@@ -114,7 +113,7 @@ async def test_deux_projets_de_meme_nom(client_db, monde):
     assert a.status_code == 201 and b.status_code == 422
 
 
-@pytest.mark.parametrize("en_tetes", [{}, {"X-User-Id": "pas-un-uuid"}, {"X-User-Id": str(uuid4())}])
+@pytest.mark.parametrize("en_tetes", EN_TETES_REFUSES)
 async def test_401_et_rien_cree(client_db, db_session, en_tetes):
     avant = await _compter(db_session, "projet")
     assert (await client_db.post("/api/projets", json={"nom": "X"}, headers=en_tetes)).status_code == 401

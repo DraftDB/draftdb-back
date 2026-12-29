@@ -55,12 +55,6 @@ async def test_depots_partagent_la_meme_session_et_la_pilotent():
 
 
 @integration
-async def test_utilisateur_existe(depots, monde):
-    assert await depots.utilisateurs.existe(monde["responsable"]) is True
-    assert await depots.utilisateurs.existe(uuid4()) is False
-
-
-@integration
 async def test_projet_lire_et_verrouiller(depots, monde):
     ligne = await depots.projets.lire(monde["projet"])
     assert ligne is not None

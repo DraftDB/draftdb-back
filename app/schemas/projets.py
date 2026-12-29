@@ -43,3 +43,16 @@ class ProjetCree(BaseModel):
     description: str | None
     type_base: str  # « generic » à la création (RG-11)
     numero_sequence: int  # 0 : aucune opération pour l'instant
+
+
+class ProjetResume(BaseModel):
+    """Élément de « Mes projets » : le projet et les rôles de l'utilisateur dans ce projet."""
+
+    id_projet: UUID
+    nom: str
+    description: str | None
+    type_base: str
+    date_creation: datetime
+    est_responsable: bool
+    est_concepteur: bool
+    est_relecteur: bool

@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from app.repositories import Depots, ValeurRefusee
-from app.schemas.projets import ProjetCree
+from app.schemas.projets import ProjetCree, ProjetResume
 
 
 async def _inserer_projet(depots: Depots, id_utilisateur: UUID, nom: str, description: str | None) -> dict:
@@ -59,3 +59,8 @@ async def creer_projet(depots: Depots, id_utilisateur: UUID, nom: str, descripti
             detail="Projet refusé : une valeur n'est pas acceptée par la base (caractère NUL ou nom déjà existant).",
         ) from err
     return ProjetCree(**projet)  # les champs de ProjetCree sont ceux que le dépôt renvoie
+
+
+async def lister_projets(depots: Depots, id_utilisateur: UUID) -> list[ProjetResume]:
+    """« Mes projets » : un projet où l'utilisateur n'est pas invité n'y figure jamais (RG-05, EX-08)."""
+    return [ProjetResume(**ligne) for ligne in await depots.projets.lister_pour(id_utilisateur)]

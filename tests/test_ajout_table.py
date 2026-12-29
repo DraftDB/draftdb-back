@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
-from tests.conftest import en_tete, i
+from tests.conftest import EN_TETES_REFUSES, en_tete, i
 
 pytestmark = pytest.mark.integration
 
@@ -145,7 +145,7 @@ async def test_meme_nom_dans_un_autre_schema_sql_accepte(client_db, monde):
     assert (await _ajouter(client_db, monde, autre)).status_code == 201
 
 
-@pytest.mark.parametrize("en_tetes", [{}, {"X-User-Id": "pas-un-uuid"}, {"X-User-Id": str(uuid4())}])
+@pytest.mark.parametrize("en_tetes", EN_TETES_REFUSES)
 async def test_401(client_db, monde, en_tetes):
     assert (
         await client_db.post(f"/api/projets/{monde['projet']}/tables", json=table_exemple(), headers=en_tetes)

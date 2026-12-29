@@ -43,11 +43,15 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, Engine
 from sqlalchemy.exc import OperationalError
 
+from e2e.donnees import JETONS
+
 DOSSIER_E2E = Path(__file__).resolve().parent
 RACINE = DOSSIER_E2E.parent
 FICHIER_RAPPORT = DOSSIER_E2E / "resultats_recette.md"
 JOURNAL_SERVEUR = DOSSIER_E2E / "serveur.log"
 DELAI_DEMARRAGE_S = 30
+SECRET_JWT = "secret-e2e-0123456789-0123456789-0123"  # serveur jetable des tests, jamais un vrai déploiement
+MOT_DE_PASSE = "mot-de-passe-e2e"
 
 NOM_TEST = re.compile(r"^test_(t(?P<num>\d{2})|extra)_\w+")
 
@@ -123,6 +127,8 @@ def base_url():
         "POSTGRES_USER": _env("E2E_PG_USER", "draftdb"),
         "POSTGRES_PASSWORD": _env("E2E_PG_PASSWORD", "draftdb"),
         "POSTGRES_DB": _env("E2E_PG_DB", "draftdb"),
+        "JWT_SECRET": SECRET_JWT,
+        "COOKIE_SECURE": "false",
     }
     with JOURNAL_SERVEUR.open("w", encoding="utf-8") as journal:
         serveur = subprocess.Popen(  # noqa: S603 (commande fixe, sans entrée extérieure)
@@ -170,8 +176,9 @@ class Base:
     est voulu : la pile e2e est jetable et chaque test travaille sur son propre projet).
     """
 
-    def __init__(self, moteur: Engine) -> None:
+    def __init__(self, moteur: Engine, base_url: str) -> None:
         self._moteur = moteur
+        self._base_url = base_url
 
     def executer(self, sql: str, **params: Any) -> None:
         with self._moteur.begin() as connexion:
@@ -209,18 +216,21 @@ class Base:
         return {l["nom"] for l in lignes}
 
     def creer_utilisateur(self, prefixe: str) -> UUID:
-        id_utilisateur = uuid4()
-        self.executer(
-            "INSERT INTO utilisateur (id_utilisateur, login, empreinte_mdp) VALUES (:id, :login, 'e2e')",
-            id=id_utilisateur,
-            login=f"e2e-{prefixe}-{id_utilisateur.hex[:12]}",
+        """Crée un compte par la vraie route d'inscription (CU 0.1) et garde son JWT pour `en_tete`."""
+        r = httpx.post(
+            f"{self._base_url}/api/auth/inscription",
+            json={"login": f"e2e-{prefixe}-{uuid4().hex[:12]}", "mot_de_passe": MOT_DE_PASSE},
+            timeout=30,
         )
+        r.raise_for_status()
+        id_utilisateur = UUID(r.json()["utilisateur"]["id_utilisateur"])
+        JETONS[id_utilisateur] = r.json()["jeton_acces"]
         return id_utilisateur
 
 
 @pytest.fixture(scope="session")
-def base(moteur) -> Base:
-    return Base(moteur)
+def base(moteur, base_url) -> Base:
+    return Base(moteur, base_url)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -251,8 +261,8 @@ class ProjetE2E:
 def projet(base, api) -> ProjetE2E:  # api : le serveur doit répondre avant de préparer les données
     """Crée par SQL un projet vide (generic, séquence 0) et ses participants.
 
-    Le SQL direct remplace les routes de compte et d'invitation, qui n'existent pas encore
-    (CU 0.x et 1.2). Les comptes créés ont une empreinte factice.
+    Les comptes passent par la route d'inscription (CU 0.1). Le SQL direct remplace la route d'invitation, qui
+    n'existe pas encore (CU 1.2).
     """
     responsable = base.creer_utilisateur("responsable")
     concepteur2 = base.creer_utilisateur("concepteur2")

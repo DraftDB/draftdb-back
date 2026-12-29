@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
-from tests.conftest import en_tete, i
+from tests.conftest import EN_TETES_REFUSES, en_tete, i
 
 pytestmark = pytest.mark.integration
 
@@ -236,9 +236,9 @@ async def test_ordre_403_avant_404(client_db, schema, utilisateur):
     assert (await _supprimer(client_db, schema, id_relation="inconnue", utilisateur=utilisateur)).status_code == 403
 
 
-@pytest.mark.parametrize("en_tetes", [{}, {"X-User-Id": "pas-un-uuid"}, {"X-User-Id": str(uuid4())}])
+@pytest.mark.parametrize("en_tetes", EN_TETES_REFUSES)
 async def test_401(client_db, schema, db_session, en_tetes):
-    """Sans en-tête X-User-Id, avec un UUID invalide ou avec un utilisateur inconnu : 401, rien n'est écrit."""
+    """Jeton absent, illisible ou mal signé : 401, rien n'est écrit."""
     avant = await _sequence(db_session, schema)
     assert (await _supprimer(client_db, schema, en_tetes=en_tetes)).status_code == 401
     await _rien_ecrit(db_session, schema, avant)

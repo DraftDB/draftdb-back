@@ -1,0 +1,79 @@
+# Démonstration complète : base, API et front derrière nginx, comme en production. Seul le front est publié.
+#
+#   export JWT_SECRET="$(openssl rand -base64 48)"       # ou dans .env
+#   export POSTGRES_PASSWORD="$(openssl rand -hex 16)"   # ou dans .env
+#   docker compose -f docker-compose.demo.yml up -d --build --wait
+#   docker compose -f docker-compose.demo.yml down       # ajouter -v pour effacer aussi les données
+#
+# Puis http://localhost:8080. Variables facultatives :
+#   FRONT_DIR      dossier du front (../draftdb-front par défaut)
+#   WEB_PORT       port publié (8080 par défaut ; 127.0.0.1:8080 pour ne pas l'ouvrir au réseau local)
+#   COOKIE_SECURE  true par défaut : le cookie de connexion n'est accepté qu'en HTTPS, ou sur http://localhost
+#                  avec Chrome et Firefox. Mettre false pour Safari ou pour un accès par adresse IP en HTTP.
+#
+# Le schéma et le seed ne se jouent qu'au premier démarrage du volume ; le mot de passe de la base aussi.
+# ATTENTION : le seed crée des comptes de test dont les mots de passe sont publics (db/02_seed.sql). Pour un vrai
+# déploiement, ne monter que db/01_schema.sql.
+name: draftdb-demo
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: draftdb
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD est obligatoire (voir le haut de docker-compose.demo.yml)}
+      POSTGRES_DB: draftdb
+    volumes:
+      - ./db:/docker-entrypoint-initdb.d:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # -h 127.0.0.1 : pendant le schéma et le seed, PostgreSQL n'écoute que sur son socket Unix.
+      # Sans cette option, la base serait déclarée prête avant la fin de l'initialisation.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U draftdb -d draftdb"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build: .
+    restart: unless-stopped
+    # Écrit en clair, car le délai par défaut varie : uvicorn laisse 8 s aux requêtes en cours, nginx 5 s.
+    stop_grace_period: 10s
+    environment:
+      POSTGRES_USER: draftdb
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD est obligatoire}
+      POSTGRES_DB: draftdb
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET est obligatoire, 32 caractères au moins (voir le haut de docker-compose.demo.yml)}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      # uvicorn n'écoute les en-têtes X-Forwarded-* que des adresses citées ici. « * » est acceptable parce que
+      # l'API n'est pas publiée : seul nginx peut la joindre.
+      FORWARDED_ALLOW_IPS: "*"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ${FRONT_DIR:-../draftdb-front}
+      args:
+        VITE_API_URL: /
+    restart: unless-stopped
+    stop_grace_period: 10s
+    environment:
+      BACK_URL: http://api:8000
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/config.js"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

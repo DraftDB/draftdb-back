@@ -12,13 +12,25 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+import jwt
 
 Ids = Callable[[str], str]
 
 
+# JWT d'accès des comptes créés pendant la session, par identifiant (rempli par `Base.creer_utilisateur`).
+JETONS: dict[UUID, str] = {}
+
+
 def en_tete(id_utilisateur: UUID | str) -> dict[str, str]:
-    """En-tête d'identification provisoire (X-User-Id)."""
-    return {"X-User-Id": str(id_utilisateur)}
+    """En-tête d'identification : le JWT reçu à l'inscription du compte.
+
+    Pour un identifiant sans compte, un JWT bien formé mais signé avec un autre secret : le serveur doit le refuser.
+    """
+    jeton = JETONS.get(UUID(str(id_utilisateur)))
+    if jeton is None:
+        revendications = {"sub": str(id_utilisateur), "sid": str(id_utilisateur), "iat": 0, "exp": 4102444800}
+        jeton = jwt.encode(revendications, "secret-inconnu-du-serveur-0123456789", algorithm="HS256")
+    return {"Authorization": f"Bearer {jeton}"}
 
 
 # ---------------------------------------------------------------------------------------------
