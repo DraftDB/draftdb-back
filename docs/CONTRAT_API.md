@@ -1046,10 +1046,10 @@ change pas : le schéma n'est pas modifié. Le projet est verrouillé, deux invi
 | 422 | `login` absent, vide ou de plus de 50 caractères ; rôle absent ou non booléen | **liste** |
 | 422 | Les deux rôles à `false` | `{"code": "AUCUN_ROLE", "message": "…"}` |
 | 422 | Valeur refusée par la base (caractère NUL dans le login) | texte |
-| 404 | Aucun compte pour ce login | `{"code": "UTILISATEUR_INCONNU", "message": "…"}` |
+| 422 | Aucun compte pour ce login | `{"code": "UTILISATEUR_INCONNU", "message": "…"}` |
 | 409 | La personne participe déjà au projet (responsable compris) | `{"code": "DEJA_PARTICIPANT", "message": "…"}` |
 
-Les deux 404 se distinguent par la forme de `detail` : texte pour le projet, objet pour le compte. Ici, le 409 n'est
+Le login est dans le corps : un compte introuvable donne un 422, le 404 ne portant que sur le projet de l'URL. Ici, le 409 n'est
 pas une demande de confirmation.
 
 ---
@@ -1280,7 +1280,7 @@ n'est écrit**.
 | `POST …/versions` | 401 → 404 → 403 (participant) → 403 (responsable) → 422 (corps) → 422 (nom pris) → écriture |
 | `GET …/versions` | 401 → 404 → 403 → lecture |
 | `GET …/versions/{id_version}` | 401 → 404 (projet) → 403 → 404 (version) → lecture et événement `CONSULTATION` |
-| `POST …/participants` | 401 → 404 → 403 → 422 (corps) → 422 (`AUCUN_ROLE`) → 422 (caractère NUL) → 404 (compte) → 409 → écriture |
+| `POST …/participants` | 401 → 404 → 403 → 422 (corps) → 422 (`AUCUN_ROLE`) → 422 (caractère NUL) → 422 (compte inconnu) → 409 → écriture |
 | `PATCH …/disposition` | 401 → 404 → 403 → 422 (corps) → 404 (tables) → écriture |
 | `GET …/participants` | 401 → 404 → 403 → lecture |
 | WebSocket `…/temps-reel` | 4401 → 4404 → 4403 → `auth_ok` |
@@ -1363,6 +1363,6 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
   état. Réservé au responsable (403 sinon) ; un nom déjà pris donne un 422 avec un `detail` en texte.
 - **Historique** : `GET …/versions` pour la liste (sans diagramme), puis `GET …/versions/{id_version}` pour afficher un
   diagramme figé, en lecture seule. Un 404 `"Version introuvable."` veut dire inexistante ou d'un autre projet.
-- **Inviter** : `POST …/participants` avec le login exact et les deux rôles (booléens). Un 404 avec `detail.code` =
-  `UTILISATEUR_INCONNU` porte sur le compte, un 404 avec `detail` en texte porte sur le projet. L'invité doit connaître
+- **Inviter** : `POST …/participants` avec le login exact et les deux rôles (booléens). Un login inconnu donne un 422 avec `detail.code` =
+  `UTILISATEUR_INCONNU` ; un 404 porte toujours sur le projet. L'invité doit connaître
   l'identifiant ou l'URL du projet : aucune route ne liste encore ses projets.

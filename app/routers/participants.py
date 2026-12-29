@@ -40,11 +40,11 @@ GetProjetAdministrable = Annotated[ProjetOuvertComplet, Depends(projet_administr
     responses={
         401: {"description": "Utilisateur non identifié"},
         403: {"description": "N'est pas le responsable du projet"},
-        404: {"description": "Projet introuvable (texte), ou aucun compte pour ce login (UTILISATEUR_INCONNU)"},
+        404: {"description": "Projet introuvable"},
         409: {"description": "Participe déjà au projet (DEJA_PARTICIPANT)"},
         422: {
             "description": "Login ou rôle absent ou invalide ; aucun rôle (AUCUN_ROLE, RG-06) ; "
-            "valeur refusée par la base",
+            "aucun compte pour ce login (UTILISATEUR_INCONNU) ; valeur refusée par la base",
         },
     },
 )
