@@ -229,7 +229,7 @@ async def test_presence_visible_des_nouveaux_arrivants(seances, duo):
         ("[" * 8000, "MESSAGE_INVALIDE"),
         ("[]", "MESSAGE_INVALIDE"),
         ({"x": 1}, "MESSAGE_INVALIDE"),
-        ({"type": "auth", "id_utilisateur": "x"}, "TYPE_INCONNU"),
+        ({"type": "auth", "jeton_acces": "x"}, "TYPE_INCONNU"),
         ({"type": "operation_appliquee"}, "TYPE_INCONNU"),
         ({"type": "presence"}, "MESSAGE_INVALIDE"),
         ({"type": "presence", "id_element": "a" * 26}, "MESSAGE_INVALIDE"),

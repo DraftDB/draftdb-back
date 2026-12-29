@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from e2e.donnees import DELAI_S, canal, en_tete, recevoir
+from e2e.donnees import DELAI_S, canal, en_tete, jeton_de, recevoir
 
 pytestmark = pytest.mark.cu("1.2")
 
@@ -28,16 +28,23 @@ def code_de_fermeture(socket) -> int:
         "pas du JSON",
         '{"type": "presence"}',
         '{"type": "auth"}',
-        '{"type": "auth", "id_utilisateur": "pas-un-uuid"}',
-        f'{{"type": "auth", "id_utilisateur": "{uuid4()}"}}',
+        '{"type": "auth", "jeton_acces": "pas-un-jwt"}',
+        json.dumps({"type": "auth", "jeton_acces": jeton_de(uuid4())}),  # signé avec un autre secret
     ],
-    ids=["absent", "pas_json", "autre_type", "sans_utilisateur", "uuid_invalide", "inconnu"],
+    ids=["absent", "pas_json", "autre_type", "sans_jeton", "jeton_illisible", "mauvaise_signature"],
 )
 def test_extra_fermeture_4401(base_url, projet, premier_message):
     """Sans identification valide, le canal est fermé en 4401"""
     with canal(base_url, projet.id) as socket:
         if premier_message is not None:
             socket.send(premier_message)
+        assert code_de_fermeture(socket) == 4401
+
+
+def test_extra_identifiant_seul_refuse(base_url, projet):
+    """Annoncer l'identifiant d'un participant sans son JWT ne suffit pas : le canal est fermé en 4401"""
+    with canal(base_url, projet.id) as socket:
+        socket.send(json.dumps({"type": "auth", "id_utilisateur": str(projet.responsable)}))
         assert code_de_fermeture(socket) == 4401
 
 

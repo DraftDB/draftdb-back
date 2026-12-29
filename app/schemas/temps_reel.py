@@ -10,10 +10,10 @@ from app.schemas.participants import Participant
 
 
 class Authentification(BaseModel):
-    """Premier message du client (identification provisoire ; un « jeton » le remplacera avec le CU 0.2)."""
+    """Premier message du client : le JWT d'accès, celui de l'en-tête Authorization des routes (CU 0.2)."""
 
     type: Literal["auth"]
-    id_utilisateur: str
+    jeton_acces: str
 
 
 class Roles(BaseModel):
