@@ -24,6 +24,7 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`DELETE /api/projets/{id_projet}/tables/{id_table}`](#36-delete-apiprojetsid_projettablesid_table-cu-23) | CU 2.3 | concepteur |
 | [`POST /api/projets/{id_projet}/relations`](#37-post-apiprojetsid_projetrelations-cu-24) | CU 2.4 | concepteur |
 | [`DELETE /api/projets/{id_projet}/relations/{id_relation}`](#38-delete-apiprojetsid_projetrelationsid_relation-suite-du-cu-24) | suite du CU 2.4 | concepteur |
+| [`PUT /api/projets/{id_projet}/relations/{id_relation}`](#322-put-apiprojetsid_projetrelationsid_relation-suite-du-cu-24) | suite du CU 2.4 | concepteur |
 | [`POST /api/projets/{id_projet}/versions`](#39-post-apiprojetsid_projetversions-cu-31) | CU 3.1 | responsable |
 | [`GET /api/projets/{id_projet}/versions`](#310-get-apiprojetsid_projetversions-cu-32) | CU 3.2 | participant |
 | [`GET /api/projets/{id_projet}/versions/{id_version}`](#311-get-apiprojetsid_projetversionsid_version-cu-32) | CU 3.2 | participant |
@@ -1219,12 +1220,13 @@ Le serveur ne garde aucune position temporaire.
 | `PATCH`, colonne | `colonne` / `modification` (aussi pour un ajout ou une suppression de colonne) | colonne | table entière | remplacer la table `apres.id`, retirer les relations d'une colonne disparue |
 | `DELETE …/tables` | `table` / `suppression` | table | `null` | retirer la table **et ses relations** |
 | `POST …/relations` | `relation` / `ajout` | relation | la relation | ajouter |
+| `PUT …/relations` | `relation` / `modification` | relation | la relation | remplacer la relation `apres.id` (ses deux côtés ont pu être échangés, § 3.22) |
 | `DELETE …/relations` | `relation` / `suppression` | relation | `null` | retirer |
 | `POST …/import` | `projet` / `import` | `null` | `{"tables", "colonnes", "index", "relations"}` (nombres) | `recharger: true` : refaire le `GET` |
 | `PATCH …/disposition` | `projet` / `modification` | `null` | `{"disposition": [...]}`, comme `tables` au § 3.17 | déplacer, redimensionner, recolorer |
 
-Une requête refusée (401 à 422) n'envoie rien. Les zones, les notes, le commentaire d'une table, les
-index d'une table existante et la modification d'une relation n'ont pas encore de route : ils ne sont pas diffusés.
+Une requête refusée (401 à 422) n'envoie rien. Les zones, les notes, le commentaire d'une table et les
+index d'une table existante n'ont pas encore de route : ils ne sont pas diffusés.
 
 **Règles à suivre par le client**
 
@@ -1473,7 +1475,7 @@ Aucune n'a de corps. Toutes répondent **le nouvel état complet**, celui de `au
 | 409 | `DEMANDE_TRAITEE` | demande déjà acceptée, refusée ou annulée |
 | 409 | `MAIN_LIBRE` | rendre ou retirer la main alors que personne ne l'a (double clic, main déjà libérée) |
 
-**Écritures refusées aux autres.** Ajout, modification et suppression de table, ajout et suppression de relation,
+**Écritures refusées aux autres.** Ajout, modification et suppression de table, ajout, modification et suppression de relation,
 disposition et import répondent, avant la validation du corps (sauf l'import, validé d'abord) :
 
 ```json
@@ -1493,6 +1495,59 @@ sans ouvrir le canal, compte comme absent.
 
 ---
 
+### 3.22 `PUT /api/projets/{id_projet}/relations/{id_relation}` (suite du CU 2.4)
+
+Change le **nom** ou les **cardinalités** d'une relation (DRAFTDB-84). Le dossier ne décrit pas ce cas : les choix
+ci-dessous sont **à valider** (voir le [§ 5](#5-écarts-et-choix-par-rapport-au-dossier)).
+
+**Droits** : **concepteur** du projet.
+
+**Entrée** : `id_projet` et `id_relation` (chemin), `Authorization` (en-tête), et le corps : la relation **entière** après le
+changement, au même format que l'ajout ([§ 3.7](#37-post-apiprojetsid_projetrelations-cu-24)), tous les champs obligatoires.
+
+```json
+{
+  "id": "rel_cmd_client_01", "name": "fk_commande_client",
+  "sourceTableId": "tbl_cmd_001", "sourceFieldId": "col_cmd_client",
+  "targetTableId": "tbl_client_001", "targetFieldId": "col_client_id",
+  "sourceCardinality": "many", "targetCardinality": "many"
+}
+```
+
+**Réponse 200** : `{relation, numero_sequence, avertissements}`, comme l'ajout. Les avertissements ne bloquent pas :
+
+| Code | Cas |
+|---|---|
+| `CLE_ETRANGERE_RETIREE` | la relation devient `many → many` : elle ne crée plus de clé étrangère |
+| `CLE_ETRANGERE_AJOUTEE` | la relation quitte `many → many` : elle crée de nouveau une clé étrangère |
+| ceux de l'ajout | `TYPE_INCOMPATIBLE`, `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE`, `RELATION_REFLEXIVE` |
+
+**Écrit en base** (une seule transaction) : la ligne `relation`, `projet.numero_sequence` incrémenté, une opération
+`modification` (cible `relation`, `donnees_avant` et `donnees_apres` au format ChartDB).
+
+**Erreurs** (dans cet ordre : 401, 404 projet, 403, 409, 422 de forme, 404 relation, 422)
+
+| Code | Cas |
+|---|---|
+| 401, 404, 403 | comme l'ajout |
+| 409 | `MAIN_DETENUE` : un autre a la main (RG-29, § 3.21) |
+| 422 | **Corps invalide** (`detail` en liste) |
+| 404 | `"Relation introuvable dans ce projet."` : mêmes cas que la suppression (§ 3.8) |
+| 422 | **Identifiant** du corps différent de celui du chemin (P3) |
+| 422 | **Table ou colonne différente**, ou clé étrangère passée de l'autre côté : supprimer la relation, puis en créer une autre |
+| 422 | **Cible ni clé primaire ni unique** (RG-13), seulement si les cardinalités changent et donnent une clé étrangère |
+| 422 | **Nom déjà utilisé** par une autre relation du projet, sans tenir compte de la casse (RG-10) |
+| 422 | Valeur refusée par la base (caractère NUL) |
+
+**Comportement**
+
+- **Relation importée.** L'import de l'éditeur enregistre une relation depuis la colonne référencée (`one → many`), sans
+  contrôle de la cible. Pour la comparer, le serveur la lit dans son propre sens (clé étrangère en source) : la renommer
+  n'est donc pas un changement de tables. Elle est ensuite enregistrée dans ce sens. Un corps `one → many` est lu de la même façon.
+- Une relation importée dont la cible n'est pas unique peut toujours être renommée, ou passer en `many → many`.
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -1508,6 +1563,7 @@ sans ouvrir le canal, compte comme absent.
 | `DELETE …/tables/{id_table}` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (paramètres) → 404 (table) → 409 → écriture |
 | `POST …/relations` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (corps) → 422 (éléments trouvés et actifs, identifiant libre, source ≠ cible, cible unique, nom libre) → avertissements → écriture |
 | `DELETE …/relations/{id_relation}` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (paramètre) → 404 (relation) → écriture |
+| `PUT …/relations/{id_relation}` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (corps) → 404 (relation) → 422 (identifiant, tables et colonnes inchangés, cible unique, nom libre) → avertissements → écriture |
 | `POST …/versions` | 401 → 404 → 403 (participant) → 403 (responsable) → 422 (corps) → 422 (nom pris) → écriture |
 | `GET …/versions` | 401 → 404 → 403 → lecture |
 | `GET …/versions/{id_version}` | 401 → 404 (projet) → 403 → 404 (version) → lecture et événement `CONSULTATION` |
@@ -1557,7 +1613,7 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Identifiant de relation (P3) | La fiche dit « déjà utilisé dans le projet » ; la clé primaire de `relation` est globale, le refus l'est donc aussi. Pas de restauration |
 | Nom d'une relation (RG-10) | Unique par projet sans tenir compte de la casse ; une relation masquée par la suppression de sa table réserve son nom |
 | Cible d'une relation | `unique` de la colonne ou clé primaire simple ; une clé primaire composite et un index unique mono-colonne ne comptent pas |
-| Modification d'une relation | Pas de contrat écrit : non réalisée |
+| Modification d'une relation | Le dossier ne la décrit pas. Choix à valider (§ 3.22) : `PUT` de la relation entière ; seuls le nom et les cardinalités changent ; RG-13 n'est contrôlée que si les cardinalités changent et donnent une clé étrangère ; une relation importée en `one → many` est remise dans le sens du serveur (la règle « le serveur n'inverse rien » du § 4.7.4 reste entière à la création) |
 | Suppression d'une relation | Le dossier ne la décrit pas (seul le § 3 cite l'action `suppression` d'une opération et l'appel `deleteRelationship` de ChartDB). Choix à valider : un seul appel sans confirmation ; la ligne `relation` est **retirée** (la table `relation` n'a pas de date de suppression et P4 ne vise que les tables et les colonnes), l'état avant reste dans l'opération ; nom et identifiant redeviennent libres (annuler = renvoyer la relation par `POST`) ; 404 pour une relation masquée par la suppression de sa table |
 | Relations et index à la suppression d'une table | Non traités, ils disparaissent du schéma avec leur table (dossier, § 4.5.11) |
 | Forme du PATCH (CU 2.2) | Un changement par requête, nature dans `nature`, propriétés d'une colonne dans `champs`, clé primaire dans `ids_colonnes` : **format du front** (`table-changes.ts`), aligné sur lui ; l'alternative (envoyer la table entière et calculer la différence) n'est pas retenue |
@@ -1596,6 +1652,7 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **Annuler une suppression** : renvoyer la table supprimée telle quelle par `POST …/tables` ; la réponse a `restauree: true`.
 - **Proposer les types** de la liste admise pour le dialecte du projet (l'éditeur ChartDB le fait déjà) : un autre type donne un 422.
 - **Gérer le 409** des deux routes de confirmation : afficher, demander, renvoyer avec le paramètre de confirmation.
+- **Modifier une relation** : `PUT …/relations/{id_relation}` avec la relation entière, dans le sens du serveur. Afficher `relation` telle que reçue. Pour relier d'autres colonnes, supprimer puis créer.
 - **Supprimer une relation** : `DELETE …/relations/{id_relation}`, sans corps ni confirmation. Un 404 avec `detail` = `"Relation introuvable dans ce projet."` veut dire qu'elle n'existe déjà plus côté serveur : la retirer de l'éditeur sans message. Pour annuler, renvoyer la même relation par `POST …/relations`.
 - **Relier deux tables** : envoyer la relation **dans le sens du serveur** (source = colonne qui porte la clé étrangère, cible = colonne référencée) ; retourner côté éditeur si besoin. Transmettre `name` (obligatoire, défaut ChartDB `<table>_<colonne>_fk`). Afficher `avertissements` et le motif d'un 422 (`detail`). La relation n'apparaît qu'après le 201.
 - **Un 422 de validation** a un `detail` en **liste** (champ par champ) ; un 422 métier a un `detail` en **texte**.

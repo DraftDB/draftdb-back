@@ -221,6 +221,7 @@ ECRITURES = [
     ("PATCH", "/disposition", {"tables": [{"id": i("t_client"), "x": 5, "y": 5}]}),
     ("DELETE", f"/relations/{i('r_cmd_client')}", None),
     ("POST", "/relations", {}),
+    ("PUT", f"/relations/{i('r_cmd_client')}", {}),
     ("POST", "/import", corps_import(confirme_remplacement=True)),
 ]
 

@@ -59,6 +59,7 @@ Les cas d'utilisation suivants sont réalisés côté serveur.
 | CU 2.2 Modifier une table et ses colonnes | `PATCH /api/projets/{id_projet}/tables/{id_table}` | concepteur du projet |
 | CU 2.3 Supprimer une table | `DELETE /api/projets/{id_projet}/tables/{id_table}` | concepteur du projet |
 | CU 2.4 Relier deux tables par une clé étrangère (création) | `POST /api/projets/{id_projet}/relations` | concepteur du projet |
+| Suite du CU 2.4 : modifier une relation (nom, cardinalités) | `PUT /api/projets/{id_projet}/relations/{id_relation}` | concepteur du projet |
 | Suite du CU 2.4 : supprimer une relation | `DELETE /api/projets/{id_projet}/relations/{id_relation}` | concepteur du projet |
 | CU 3.1 Créer une version nommée | `POST /api/projets/{id_projet}/versions` | responsable du projet |
 | CU 3.2 Lister les versions, consulter une version antérieure | `GET /api/projets/{id_projet}/versions` et `…/versions/{id_version}` | participant du projet |

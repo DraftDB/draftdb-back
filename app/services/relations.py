@@ -1,5 +1,5 @@
-"""Ajout (CU 2.4, DRAFTDB-17) et suppression (suite du CU 2.4) d'une relation, c'est-à-dire d'une clé étrangère entre
-deux colonnes.
+"""Ajout (CU 2.4, DRAFTDB-17), modification (DRAFTDB-84) et suppression (suite du CU 2.4) d'une relation, c'est-à-dire
+d'une clé étrangère entre deux colonnes.
 
 Les lectures et écritures passent par les dépôts (app/repositories) : ce module ne contient aucune requête.
 """
@@ -10,12 +10,21 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from app.repositories import ContrainteViolee, Depots, ErreurBase, ValeurRefusee
-from app.schemas.avertissements import avertissements_relation
+from app.schemas.avertissements import Avertissement, avertissements_relation
 from app.schemas.chartdb import Diagramme
 from app.schemas.projets import ProjetOuvertComplet
-from app.schemas.relations import RelationAjout, RelationAjoutee, RelationSupprimee
+from app.schemas.relations import (
+    RelationAjout,
+    RelationAjoutee,
+    RelationModification,
+    RelationModifiee,
+    RelationSupprimee,
+)
 from app.services.ecritures import refuser_ecriture
 from app.services.importer import construire_lignes
+
+# Motif métier explicite : le front le distingue du 404 par défaut de FastAPI (« Not Found », route absente).
+RELATION_INTROUVABLE = "Relation introuvable dans ce projet."
 
 
 def _refuser(detail: str) -> NoReturn:
@@ -59,6 +68,23 @@ async def _charger_colonnes(
     return colonnes[relation.source_field_id], colonnes[relation.target_field_id]
 
 
+def _verifier_cible(cible: dict[str, Any]) -> None:
+    """RG-13 : la colonne référencée est unique, ou clé primaire simple."""
+    if not (cible["est_unique"] or (cible["cle_primaire"] and cible["nb_cles"] == 1)):
+        if cible["cle_primaire"]:
+            _refuser(
+                f"La colonne cible {cible['nom']!r} fait partie d'une clé primaire composite : "
+                "elle n'est pas unique à elle seule (RG-13, cible non unique).",
+            )
+        _refuser(f"La colonne cible {cible['nom']!r} n'est ni clé primaire ni unique (RG-13).")
+
+
+async def _verifier_nom(depots: Depots, id_projet: UUID, relation: RelationAjout) -> None:
+    """RG-10 : aucune autre relation du projet ne porte ce nom, sans tenir compte de la casse."""
+    if await depots.relations.nom_pris(id_projet, relation.name, sauf=relation.id):
+        _refuser(f"Une relation du projet porte déjà le nom {relation.name!r} (sans tenir compte de la casse, RG-10).")
+
+
 async def _verifier_regles(depots: Depots, id_projet: UUID, relation: RelationAjout, cible: dict[str, Any]) -> None:
     """Contrôles de la fiche CU 2.4, dans son ordre ; chaque refus est un 422 avec son message.
 
@@ -77,16 +103,27 @@ async def _verifier_regles(depots: Depots, id_projet: UUID, relation: RelationAj
     if relation.source_field_id == relation.target_field_id:
         _refuser(f"La relation {relation.name!r} relie une colonne à elle-même (RG-13).")
 
-    if not (cible["est_unique"] or (cible["cle_primaire"] and cible["nb_cles"] == 1)):
-        if cible["cle_primaire"]:
-            _refuser(
-                f"La colonne cible {cible['nom']!r} fait partie d'une clé primaire composite : "
-                "elle n'est pas unique à elle seule (RG-13, cible non unique).",
-            )
-        _refuser(f"La colonne cible {cible['nom']!r} n'est ni clé primaire ni unique (RG-13).")
+    _verifier_cible(cible)
+    await _verifier_nom(depots, id_projet, relation)
 
-    if await depots.relations.nom_pris(id_projet, relation.name):
-        _refuser(f"Une relation du projet porte déjà le nom {relation.name!r} (sans tenir compte de la casse, RG-10).")
+
+async def _avertir(
+    depots: Depots,
+    relation: RelationAjout,
+    source: dict[str, Any],
+    cible: dict[str, Any],
+) -> list[Avertissement]:
+    """EX-05 : avertissements non bloquants d'après les types relus en base et les autres relations."""
+    # même couple de colonnes, même sens (colonnes actives : elles viennent d'être relues)
+    en_double = await depots.relations.en_double(relation.source_field_id, relation.target_field_id, sauf=relation.id)
+    return avertissements_relation(
+        relation,
+        source["type_donnee"],
+        cible["type_donnee"],
+        nom_source=f"{source['nom_table']}.{source['nom']}",
+        nom_cible=f"{cible['nom_table']}.{cible['nom']}",
+        en_double=en_double,
+    )
 
 
 async def ajouter_relation(
@@ -115,16 +152,7 @@ async def ajouter_relation(
         source, cible = await _charger_colonnes(depots, id_projet, relation)
         await _verifier_regles(depots, id_projet, relation, cible)
 
-        # même couple de colonnes, même sens (colonnes actives : elles viennent d'être relues)
-        en_double = await depots.relations.en_double(relation.source_field_id, relation.target_field_id)
-        avertissements = avertissements_relation(
-            relation,
-            source["type_donnee"],
-            cible["type_donnee"],
-            nom_source=f"{source['nom_table']}.{source['nom']}",
-            nom_cible=f"{cible['nom_table']}.{cible['nom']}",
-            en_double=en_double,
-        )
+        avertissements = await _avertir(depots, relation, source, cible)
 
         # La ligne vient de construire_lignes, comme à l'import (importer.py) : mêmes valeurs enregistrées.
         await depots.relations.ajouter(
@@ -163,6 +191,128 @@ async def _relation_visible(depots: Depots, id_projet: UUID, id_relation: str) -
     }
 
 
+_EXTREMITES = ("sourceTableId", "sourceFieldId", "targetTableId", "targetFieldId")
+
+
+def sens_du_serveur(relation: dict) -> dict:
+    """La même relation, clé étrangère en source (RG-13).
+
+    « one → many » décrit la relation depuis la colonne référencée : l'import de l'éditeur l'enregistre ainsi. Les deux
+    côtés sont alors échangés ensemble (tables, colonnes, cardinalités). Les autres sont déjà dans le bon sens.
+    """
+    if (relation["sourceCardinality"], relation["targetCardinality"]) != ("one", "many"):
+        return relation
+    return {
+        **relation,
+        "sourceTableId": relation["targetTableId"],
+        "targetTableId": relation["sourceTableId"],
+        "sourceFieldId": relation["targetFieldId"],
+        "targetFieldId": relation["sourceFieldId"],
+        "sourceCardinality": "many",
+        "targetCardinality": "one",
+    }
+
+
+def a_une_cle_etrangere(relation: dict) -> bool:
+    """« many → many » n'a pas de clé étrangère (il faudrait une table d'association)."""
+    return (relation["sourceCardinality"], relation["targetCardinality"]) != ("many", "many")
+
+
+def _avertissements_cle_etrangere(avant: dict, apres: dict) -> list[Avertissement]:
+    """Prévient quand le changement de cardinalités fait disparaître ou revenir la clé étrangère du script SQL."""
+    if a_une_cle_etrangere(avant) == a_une_cle_etrangere(apres):
+        return []
+    if a_une_cle_etrangere(apres):
+        code, message = "CLE_ETRANGERE_AJOUTEE", f"La relation {apres['name']!r} crée maintenant une clé étrangère."
+    else:
+        code = "CLE_ETRANGERE_RETIREE"
+        message = f"La relation {apres['name']!r}, plusieurs à plusieurs, ne crée plus de clé étrangère."
+    return [Avertissement(code=code, id_element=apres["id"], message=message)]
+
+
+def _apres_modification(avant: dict, demande: RelationModification) -> tuple[dict, bool]:
+    """Relation à enregistrer, et si le contrôle de la cible (RG-13) s'impose.
+
+    Refuse (422) un autre identifiant, une autre table ou colonne, ou une clé étrangère passée de l'autre côté.
+    La cible n'est contrôlée que si les cardinalités changent et donnent une clé étrangère : une relation importée,
+    dont la cible n'a pas été contrôlée, peut ainsi toujours être renommée.
+    """
+    if demande.id != avant["id"]:
+        _refuser(f"L'identifiant de la relation ne peut pas changer : {demande.id!r} au lieu de {avant['id']!r} (P3).")
+    reference = sens_du_serveur(avant)
+    apres = sens_du_serveur(demande.model_dump(by_alias=True, mode="json"))
+    if any(reference[champ] != apres[champ] for champ in _EXTREMITES):
+        _refuser(
+            "Les tables et les colonnes d'une relation ne peuvent pas changer, ni la clé étrangère passer de l'autre "
+            "côté : supprimer la relation, puis en créer une autre.",
+        )
+    cardinalites_changees = any(reference[c] != apres[c] for c in ("sourceCardinality", "targetCardinality"))
+    return apres, cardinalites_changees and a_une_cle_etrangere(apres)
+
+
+async def _controler_modification(
+    depots: Depots,
+    id_projet: UUID,
+    relation: RelationModification,
+    *,
+    controler_cible: bool,
+) -> list[Avertissement]:
+    """Contrôles qui lisent la base (RG-13, RG-10) ; renvoie les avertissements communs avec l'ajout."""
+    source, cible = await _charger_colonnes(depots, id_projet, relation)
+    if controler_cible:
+        _verifier_cible(cible)
+    await _verifier_nom(depots, id_projet, relation)
+    return await _avertir(depots, relation, source, cible)
+
+
+async def modifier_relation(
+    depots: Depots,
+    projet: ProjetOuvertComplet,
+    id_utilisateur: UUID,
+    id_relation: str,
+    demande: RelationModification,
+) -> RelationModifiee:
+    """Change le nom et les cardinalités d'une relation et inscrit l'opération de modification (cible « relation »).
+
+    `projet` est la ligne du projet, chargée avec verrou et dont le rôle de concepteur de l'utilisateur a déjà été
+    contrôlé (routers/relations.py, dépendance projet_modifiable). Cette fonction n'appelle pas commit().
+
+    Choix à valider (le dossier ne décrit pas ce cas) : les colonnes reliées ne changent pas. En relier d'autres, c'est
+    une autre relation : supprimer puis créer.
+    """
+    id_projet = projet.id_projet
+
+    avant = await _relation_visible(depots, id_projet, id_relation)
+    if avant is None:
+        raise HTTPException(status_code=404, detail=RELATION_INTROUVABLE)
+    apres, controler_cible = _apres_modification(avant, demande)
+
+    relation = RelationModification.model_validate(apres)
+    ligne = construire_lignes(Diagramme.model_construct(tables=[], relationships=[relation]), id_projet).relations[0]
+    numero_sequence = projet.numero_sequence + 1  # le projet est verrouillé : personne d'autre ne le prend (RG-16)
+    operation = {
+        "cible": "relation",
+        "action": "modification",
+        "id_entite": id_relation,
+        "avant": avant,
+        "apres": apres,
+    }
+
+    try:
+        # Les contrôles lisent la base : une valeur qu'elle refuse (NUL) les fait échouer comme une écriture.
+        avertissements = await _controler_modification(depots, id_projet, relation, controler_cible=controler_cible)
+        await depots.relations.modifier(ligne)  # part tout de suite
+        await depots.historique.inscrire_operation(id_projet, id_utilisateur, numero_sequence, operation)
+    except (ContrainteViolee, ValeurRefusee) as erreur:
+        await refuser_ecriture(depots, erreur, "Relation refusée")
+
+    return RelationModifiee(
+        relation=apres,
+        numero_sequence=numero_sequence,
+        avertissements=_avertissements_cle_etrangere(avant, apres) + avertissements,
+    )
+
+
 async def supprimer_relation(
     depots: Depots,
     projet: ProjetOuvertComplet,
@@ -186,8 +336,7 @@ async def supprimer_relation(
 
     avant = await _relation_visible(depots, id_projet, id_relation)
     if avant is None:
-        # Motif métier explicite : le front le distingue du 404 par défaut de FastAPI (« Not Found », route absente).
-        raise HTTPException(status_code=404, detail="Relation introuvable dans ce projet.")
+        raise HTTPException(status_code=404, detail=RELATION_INTROUVABLE)
 
     numero_sequence = projet.numero_sequence + 1  # le projet est verrouillé : personne d'autre ne le prend (RG-16)
 

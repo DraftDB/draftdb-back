@@ -49,7 +49,7 @@ app/
                          DELETE /api/projets/{id_projet}/tables/{id_table}
                          + les dépendances projet_concepteur et projet_modifiable (personne d'autre n'a la main)
     relations.py         POST /api/projets/{id_projet}/relations (réutilise projet_modifiable de tables.py)
-                         DELETE /api/projets/{id_projet}/relations/{id_relation}
+                         PUT et DELETE /api/projets/{id_projet}/relations/{id_relation}
     versions.py          POST et GET /api/projets/{id_projet}/versions, GET …/versions/{id_version}
                          + les dépendances projet_versionnable (responsable) et projet_consultable (participant)
     participants.py      POST, GET, PATCH et DELETE /api/projets/{id_projet}/participants, PUT …/responsable
@@ -70,7 +70,7 @@ app/
     tables.py            ajouter_table (ajout ou restauration), supprimer_table, liens_de_la_table (liens d'une
                          table, ou d'une de ses colonnes : 409 de CU 2.2 et 2.3) (+ vérifications privées)
     modification_table.py  modifier_table (CU 2.2) : six changements, un par requête, état avant et après
-    relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles), supprimer_relation (+ _relation_visible)
+    relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles), modifier_relation (+ sens_du_serveur), supprimer_relation (+ _relation_visible)
     versions.py          creer_version (CU 3.1), lister_versions et consulter_version (CU 3.2)
     participants.py      inviter_participant, lister_participants (CU 1.2), modifier_roles et transmettre_responsable
                          (CU 1.3), retirer_participant (CU 1.4)
@@ -93,7 +93,7 @@ app/
     schema.py            SchemaRepository : tables et index (lecture du schéma, contrôles, ajout, restauration,
                          suppression logique), et LignesSchema
     colonnes.py          ColonneRepository : colonnes d'une table (CU 2.2)
-    relations.py         RelationRepository : relations visibles (RG-15), contrôles de RG-13, ajout, suppression
+    relations.py         RelationRepository : relations visibles (RG-15), contrôles de RG-13, ajout, modification, suppression
     versions.py          VersionRepository : versions du schéma
     imports.py           ImportRepository : imports de dump (RG-24)
 
@@ -111,7 +111,7 @@ app/
     imports.py           ImportRequest, ImportResponse
     tables.py            TableAjout, TableAjoutee, TableSupprimee
     modification_table.py  ModificationTable (union discriminée sur `nature`), TableModifiee
-    relations.py         RelationAjout, RelationAjoutee, RelationSupprimee
+    relations.py         RelationAjout, RelationAjoutee, RelationModification, RelationModifiee, RelationSupprimee
     versions.py          VersionCreation, VersionCreee, VersionResume, VersionConsultee
     participants.py      Invitation, Participant, ListeParticipants, ModificationRoles, ParticipantModifie,
                          ParticipantRetrait, Transmission, TransmissionFaite
@@ -355,7 +355,7 @@ déclenche une vérification factice, pour que le temps de réponse n'apprenne p
 | `charger_projet` | (404 si le projet n'existe pas) | toutes les routes sur un projet |
 | `exiger_participant` | l'utilisateur ne participe pas au projet (le responsable est toujours accepté) | ouverture, import, versions, liste des participants |
 | `exiger_responsable` | l'utilisateur n'est pas le responsable du projet | import, création d'une version, invitation, changement de rôles, transmission, retrait |
-| `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) ; un non-participant est refusé de la même façon | ajout, modification et suppression de table, ajout et suppression de relation |
+| `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) ; un non-participant est refusé de la même façon | ajout, modification et suppression de table et de relation |
 
 Le responsable n'est concepteur que s'il a ce rôle : il le reçoit à la création du projet (CU 1.1) et peut l'ajuster (CU 1.3).
 
@@ -635,7 +635,7 @@ Corps d'erreur : `{"detail": …}`.
 | Nom d'un auteur retiré (RG-07) | Les contributions restent, mais aucune route ne donne le login d'une personne retirée. |
 | Prise de main | Les 30 s partent quand le serveur voit la connexion se fermer : après une coupure réseau brutale, il ne la voit qu'à l'échec du ping d'uvicorn (20 s d'intervalle, 20 s d'attente). |
 | Contrôles de cohérence complets | Non réalisés (CU 2.5). Existent : avertissement « table sans clé primaire », avertissements de nommage et de type, et à l'ajout d'une relation `TYPE_INCOMPATIBLE`, `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE`, `RELATION_REFLEXIVE` (EX-05). |
-| Modification d'une relation | Non réalisée : le contrat de `PATCH` sur `…/relations/{id_relation}` n'est pas écrit. |
+| Modification d'une relation | `PUT …/relations/{id_relation}` change le nom et les cardinalités, pas les colonnes reliées. Choix à valider, le dossier ne décrit pas ce cas. |
 | Suppression d'une relation | `DELETE …/relations/{id_relation}` retire la ligne `relation` (pas de date de suppression sur cette table) ; l'état avant reste dans l'opération. Choix à valider, le dossier ne décrit pas ce cas. |
 | Compatibilité de types (RG-13) | Le dossier ne la définit pas : familles de types dans `schemas/regles.py` (`FAMILLES_TYPES`), seul endroit à modifier. |
 | Cible d'une relation | Colonne `unique` ou clé primaire simple ; une clé primaire composite ou un index unique mono-colonne ne comptent pas. |
@@ -651,7 +651,7 @@ Corps d'erreur : `{"detail": …}`.
 
 ## Tests
 
-808 tests (au 29/12/2026), en deux familles :
+879 tests (au 30/12/2026), en deux familles :
 
 - **Sans base** : validation des objets ChartDB (`tests/test_import_diagramme.py`, `tests/test_table_ajout.py`),
   traduction en lignes de tables, route de santé avec une session factice.
