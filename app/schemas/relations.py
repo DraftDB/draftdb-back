@@ -1,5 +1,5 @@
-"""Relations (CU 2.4) : requête et réponse de POST /api/projets/{id_projet}/relations (ajout, DRAFTDB-17), réponse de
-DELETE /api/projets/{id_projet}/relations/{id_relation} (suppression)."""
+"""Relations (CU 2.4) : requête et réponse de POST /api/projets/{id_projet}/relations (ajout, DRAFTDB-17), de PUT
+(modification, DRAFTDB-84) et réponse de DELETE /api/projets/{id_projet}/relations/{id_relation} (suppression)."""
 
 from pydantic import BaseModel
 
@@ -22,6 +22,14 @@ class RelationAjoutee(BaseModel):
     relation: dict  # objet DBRelationship de ChartDB tel qu'il est enregistré (P1)
     numero_sequence: int
     avertissements: list[Avertissement]  # toujours présent, liste vide si rien à signaler (EX-05)
+
+
+class RelationModification(RelationAjout):
+    """La relation entière après le changement : seuls le nom et les cardinalités peuvent différer (DRAFTDB-84)."""
+
+
+class RelationModifiee(RelationAjoutee):
+    """Réponse de PUT /api/projets/{id_projet}/relations/{id_relation} : même forme que l'ajout."""
 
 
 class RelationSupprimee(BaseModel):

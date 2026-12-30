@@ -3,7 +3,7 @@
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import aliased
 
 from app.modeles import Colonne, ElementSchema, Relation, TableSchema
@@ -116,29 +116,34 @@ class RelationRepository(Repository):
             await self._db.scalar(select(Relation.id_relation).where(Relation.id_relation == id_relation)) is not None
         )
 
-    async def nom_pris(self, id_projet: UUID, nom: str) -> bool:
+    async def nom_pris(self, id_projet: UUID, nom: str, *, sauf: str | None = None) -> bool:
         """RG-10 : une relation du projet porte-t-elle ce nom, casse ignorée ?
 
         `relation` n'a pas d'id_projet : on la rattache au projet par sa colonne source. Les relations masquées par la
         suppression logique de leur table comptent aussi, car elles réapparaissent si la table est restaurée (RG-09).
+        `sauf` : la relation en cours de modification, qui garde le droit de porter son propre nom.
         """
-        prise = await self._db.scalar(
+        requete = (
             select(Relation.id_relation)
             .join(Colonne, Colonne.id_element == Relation.id_colonne_source)
             .join(ElementSchema, ElementSchema.id_element == Colonne.id_element)
             .where(ElementSchema.id_projet == id_projet, func.lower(Relation.nom) == func.lower(nom))
-            .limit(1),
+            .limit(1)
         )
-        return prise is not None
+        if sauf is not None:
+            requete = requete.where(Relation.id_relation != sauf)
+        return await self._db.scalar(requete) is not None
 
-    async def en_double(self, id_colonne_source: str, id_colonne_cible: str) -> bool:
-        """Une relation relie-t-elle déjà ce couple de colonnes, dans le même sens ?"""
-        trouvee = await self._db.scalar(
+    async def en_double(self, id_colonne_source: str, id_colonne_cible: str, *, sauf: str | None = None) -> bool:
+        """Une relation (autre que `sauf`) relie-t-elle déjà ce couple de colonnes, dans le même sens ?"""
+        requete = (
             select(Relation.id_relation)
             .where(Relation.id_colonne_source == id_colonne_source, Relation.id_colonne_cible == id_colonne_cible)
-            .limit(1),
+            .limit(1)
         )
-        return trouvee is not None
+        if sauf is not None:
+            requete = requete.where(Relation.id_relation != sauf)
+        return await self._db.scalar(requete) is not None
 
     async def ajouter(self, ligne: dict[str, Any]) -> None:
         """Écrit la relation ; `ligne` vient de `services.importer.construire_lignes`. L'INSERT part tout de suite."""
@@ -199,6 +204,23 @@ class RelationRepository(Repository):
             .first()
         )
         return None if ligne is None else dict(ligne)
+
+    async def modifier(self, ligne: dict[str, Any]) -> None:
+        """Remplace la relation `ligne["id"]` ; `ligne` a la même forme que pour `ajouter`. L'UPDATE part tout de suite.
+
+        Les colonnes sont écrites aussi : une relation importée dans l'autre sens est remise dans celui du serveur.
+        """
+        await self._db.execute(
+            update(Relation)
+            .where(Relation.id_relation == ligne["id"])
+            .values(
+                nom=ligne["nom"],
+                cardinalite_source=ligne["cardinalite_source"],
+                cardinalite_cible=ligne["cardinalite_cible"],
+                id_colonne_source=ligne["id_colonne_source"],
+                id_colonne_cible=ligne["id_colonne_cible"],
+            ),
+        )
 
     async def supprimer(self, id_relation: str) -> None:
         """Retire la ligne de la relation (elle n'a pas de date de suppression). L'ordre part tout de suite."""

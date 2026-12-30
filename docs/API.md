@@ -60,6 +60,11 @@ curl -s -X POST http://127.0.0.1:8000/api/projets/<id_projet>/relations \
   -H "Authorization: Bearer $JETON" -H "Content-Type: application/json" \
   -d '{"id": "rel_exemple_01", "name": "commande_client_id_fk", "sourceTableId": "<table_fille>", "sourceFieldId": "<colonne_fk>", "targetTableId": "<table_mere>", "targetFieldId": "<colonne_pk>", "sourceCardinality": "many", "targetCardinality": "one"}'
 
+# Renommer la relation (la relation entière ; seuls le nom et les cardinalités peuvent changer)
+curl -s -X PUT http://127.0.0.1:8000/api/projets/<id_projet>/relations/rel_exemple_01 \
+  -H "Authorization: Bearer $JETON" -H "Content-Type: application/json" \
+  -d '{"id": "rel_exemple_01", "name": "fk_commande_client", "sourceTableId": "<table_fille>", "sourceFieldId": "<colonne_fk>", "targetTableId": "<table_mere>", "targetFieldId": "<colonne_pk>", "sourceCardinality": "many", "targetCardinality": "one"}'
+
 # Supprimer la relation (un seul appel, sans confirmation)
 curl -s -X DELETE http://127.0.0.1:8000/api/projets/<id_projet>/relations/rel_exemple_01 -H "Authorization: Bearer $JETON"
 
@@ -108,6 +113,7 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `PATCH /api/projets/{id_projet}/tables/{id_table}` | CU 2.2 Modifier une table et ses colonnes (un changement par requête) | concepteur | 200 `{table, numero_sequence, avertissements, avertissement}` (409 pour une colonne liée sans confirmation, à confirmer par `?confirme_suppression=true`) |
 | `DELETE /api/projets/{id_projet}/tables/{id_table}` | CU 2.3 Supprimer une table | concepteur | 200 `{id_table, numero_sequence}` (après un 409 de confirmation) |
 | `POST /api/projets/{id_projet}/relations` | CU 2.4 Relier deux tables par une clé étrangère | concepteur | 201 `{relation, numero_sequence, avertissements}` |
+| `PUT /api/projets/{id_projet}/relations/{id_relation}` | Suite du CU 2.4 : modifier le nom ou les cardinalités d'une relation | concepteur | 200 `{relation, numero_sequence, avertissements}` |
 | `DELETE /api/projets/{id_projet}/relations/{id_relation}` | Suite du CU 2.4 : supprimer une relation (un seul appel) | concepteur | 200 `{id_relation, numero_sequence}` |
 | `POST /api/projets/{id_projet}/versions` | CU 3.1 Créer une version nommée | responsable | 201 la version, sans son instantané |
 | `GET /api/projets/{id_projet}/versions` | CU 3.2 Lister les versions | participant | 200 la liste, sans instantané |
@@ -138,6 +144,7 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `PATCH /api/projets/{id}/tables/{id_table}` | 401 | 403 | 403 | **oui** | oui si concepteur |
 | `DELETE /api/projets/{id}/tables/{id_table}` | 401 | 403 | 403 | **oui** | oui si concepteur |
 | `POST /api/projets/{id}/relations` | 401 | 403 | 403 | **oui** | oui si concepteur |
+| `PUT /api/projets/{id}/relations/{id_relation}` | 401 | 403 | 403 | **oui** | oui si concepteur |
 | `DELETE /api/projets/{id}/relations/{id_relation}` | 401 | 403 | 403 | **oui** | oui si concepteur |
 | `POST /api/projets/{id}/versions` | 401 | 403 | 403 | 403 | **oui** |
 | `GET /api/projets/{id}/versions` et `…/versions/{id_version}` | 401 | 403 | oui | oui | oui |
@@ -169,7 +176,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 
 | Exigence | Résumé | Prio. | Cas d'utilisation | État | Ce qui existe |
 |---|---|---|---|---|---|
-| EX-01 | Travail simultané sans perte, même après coupure | Must | CU 2.1 à 2.4 | 🟡 | Ajout, modification et suppression de table, ajout et suppression de relation côté serveur, numérotés sous verrou ; diffusion aux autres participants faite ; reprise après coupure côté front |
+| EX-01 | Travail simultané sans perte, même après coupure | Must | CU 2.1 à 2.4 | 🟡 | Ajout, modification et suppression de table et de relation côté serveur, numérotés sous verrou ; diffusion aux autres participants faite ; reprise après coupure côté front |
 | EX-03 | Script de migration exécutable sans retouche | Must | CU 3.6 | ⬜ | |
 | EX-04 | Voir avant migration ce qui sera supprimé ou perdu | Must | CU 3.6 | ⬜ | |
 | EX-06 | Modifications visibles chez les autres sans attente | Must | CU 2.1, 2.2 | 🟡 | Modifications du schéma et des positions diffusées par le canal ; reprise après coupure côté front |
@@ -178,7 +185,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 | EX-14 | Démarrer un projet depuis le dump d'une base existante | Must | CU 1.5 | ✅ | `POST …/import` |
 | EX-15 | Migration produite uniquement depuis une version approuvée | Must | CU 3.4 à 3.6 | ⬜ | |
 | EX-02 | Voir qui travaille et sur quelle partie | Should | CU 2.1, 2.2 | 🟡 | Connectés, élément sélectionné et curseurs relayés par le canal ; affichage côté front |
-| EX-05 | Être prévenu quand une modification pose problème | Should | CU 2.1 à 2.5 | 🟡 | Avertissements « table sans clé primaire » (ajout et modification), « relation incompatible » (modification), types incompatibles ou différents, relation en double et relation réflexive (ajout d'une relation), mots réservés et noms à protéger (ajout et import), types inconnus (import) ; vérification complète à faire |
+| EX-05 | Être prévenu quand une modification pose problème | Should | CU 2.1 à 2.5 | 🟡 | Avertissements « table sans clé primaire » (ajout et modification), « relation incompatible » (modification), types incompatibles ou différents, relation en double et relation réflexive (ajout et modification d'une relation), clé étrangère ajoutée ou retirée (modification d'une relation), mots réservés et noms à protéger (ajout et import), types inconnus (import) ; vérification complète à faire |
 | EX-07 | Retrouver l'état du schéma à une date antérieure | Should | CU 1.6, 3.1 à 3.3 | 🟡 | Ouverture du dernier état ; création, liste et consultation des versions nommées (CU 3.1, 3.2) ; comparaison à faire (CU 3.3) |
 | EX-10 | Commenter une table ou une colonne | Should | CU 2.8, 2.9 | ⬜ | |
 | EX-16 | Prendre la main | Should | CU 2.6, 2.7 | 🟡 | Côté serveur : demander, accepter, refuser, rendre, retirer ; écritures des autres refusées ; affichage à faire côté front |
@@ -197,7 +204,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 |---|---|---|
 | **P0** Accéder à l'application | 0.1 Créer un compte · 0.2 S'authentifier · 0.3 Modifier son mot de passe | ⬜ |
 | **P1** Mettre en place un projet | **1.1 Créer un projet** ✅ · **1.2 Inviter un participant** ✅ · **1.3 Modifier les rôles** ✅ · **1.4 Retirer un participant** ✅ · **1.5 Importer le dump** ✅ · **1.6 Ouvrir un projet** ✅ | 6 sur 6 |
-| **P2** Concevoir le schéma en atelier | **2.1 Ajouter une table** ✅ · **2.2 Modifier une table et ses colonnes** ✅ · **2.3 Supprimer une table** ✅ · **2.4 Relier deux tables** ✅ (création et suppression ; modification d'une relation à faire) · 2.5 Vérifier la cohérence ⬜ · **2.6 Demander la main** ✅ · **2.7 Rendre la main** ✅ (côté serveur) · 2.8 à 2.11 Discussions ⬜ | 6 sur 11 |
+| **P2** Concevoir le schéma en atelier | **2.1 Ajouter une table** ✅ · **2.2 Modifier une table et ses colonnes** ✅ · **2.3 Supprimer une table** ✅ · **2.4 Relier deux tables** ✅ (création, modification et suppression) · 2.5 Vérifier la cohérence ⬜ · **2.6 Demander la main** ✅ · **2.7 Rendre la main** ✅ (côté serveur) · 2.8 à 2.11 Discussions ⬜ | 6 sur 11 |
 | **P3** Valider et livrer une évolution | **3.1 Créer une version nommée** ✅ · **3.2 Consulter une version antérieure** ✅ · 3.3 Comparer ⬜ · 3.4 Soumettre ⬜ · 3.5 Approuver ou refuser ⬜ · 3.6 Générer le script de migration ⬜ · 3.7 Exporter en SQL ⬜ | 2 sur 7 |
 
 ---
@@ -208,7 +215,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 tourner en **une seule instance**. Le canal est décrit dans [`CONTRAT_API.md`](CONTRAT_API.md), § 3.16.
 
 - Fait : connexion au canal, liste des connectés, arrivées et départs, annonce d'une invitation, diffusion des
-  modifications du schéma (ajout, modification et suppression de table, ajout et suppression de relation, import, position et couleur des tables).
+  modifications du schéma (ajout, modification et suppression de table et de relation, import, position et couleur des tables).
   Mesuré sur 100 tables de 10 colonnes avec 10 clients, en local : 123 ms au 95e centile (objectif : 500 ms).
 - Fait aussi : sélection, déplacements pendant le glisser et curseurs, relayés sans être enregistrés.
 - Fait aussi : changement de rôles et transmission annoncés (`roles_modifies`, `responsable_transmis`, `main_liberee`),
@@ -220,6 +227,6 @@ tourner en **une seule instance**. Le canal est décrit dans [`CONTRAT_API.md`](
 
 ## 6. Ce qui reste à faire côté API
 
-Dans l'ordre où le dossier les place : modification d'une relation (suite du CU 2.4, `PATCH` sur `…/relations/{id_relation}` : contrat à écrire ; la suppression, `DELETE`, est faite), vérification de cohérence (CU 2.5),
+Dans l'ordre où le dossier les place : vérification de cohérence (CU 2.5),
 discussions (CU 2.8 à 2.11), comparaison, soumission et approbation des versions (CU 3.3 à 3.5),
 génération des scripts de migration et export SQL (CU 3.6 et 3.7).

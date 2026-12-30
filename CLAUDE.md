@@ -149,6 +149,7 @@ uv run pytest tests/test_x.py -v           # un fichier
 - Routes : `GET /api/health`, `/api/auth/…` (inscription, connexion, rafraichir, deconnexion, mot-de-passe), `GET` et `POST /api/projets`, `GET /api/projets/{id}`, `POST /api/projets/{id}/import`,
   `POST /api/projets/{id}/tables`, `PATCH /api/projets/{id}/tables/{id_table}`, `DELETE /api/projets/{id}/tables/{id_table}`,
   `POST /api/projets/{id}/relations` (source = colonne qui porte la clé étrangère, cible = colonne référencée),
+  `PUT /api/projets/{id}/relations/{id_relation}` (nom et cardinalités seulement, DRAFTDB-84),
   `DELETE /api/projets/{id}/relations/{id_relation}` (retire la ligne, l'état avant reste dans l'opération),
   `POST /api/projets/{id}/versions` (responsable), `GET /api/projets/{id}/versions` et `GET …/versions/{id_version}` (participant),
   `POST /api/projets/{id}/participants` (responsable), `GET /api/projets/{id}/participants` (participant),

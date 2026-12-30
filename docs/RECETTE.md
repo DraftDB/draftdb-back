@@ -274,8 +274,10 @@ Cas ajoutés (réserves du cahier et § 4.7.7) :
 | `test_extra_projet_inexistant` | Projet inexistant : 404 | ordre des contrôles, cohérence avec les CU 1.5 et 1.6 |
 | `test_extra_relation_masquee_par_la_suppression_de_sa_table` | La relation disparaît du schéma courant avec sa table, sa ligne reste en base | RG-15, P4 |
 | `test_extra_relation_apres_restauration_de_la_table` | La relation réapparaît quand la table est restaurée | RG-15, § 4.4.10 |
+| `test_extra_modifier_une_relation` | Renommer puis passer en plusieurs à plusieurs : 200, avertissement `CLE_ETRANGERE_RETIREE`, une opération à chaque fois | RG-10, RG-16, choix à valider |
+| `test_extra_modifier_ne_change_pas_les_colonnes` | Relier une autre colonne par `PUT` : 422, rien n'est enregistré | choix à valider |
 
-Non couvert : la modification et la suppression d'une relation (contrat non écrit dans le dossier), la prise de main
+Non couvert : la suppression d'une relation (contrat non écrit dans le dossier), la prise de main
 (RG-29, CU 2.6), la définition exacte de la compatibilité des types (non définie, seul le traitement l'est), la
 diffusion en temps réel, et la suppression de la table cible par un autre concepteur **pendant** la création (course
 réelle sous verrou, non reproductible de façon fiable depuis l'API).

@@ -529,3 +529,41 @@ def test_extra_relation_apres_restauration_de_la_table(api, base, p1, i):
     relations = ouvrir(api, p1.id, p1.responsable)["diagramme"]["relationships"]
 
     assert i("r_cmd_cli") in {x["id"] for x in relations}
+
+
+def _modifier(api, id_projet, utilisateur, corps):
+    return api.put(f"/api/projets/{id_projet}/relations/{corps['id']}", json=corps, headers=en_tete(utilisateur))
+
+
+def test_extra_modifier_une_relation(api, base, p1, i):
+    """Renommer une relation, puis la passer en plusieurs à plusieurs
+
+    Référence : suite du CU 2.4 (DRAFTDB-84), RG-10, RG-16. Le dossier ne décrit pas ce cas : contrat à valider.
+    """
+    s = base.sequence(p1.id)
+    corps = relation(i("r_cmd_cli"), "fk_renommee", (i("p_cmd"), i("c_cmd_cli")), (i("p_cli"), i("c_cli_id")))
+
+    renommee = _modifier(api, p1.id, p1.responsable, corps)
+    plusieurs = _modifier(api, p1.id, p1.responsable, {**corps, "targetCardinality": "many"})
+
+    assert renommee.status_code == 200, renommee.text
+    assert renommee.json() == {"relation": corps, "numero_sequence": s + 1, "avertissements": []}
+    assert plusieurs.status_code == 200, plusieurs.text
+    assert _codes(plusieurs.json()) == {"CLE_ETRANGERE_RETIREE"}
+    assert base.sequence(p1.id) == s + 2
+    (relue,) = ouvrir(api, p1.id, p1.responsable)["diagramme"]["relationships"]
+    assert (relue["name"], relue["targetCardinality"]) == ("fk_renommee", "many")
+
+
+def test_extra_modifier_ne_change_pas_les_colonnes(api, base, p1, i):
+    """Une modification ne peut pas relier d'autres colonnes
+
+    Référence : suite du CU 2.4 (DRAFTDB-84). Relier d'autres colonnes, c'est supprimer puis créer.
+    """
+    s = base.sequence(p1.id)
+    corps = relation(i("r_cmd_cli"), "fk_renommee", (i("p_cmd"), i("c_cmd_cli")), (i("p_prd"), i("c_prd_id")))
+
+    r = _modifier(api, p1.id, p1.responsable, corps)
+
+    assert r.status_code == 422, r.text
+    assert base.sequence(p1.id) == s

@@ -70,18 +70,21 @@ async def test_une_diffusion_par_ecriture(client_db, monde, diffusions):
             _url(monde, f"tables/{i('t_prod')}"), json={"nature": "renommer_table", "name": "article"}, headers=h
         )
     )
+    renommee = {**_relation(), "name": "fk_renommee"}
+    reponses.append(await client_db.put(_url(monde, f"relations/{renommee['id']}"), json=renommee, headers=h))
     reponses.append(await client_db.delete(_url(monde, f"relations/{i('r_cmd_client')}"), headers=h))
     reponses.append(await client_db.post(_url(monde, "relations"), json=_relation(), headers=h))
     reponses.append(await client_db.delete(_url(monde, f"tables/{i('t_prod')}?confirme_suppression=true"), headers=h))
     assert all(r.status_code < 300 for r in reponses), [r.text for r in reponses]
 
-    assert [(p, len(ops)) for p, ops in diffusions] == [(monde["projet"], 1)] * 6
+    assert [(p, len(ops)) for p, ops in diffusions] == [(monde["projet"], 1)] * 7
     operations = [ops[0] for _, ops in diffusions]
     assert [o["numero_sequence"] for o in operations] == [r.json()["numero_sequence"] for r in reponses]
     assert [(o["cible"], o["action"], o["recharger"]) for o in operations] == [
         ("projet", "import", True),
         ("table", "ajout", False),
         ("table", "modification", False),
+        ("relation", "modification", False),
         ("relation", "suppression", False),
         ("relation", "ajout", False),
         ("table", "suppression", False),
@@ -89,7 +92,8 @@ async def test_une_diffusion_par_ecriture(client_db, monde, diffusions):
     assert {o["id_auteur"] for o in operations} == {monde["responsable"]}
     assert operations[0]["id_entite"] is None and operations[0]["apres"]["tables"] == 2
     assert operations[2]["apres"]["name"] == "article"
-    assert operations[3]["apres"] is None and operations[5]["apres"] is None
+    assert operations[3]["apres"]["name"] == "fk_renommee"
+    assert operations[4]["apres"] is None and operations[6]["apres"] is None
 
 
 @pytest.mark.integration
