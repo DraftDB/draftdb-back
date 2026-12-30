@@ -89,6 +89,127 @@ async def test_participation_et_roles(depots, monde):
     assert await depots.projets.est_concepteur(monde["etranger"], p) is True
 
 
+async def _autre_projet(depots, monde):
+    """Second projet du même responsable, où le relecteur du monde participe aussi."""
+    autre = (await depots.projets.creer(f"Autre {uuid4().hex}", None, monde["responsable"]))["id_projet"]
+    await depots.projets.ajouter_participation(monde["relecteur"], autre, est_concepteur=False, est_relecteur=True)
+    return autre
+
+
+async def _roles(depots, id_utilisateur, id_projet):
+    participation = await depots.projets.lire_participation(id_utilisateur, id_projet)
+    return participation["est_concepteur"], participation["est_relecteur"]
+
+
+@integration
+async def test_modifier_roles_d_une_seule_participation(depots, monde):
+    p, relecteur, responsable = monde["projet"], monde["relecteur"], monde["responsable"]
+    autre = await _autre_projet(depots, monde)
+    avant = await _roles(depots, responsable, p)
+
+    await depots.projets.modifier_roles(relecteur, p, est_concepteur=True, est_relecteur=False)
+
+    assert await _roles(depots, relecteur, p) == (True, False)
+    assert await _roles(depots, responsable, p) == avant  # autre personne
+    assert await _roles(depots, relecteur, autre) == (False, True)  # autre projet
+
+
+@integration
+async def test_changer_responsable(depots, monde):
+    autre = await _autre_projet(depots, monde)
+
+    await depots.projets.changer_responsable(monde["projet"], monde["relecteur"])
+
+    assert (await depots.projets.lire(monde["projet"]))["id_responsable"] == monde["relecteur"]
+    assert (await depots.projets.lire(autre))["id_responsable"] == monde["responsable"]
+
+
+@integration
+async def test_lire_participation_donne_la_date_d_invitation(depots, monde):
+    date = await depots.projets.ajouter_participation(
+        monde["etranger"],
+        monde["projet"],
+        est_concepteur=True,
+        est_relecteur=False,
+    )
+
+    participation = await depots.projets.lire_participation(monde["etranger"], monde["projet"])
+
+    assert participation["date_invitation"] == date
+
+
+# --- Prises de main ------------------------------------------------------------------------------------------------
+
+
+async def _prise(db_session, id_projet, id_demandeur, statut):
+    return (
+        await db_session.execute(
+            text("INSERT INTO prise_de_main (statut, id_projet, id_demandeur) VALUES (:s, :p, :u) RETURNING id_prise"),
+            {"s": statut, "p": id_projet, "u": id_demandeur},
+        )
+    ).scalar_one()
+
+
+async def _etat_prise(db_session, id_prise):
+    """(statut, motif de fin, date de fin renseignée) de la prise."""
+    ligne = await db_session.execute(
+        text("SELECT statut, motif_fin, date_fin IS NOT NULL FROM prise_de_main WHERE id_prise = :i"),
+        {"i": id_prise},
+    )
+    return tuple(ligne.one())
+
+
+@integration
+@pytest.mark.parametrize("motif", ["RETIREE", "RETRAIT"])
+async def test_terminer_la_main(depots, monde, db_session, motif):
+    prise = await _prise(db_session, monde["projet"], monde["responsable"], "EN_COURS")
+
+    assert await depots.prises_de_main.terminer(monde["projet"], monde["responsable"], motif) is True
+
+    assert await _etat_prise(db_session, prise) == ("TERMINEE", motif, True)
+
+
+@integration
+async def test_terminer_sans_prise_en_cours(depots, monde, db_session):
+    p, u = monde["projet"], monde["responsable"]
+    assert await depots.prises_de_main.terminer(p, u, "RETIREE") is False  # aucune prise
+
+    demande = await _prise(db_session, p, u, "DEMANDEE")
+
+    assert await depots.prises_de_main.terminer(p, u, "RETIREE") is False  # une simple demande n'est pas la main
+    assert await _etat_prise(db_session, demande) == ("DEMANDEE", None, False)
+
+
+@integration
+async def test_annuler_la_demande(depots, monde, db_session):
+    p, u = monde["projet"], monde["responsable"]
+    demande = await _prise(db_session, p, u, "DEMANDEE")
+    en_cours = await _prise(db_session, p, u, "EN_COURS")
+
+    await depots.prises_de_main.annuler_demande(p, u)
+
+    assert await _etat_prise(db_session, demande) == ("ANNULEE", None, False)
+    assert await _etat_prise(db_session, en_cours) == ("EN_COURS", None, False)
+
+
+@integration
+async def test_prise_d_une_autre_personne_ou_d_un_autre_projet_intacte(depots, monde, db_session):
+    p, u, autre_personne = monde["projet"], monde["responsable"], monde["relecteur"]
+    autre = await _autre_projet(depots, monde)
+    intactes = {  # une seule prise EN_COURS par projet (RG-28)
+        await _prise(db_session, p, autre_personne, "EN_COURS"): "EN_COURS",
+        await _prise(db_session, p, autre_personne, "DEMANDEE"): "DEMANDEE",
+        await _prise(db_session, autre, u, "EN_COURS"): "EN_COURS",
+        await _prise(db_session, autre, u, "DEMANDEE"): "DEMANDEE",
+    }
+
+    assert await depots.prises_de_main.terminer(p, u, "RETIREE") is False
+    await depots.prises_de_main.annuler_demande(p, u)
+
+    for prise, statut in intactes.items():
+        assert await _etat_prise(db_session, prise) == (statut, None, False)
+
+
 @integration
 async def test_remplacer_apres_import(depots, monde, db_session):
     await depots.projets.remplacer_apres_import(

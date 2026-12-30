@@ -2,9 +2,10 @@
 
 Contrat entre le **front** (éditeur ChartDB adapté) et le **back** (ce dépôt) : pour chaque route, ce que le front
 envoie, ce que le serveur renvoie, et dans quels cas il refuse. **Les exemples sont de vraies réponses du serveur**
-(sprint 1 au 22/11/2026 ; routes des versions au 15/12/2026).
+(sprint 1 au 22/11/2026 ; routes des versions au 15/12/2026 ; routes du CU 1.3 au 29/12/2026).
 
-Source : dossier de conception V1.2, chapitre 5.1, complété par ce qui a été réalisé. Les écarts avec le dossier sont
+Source : dossier de conception V1.2, chapitre 5.1, complété par ce qui a été réalisé ; pour le CU 1.3, les documents
+« CU 1.3 V2.1 » (§ 4.3) et « CU 1.2 à 1.4, ajouts au chapitre 05 » (§ 5.1.10 et 5.1.11). Les écarts avec le dossier sont
 listés au [§ 5](#5-écarts-et-choix-par-rapport-au-dossier). Toute modification de ce contrat se discute avec le
 développeur du front **avant** d'être codée.
 
@@ -26,6 +27,8 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`POST /api/projets/{id_projet}/versions`](#39-post-apiprojetsid_projetversions-cu-31) | CU 3.1 | responsable |
 | [`GET /api/projets/{id_projet}/versions`](#310-get-apiprojetsid_projetversions-cu-32) | CU 3.2 | participant |
 | [`GET /api/projets/{id_projet}/versions/{id_version}`](#311-get-apiprojetsid_projetversionsid_version-cu-32) | CU 3.2 | participant |
+| [`PATCH /api/projets/{id_projet}/participants/{id_utilisateur}`](#318-patch-apiprojetsid_projetparticipantsid_utilisateur-cu-13) | CU 1.3 | responsable |
+| [`PUT /api/projets/{id_projet}/responsable`](#319-put-apiprojetsid_projetresponsable-cu-13) | CU 1.3 | responsable |
 
 ---
 
@@ -61,7 +64,8 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 Quand une action destructrice demande une confirmation, la route répond **409** sans rien modifier, avec
 `{"detail": {"code": "CONFIRMATION_REQUISE", …}}`. Le front demande confirmation à l'utilisateur, puis **renvoie la même
 requête** avec le paramètre de confirmation (`confirme_remplacement` pour l'import, `confirme_suppression` pour la
-suppression d'une table ou d'une colonne, dans la requête). Le serveur impose cette confirmation : elle ne dépend pas du comportement du front.
+suppression d'une table ou d'une colonne, dans la requête ; `confirme_transmission` pour la transmission du rôle de
+responsable, dans le corps). Le serveur impose cette confirmation : elle ne dépend pas du comportement du front.
 
 ### Codes de retour
 
@@ -1109,9 +1113,21 @@ Trames texte JSON seulement ; `ws://` en développement, `wss://` derrière HTTP
 | `connexion_fermee` | `id_connexion` | les autres | un onglet part |
 | `participant_ajoute` | `participant` : les champs du 201 de la route d'invitation (§ 3.14) | toute la séance | après une invitation validée |
 | `operation_appliquee` | voir ci-dessous | toute la séance, **auteur compris** | après une modification du schéma validée |
+| `roles_modifies` | `participant` : les champs du participant (§ 3.18) | toute la séance | après un changement de rôles |
+| `responsable_transmis` | `nouveau_responsable`, `ancien_responsable` : deux participants | toute la séance | après une transmission |
+| `main_liberee` | `id_utilisateur`, `motif` (`RETIREE` ; `RETRAIT` avec le CU 1.4) | toute la séance | une prise de main en cours a été terminée par le serveur |
 
 Le client traite `connexion_ouverte` et `connexion_fermee` par `id_connexion`, sans erreur si l'entrée est déjà connue
 ou absente (une arrivée simultanée à la sienne peut figurer dans `auth_ok` **et** être annoncée).
+
+À la réception de `roles_modifies` ou `responsable_transmis`, le client met à jour les rôles de **toutes** les entrées
+de `connectes` qui portent ce `id_utilisateur`, et ses propres droits si c'est le sien. Le message donne l'état complet.
+
+```json
+{"type": "roles_modifies", "participant": {"id_utilisateur": "90acf2a3-56d4-4ee9-9b61-b30aff49c2b4", "login": "sasha_78f9",
+ "est_concepteur": false, "est_relecteur": true, "est_responsable": false, "date_invitation": "2026-12-29T17:03:13.570778Z"}}
+{"type": "main_liberee", "id_utilisateur": "90acf2a3-56d4-4ee9-9b61-b30aff49c2b4", "motif": "RETIREE"}
+```
 
 **Messages éphémères** (du client, après `auth_ok`)
 
@@ -1262,6 +1278,107 @@ n'est écrit**.
 
 ---
 
+### 3.18 `PATCH /api/projets/{id_projet}/participants/{id_utilisateur}` (CU 1.3)
+
+Remplace les rôles d'un participant par la combinaison reçue. Le changement vaut **dès la requête suivante** : les rôles
+sont relus en base à chaque requête, ils ne sont pas dans le JWT.
+
+**Droits** : responsable du projet. Il peut modifier ses propres rôles, et reste responsable.
+
+**Entrée** : `id_projet` et `id_utilisateur` (la personne visée) dans le chemin, et le corps, **complet** :
+
+| Champ | Type | Obligatoire | Règle |
+|---|---|---|---|
+| `est_concepteur` | booléen | oui | booléen strict : `"true"` et `1` sont refusés |
+| `est_relecteur` | booléen | oui | booléen strict ; au moins un des deux rôles à `true` (RG-06) |
+
+**Réponse 200**
+
+```json
+{"participant": {"id_utilisateur": "90acf2a3-56d4-4ee9-9b61-b30aff49c2b4", "login": "sasha_78f9",
+                 "est_concepteur": false, "est_relecteur": true, "est_responsable": false,
+                 "date_invitation": "2026-12-29T17:03:13.570778Z"},
+ "main_liberee": true}
+```
+
+`main_liberee` est vrai si une **prise de main en cours** a pris fin.
+
+**Écrit en base** : la ligne `participation` ; si la personne perd le rôle de concepteur, sa prise de main en cours
+passe à `TERMINEE` (`date_fin`, `motif_fin` = `RETIREE`) et sa demande en attente à `ANNULEE` ; un événement
+`CHANGEMENT_ROLES` (`id_utilisateur` = le responsable ; `details` = `id_utilisateur_concerne`, `avant`, `apres`). Tout
+est dans la même transaction. `numero_sequence` ne change pas.
+
+**Diffusé à la séance** : `roles_modifies`, puis `main_liberee` s'il y a lieu (§ 3.16).
+
+**Erreurs**, dans l'ordre des contrôles (rien n'est écrit)
+
+| Code | Cas | `detail` |
+|---|---|---|
+| 401 | Utilisateur non identifié | texte |
+| 404 | Projet introuvable | texte `"Projet introuvable."` |
+| 403 | N'est pas le responsable | texte |
+| 422 | Rôle absent ou non booléen ; `id_utilisateur` qui n'est pas un UUID | **liste** |
+| 422 | Les deux rôles à `false` (pour retirer quelqu'un : CU 1.4) | `{"code": "AUCUN_ROLE", "message": "…"}` |
+| 404 | La personne ne participe pas au projet | `{"code": "PARTICIPANT_INTROUVABLE", "message": "…"}` |
+| 422 | Valeur refusée par la base | texte |
+
+---
+
+### 3.19 `PUT /api/projets/{id_projet}/responsable` (CU 1.3)
+
+Transmet le rôle de responsable, unique (RG-04), à un autre participant, **en deux appels**.
+
+**Droits** : responsable du projet.
+
+**Entrée**
+
+| Champ | Type | Obligatoire | Règle |
+|---|---|---|---|
+| `id_utilisateur` | UUID | oui | futur responsable : déjà participant, autre que soi |
+| `confirme_transmission` | booléen | non (`false`) | booléen strict ; `true` pour confirmer, après un 409 |
+
+**Premier appel, sans confirmation : 409**, rien n'est modifié ni diffusé.
+
+```json
+{"detail": {"code": "CONFIRMATION_REQUISE",
+            "message": "Vous ne serez plus responsable du projet. Confirmez la transmission.",
+            "nouveau_responsable": {"id_utilisateur": "90acf2a3-56d4-4ee9-9b61-b30aff49c2b4", "login": "sasha_78f9"},
+            "roles_ancien_apres": {"est_concepteur": true, "est_relecteur": false}}}
+```
+
+**Second appel**, avec `"confirme_transmission": true` **dans le corps** : **200**
+
+```json
+{"id_responsable": "90acf2a3-56d4-4ee9-9b61-b30aff49c2b4",
+ "ancien_responsable": {"id_utilisateur": "5e08f260-e952-4bce-b83c-808df34342c8", "login": "camille_78f9",
+                        "est_concepteur": true, "est_relecteur": false, "est_responsable": false,
+                        "date_invitation": "2026-12-29T17:03:13.520803Z"}}
+```
+
+Le nouveau responsable **garde ses rôles**. L'ancien reste participant, reçoit le rôle de concepteur et garde celui de
+relecteur s'il l'avait.
+
+**Écrit en base** : `projet.id_responsable`, la `participation` de l'ancien et un événement `CHANGEMENT_ROLES`
+(`id_utilisateur` = l'ancien responsable ; `details` = `ancien_responsable`, `nouveau_responsable`, `avant` et `apres`,
+qui sont les rôles de l'ancien). `numero_sequence` ne change pas.
+
+**Diffusé à la séance** : `responsable_transmis` (§ 3.16).
+
+**Erreurs**, dans l'ordre des contrôles (rien n'est écrit)
+
+| Code | Cas | `detail` |
+|---|---|---|
+| 401 | Utilisateur non identifié | texte |
+| 404 | Projet introuvable | texte `"Projet introuvable."` |
+| 403 | N'est pas le responsable | texte |
+| 422 | Corps invalide | **liste** |
+| 422 | Se désigne soi-même | `{"code": "DEJA_RESPONSABLE", "message": "…"}` |
+| 422 | La personne désignée ne participe pas au projet (l'inviter d'abord, CU 1.2) | `{"code": "NON_PARTICIPANT", "message": "…"}` |
+| 409 | Sans confirmation | objet ci-dessus |
+| 422 | Valeur refusée par la base | texte |
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -1281,6 +1398,8 @@ n'est écrit**.
 | `GET …/versions` | 401 → 404 → 403 → lecture |
 | `GET …/versions/{id_version}` | 401 → 404 (projet) → 403 → 404 (version) → lecture et événement `CONSULTATION` |
 | `POST …/participants` | 401 → 404 → 403 → 422 (corps) → 422 (`AUCUN_ROLE`) → 422 (caractère NUL) → 422 (compte inconnu) → 409 → écriture |
+| `PATCH …/participants/{id_utilisateur}` | 401 → 404 (projet) → 403 → 422 (corps, identifiant) → 422 (`AUCUN_ROLE`) → 404 (participant) → écriture |
+| `PUT …/responsable` | 401 → 404 → 403 → 422 (corps) → 422 (`DEJA_RESPONSABLE`) → 422 (`NON_PARTICIPANT`) → 409 → écriture |
 | `PATCH …/disposition` | 401 → 404 → 403 → 422 (corps) → 404 (tables) → écriture |
 | `GET …/participants` | 401 → 404 → 403 → lecture |
 | WebSocket `…/temps-reel` | 4401 → 4404 → 4403 → `auth_ok` |
@@ -1331,6 +1450,10 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Droit de créer une version | Responsable du projet seulement (CU 3.1) ; tout participant peut lister et consulter (CU 3.2) |
 | Invitation (CU 1.2) | Le dossier ne donne ni cas détaillé ni contrat (seulement la matrice des droits, RG-06 et l'événement `INVITATION`) : routes, réponses et codes d'erreur sont à valider et à ajouter aux chapitres 4 et 5 |
 | Liste des participants | Non prévue par le dossier : ouverte à tout participant |
+| Personne non participante à la transmission (CU 1.3) | 422 `NON_PARTICIPANT` (document V2.1). Le dossier V1.6, § 4.6.7, donne 404 `PARTICIPANT_INTROUVABLE` : à corriger dans le dossier |
+| `main_liberee` (CU 1.3) | Diffusé seulement si une prise de main **en cours** a pris fin (§ 5.1.10) ; le § 4.3.7 le prévoit aussi pour une simple demande, annulée ici sans message |
+| `responsable_transmis` (CU 1.3) | Porte les deux participants complets ; le § 5.1.13 ne prévoit que les rôles de l'ancien |
+| Détails non fixés (CU 1.3) | Contenu de `nouveau_responsable` et `roles_ancien_apres` dans le 409, clés de `details` au journal ; un `PATCH` sans changement répond 200 et est journalisé : à valider |
 | Canal temps réel | Messages JSON propres à DraftDB, **sans Yjs**, contrairement au dossier. `connexion_ouverte` et `connexion_fermee` sont proposés en plus : à reporter dans le dossier et à confirmer avec le front |
 | Messages éphémères | Le dossier n'admet que la présence sur le canal : `deplacement` et `curseur` sont des ajouts, à reporter dans le dossier |
 | Disposition des tables | Route non prévue par le dossier. Choix **à confirmer avec le front** : un déplacement est une opération numérotée (la position est dans les instantanés de version, RG-16 et RG-17) ; réservé aux concepteurs ; route à part, pour qu'un geste sur plusieurs tables reste une seule opération |
@@ -1363,6 +1486,10 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
   état. Réservé au responsable (403 sinon) ; un nom déjà pris donne un 422 avec un `detail` en texte.
 - **Historique** : `GET …/versions` pour la liste (sans diagramme), puis `GET …/versions/{id_version}` pour afficher un
   diagramme figé, en lecture seule. Un 404 `"Version introuvable."` veut dire inexistante ou d'un autre projet.
+- **Changer les rôles** : `PATCH …/participants/{id_utilisateur}` avec **les deux** rôles. Ne pas envoyer deux rôles à
+  `false` : pour cela, il faut retirer le participant (CU 1.4).
+- **Transmettre le rôle de responsable** : `PUT …/responsable`, sur 409 afficher les conséquences, puis renvoyer avec
+  `confirme_transmission: true` **dans le corps** (et non dans la requête).
 - **Inviter** : `POST …/participants` avec le login exact et les deux rôles (booléens). Un login inconnu donne un 422 avec `detail.code` =
   `UTILISATEUR_INCONNU` ; un 404 porte toujours sur le projet. L'invité doit connaître
   l'identifiant ou l'URL du projet : aucune route ne liste encore ses projets.

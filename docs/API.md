@@ -114,6 +114,8 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `GET /api/projets/{id_projet}/versions/{id_version}` | CU 3.2 Consulter une version antérieure | participant | 200 la version et son diagramme figé |
 | `POST /api/projets/{id_projet}/participants` | CU 1.2 Inviter un participant | responsable | 201 le participant |
 | `GET /api/projets/{id_projet}/participants` | CU 1.2 Lister les participants | participant | 200 `{id_responsable, participants}` |
+| `PATCH /api/projets/{id_projet}/participants/{id_utilisateur}` | CU 1.3 Modifier les rôles d'un participant | responsable | 200 `{participant, main_liberee}` |
+| `PUT /api/projets/{id_projet}/responsable` | CU 1.3 Transmettre le rôle de responsable | responsable | 200 `{id_responsable, ancien_responsable}` (après un 409 de confirmation) |
 | `PATCH /api/projets/{id_projet}/disposition` | CU 1.2 Enregistrer position, largeur et couleur de tables | concepteur | 200 `{numero_sequence, tables}` |
 | WebSocket `/api/projets/{id_projet}/temps-reel` | CU 1.2 Canal de la séance : modifications du schéma, présents, invitations | participant | `auth_ok` puis les messages |
 
@@ -136,10 +138,13 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `GET /api/projets/{id}/versions` et `…/versions/{id_version}` | 401 | 403 | oui | oui | oui |
 | `POST /api/projets/{id}/participants` | 401 | 403 | 403 | 403 | **oui** |
 | `GET /api/projets/{id}/participants` | 401 | 403 | oui | oui | oui |
+| `PATCH /api/projets/{id}/participants/{id_utilisateur}` | 401 | 403 | 403 | 403 | **oui** |
+| `PUT /api/projets/{id}/responsable` | 401 | 403 | 403 | 403 | **oui** |
 | `PATCH /api/projets/{id}/disposition` | 401 | 403 | 403 | **oui** | oui si concepteur |
 
 Le « visiteur » est une requête sans JWT valide. Un utilisateur qui n'est pas dans le projet reçoit 403. Le
-responsable reçoit le rôle de concepteur à la création du projet ; seul ce rôle autorise la modification du schéma.
+responsable reçoit le rôle de concepteur à la création du projet ; seul ce rôle autorise la modification du schéma. Le responsable peut
+changer les rôles et transmettre le sien (CU 1.3) : un changement vaut dès la requête suivante.
 
 ---
 
@@ -154,7 +159,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 | EX-03 | Script de migration exécutable sans retouche | Must | CU 3.6 | ⬜ | |
 | EX-04 | Voir avant migration ce qui sera supprimé ou perdu | Must | CU 3.6 | ⬜ | |
 | EX-06 | Modifications visibles chez les autres sans attente | Must | CU 2.1, 2.2 | 🟡 | Modifications du schéma et des positions diffusées par le canal ; reprise après coupure côté front |
-| EX-08 | Seules les personnes invitées accèdent au projet | Must | CU 0.1 à 0.3, 1.1 à 1.4, 1.6 | 🟡 | Contrôle d'accès par projet (403) ; comptes, connexion et mot de passe (CU 0.1 à 0.3) ; invitation d'un compte existant (CU 1.2) ; changement de rôles et retrait à faire |
+| EX-08 | Seules les personnes invitées accèdent au projet | Must | CU 0.1 à 0.3, 1.1 à 1.4, 1.6 | 🟡 | Contrôle d'accès par projet (403) ; comptes, connexion et mot de passe (CU 0.1 à 0.3) ; invitation d'un compte existant (CU 1.2) ; changement de rôles et transmission (CU 1.3) ; retrait à faire |
 | EX-09 | Exporter le schéma pour le réutiliser | Must | CU 3.7 | ⬜ | |
 | EX-14 | Démarrer un projet depuis le dump d'une base existante | Must | CU 1.5 | ✅ | `POST …/import` |
 | EX-15 | Migration produite uniquement depuis une version approuvée | Must | CU 3.4 à 3.6 | ⬜ | |
@@ -177,7 +182,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 | Processus | Cas d'utilisation | État |
 |---|---|---|
 | **P0** Accéder à l'application | 0.1 Créer un compte · 0.2 S'authentifier · 0.3 Modifier son mot de passe | ⬜ |
-| **P1** Mettre en place un projet | **1.1 Créer un projet** ✅ · **1.2 Inviter un participant** ✅ · 1.3 Modifier les rôles ⬜ · 1.4 Retirer un participant ⬜ · **1.5 Importer le dump** ✅ · **1.6 Ouvrir un projet** ✅ | 4 sur 6 |
+| **P1** Mettre en place un projet | **1.1 Créer un projet** ✅ · **1.2 Inviter un participant** ✅ · **1.3 Modifier les rôles** ✅ · 1.4 Retirer un participant ⬜ · **1.5 Importer le dump** ✅ · **1.6 Ouvrir un projet** ✅ | 5 sur 6 |
 | **P2** Concevoir le schéma en atelier | **2.1 Ajouter une table** ✅ · **2.2 Modifier une table et ses colonnes** ✅ · **2.3 Supprimer une table** ✅ · **2.4 Relier deux tables** ✅ (création et suppression ; modification d'une relation à faire) · 2.5 Vérifier la cohérence ⬜ · 2.6 Demander la main ⬜ · 2.7 Rendre la main ⬜ · 2.8 à 2.11 Discussions ⬜ | 4 sur 11 |
 | **P3** Valider et livrer une évolution | **3.1 Créer une version nommée** ✅ · **3.2 Consulter une version antérieure** ✅ · 3.3 Comparer ⬜ · 3.4 Soumettre ⬜ · 3.5 Approuver ou refuser ⬜ · 3.6 Générer le script de migration ⬜ · 3.7 Exporter en SQL ⬜ | 2 sur 7 |
 
@@ -192,6 +197,8 @@ tourner en **une seule instance**. Le canal est décrit dans [`CONTRAT_API.md`](
   modifications du schéma (ajout, modification et suppression de table, ajout et suppression de relation, import, position et couleur des tables).
   Mesuré sur 100 tables de 10 colonnes avec 10 clients, en local : 123 ms au 95e centile (objectif : 500 ms).
 - Fait aussi : sélection, déplacements pendant le glisser et curseurs, relayés sans être enregistrés.
+- Fait aussi : changement de rôles et transmission annoncés (`roles_modifies`, `responsable_transmis`, `main_liberee`),
+  et droits de la séance mis à jour sans reconnexion.
 - À faire : prise de main et sa libération
   automatique.
 
@@ -199,7 +206,7 @@ tourner en **une seule instance**. Le canal est décrit dans [`CONTRAT_API.md`](
 
 ## 6. Ce qui reste à faire côté API
 
-Dans l'ordre où le dossier les place : rôles et retrait d'un participant (CU 1.3 et 1.4),
+Dans l'ordre où le dossier les place : retrait d'un participant (CU 1.4),
 modification d'une relation (suite du CU 2.4, `PATCH` sur `…/relations/{id_relation}` : contrat à écrire ; la suppression, `DELETE`, est faite), vérification de cohérence (CU 2.5), prise
 de main et temps réel (CU 2.6 et 2.7), discussions (CU 2.8 à 2.11), comparaison, soumission et approbation des versions (CU 3.3 à 3.5),
 génération des scripts de migration et export SQL (CU 3.6 et 3.7).

@@ -71,9 +71,11 @@ async def _tenir_la_seance(
     with seances.presence(id_projet, connexion):
         # Relecture APRÈS avoir rejoint la séance : une opération est soit dans le numéro lu, soit dans la file,
         # et les rôles ne peuvent pas être périmés.
+        avant = connexion.connecte
         async with fabrique.ouvrir() as depots:
-            login, roles, numero_sequence = await lire_acces(depots, id_projet, connexion.connecte.id_utilisateur)
-        connexion.connecte = connexion.connecte.model_copy(update={"login": login, **roles.model_dump()})
+            login, roles, numero_sequence = await lire_acces(depots, id_projet, avant.id_utilisateur)
+        if connexion.connecte is avant:  # sinon des rôles plus récents ont été annoncés pendant la relecture
+            connexion.connecte = avant.model_copy(update={"login": login, **roles.model_dump()})
         seances.accueillir(id_projet, connexion, numero_sequence)
         while (trame := await socket.receive())["type"] != "websocket.disconnect":
             seances.recevoir(id_projet, connexion, trame.get("text"))

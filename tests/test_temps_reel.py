@@ -5,12 +5,17 @@ Le canal lui-même (ouverture, codes de fermeture) est testé de bout en bout : 
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from pydantic import BaseModel
 
-from app.schemas.temps_reel import Connecte
+from app.routers import temps_reel as routeur
+from app.schemas.participants import Participant
+from app.schemas.temps_reel import Connecte, ResponsableTransmis, RolesModifies
 from app.services import temps_reel
 from app.services.temps_reel import Connexion, GestionnaireSeances
 
@@ -288,3 +293,165 @@ async def test_exces_de_messages_ignore_sans_erreur(seances, duo, monkeypatch):
     _envoyer(seances, projet, a, {"type": "curseur", "x": 99, "y": 0})
     await _laisser_tourner()
     assert sb.recus[-1]["x"] == 99
+
+
+# --- Changement de rôles (CU 1.3) ----------------------------------------------------------------------------
+
+DEPLACEMENT = {"type": "deplacement", "numero_sequence": 0, "tables": [{"id": "a", "x": 1, "y": 2}]}
+
+
+def _participant(id_utilisateur, *, concepteur=False, relecteur=False, responsable=False):
+    return Participant(
+        id_utilisateur=id_utilisateur,
+        login="alice",
+        est_concepteur=concepteur,
+        est_relecteur=relecteur,
+        est_responsable=responsable,
+        date_invitation=datetime.now(UTC),
+    )
+
+
+def _roles(connexion):
+    c = connexion.connecte
+    return c.est_concepteur, c.est_relecteur, c.est_responsable
+
+
+async def test_perte_du_role_de_concepteur_sur_tous_les_onglets(seances):
+    projet, utilisateur = uuid4(), uuid4()
+    onglets = [SocketFactice(), SocketFactice()]
+    connexions = [_entrer(seances, projet, s, id_utilisateur=utilisateur) for s in onglets]
+    observateur = SocketFactice()
+    _entrer(seances, projet, observateur)
+
+    await seances.notifier(projet, RolesModifies(participant=_participant(utilisateur, relecteur=True)))
+    await _laisser_tourner()
+    observateur.recus.clear()
+    for connexion in connexions:
+        _envoyer(seances, projet, connexion, DEPLACEMENT)
+        _envoyer(seances, projet, connexion, {"type": "curseur", "x": 1, "y": 2})  # permis à tout participant
+    await _laisser_tourner()
+
+    for socket in onglets:
+        assert [m["code"] for m in socket.recus if m["type"] == "erreur"] == ["DROIT_INSUFFISANT"]
+        assert "roles_modifies" in socket.types()
+    assert observateur.types() == ["curseur", "curseur"]
+
+
+async def test_role_de_concepteur_obtenu_en_seance(seances):
+    projet, utilisateur, socket, observateur = uuid4(), uuid4(), SocketFactice(), SocketFactice()
+    connexion = _entrer(seances, projet, socket, id_utilisateur=utilisateur, concepteur=False)
+    _entrer(seances, projet, observateur)
+
+    await seances.notifier(projet, RolesModifies(participant=_participant(utilisateur, concepteur=True)))
+    _envoyer(seances, projet, connexion, DEPLACEMENT)
+    await _laisser_tourner()
+
+    assert "erreur" not in socket.types()
+    assert observateur.types()[-1] == "deplacement"
+
+
+async def test_copie_des_roles_a_jour_avant_la_diffusion(seances, monkeypatch):
+    projet, utilisateur = uuid4(), uuid4()
+    connexion = _entrer(seances, projet, SocketFactice(), id_utilisateur=utilisateur)
+    au_depot = []
+    monkeypatch.setattr(connexion, "deposer", lambda *args, **kwargs: au_depot.append(_roles(connexion)))
+
+    await seances.notifier(projet, RolesModifies(participant=_participant(utilisateur, relecteur=True)))
+
+    assert au_depot == [(False, True, False)]
+
+
+async def test_transmission_met_a_jour_les_deux_personnes(seances):
+    projet, ancien, nouveau, autre = uuid4(), uuid4(), uuid4(), uuid4()
+    c_ancien, c_nouveau, c_autre = (
+        _entrer(seances, projet, SocketFactice(), id_utilisateur=u) for u in (ancien, nouveau, autre)
+    )
+
+    await seances.notifier(
+        projet,
+        ResponsableTransmis(
+            nouveau_responsable=_participant(nouveau, relecteur=True, responsable=True),
+            ancien_responsable=_participant(ancien, concepteur=True),
+        ),
+    )
+
+    assert _roles(c_nouveau) == (False, True, True)
+    assert _roles(c_ancien) == (True, False, False)
+    assert _roles(c_autre) == (True, False, False)
+
+
+async def test_changement_de_roles_garde_la_selection(seances):
+    projet, utilisateur = uuid4(), uuid4()
+    connexion = _entrer(seances, projet, SocketFactice(), id_utilisateur=utilisateur)
+    _envoyer(seances, projet, connexion, {"type": "presence", "id_element": "tbl_client"})
+
+    await seances.notifier(projet, RolesModifies(participant=_participant(utilisateur, relecteur=True)))
+
+    assert connexion.connecte.id_element == "tbl_client"
+    assert _roles(connexion) == (False, True, False)
+
+
+async def test_changement_de_roles_isole_par_projet(seances):
+    projet, utilisateur = uuid4(), uuid4()
+    ici = _entrer(seances, projet, SocketFactice(), id_utilisateur=utilisateur)
+    ailleurs = _entrer(seances, uuid4(), SocketFactice(), id_utilisateur=utilisateur)
+
+    await seances.notifier(projet, RolesModifies(participant=_participant(utilisateur, relecteur=True)))
+
+    assert _roles(ici) == (False, True, False)
+    assert _roles(ailleurs) == (True, False, False)
+
+
+async def test_notifier_journalise_sans_propager(seances, monkeypatch, caplog):
+    projet, socket = uuid4(), SocketFactice()
+    _entrer(seances, projet, socket)
+
+    def _panne(*args, **kwargs):
+        raise RuntimeError("panne")
+
+    with monkeypatch.context() as contexte:
+        contexte.setattr(seances, "_deposer", _panne)
+        await seances.notifier(projet, Note(rang=1))
+    await seances.notifier(projet, Note(rang=2))
+    await _laisser_tourner()
+
+    assert "Notification impossible" in caplog.text
+    assert [m["rang"] for m in socket.recus if m["type"] == "note"] == [2]
+
+
+async def test_roles_annonces_pendant_la_relecture_a_la_connexion(seances, monkeypatch):
+    projet, utilisateur = uuid4(), uuid4()
+    lectures = []
+
+    class _Projets:
+        async def lire(self, id_projet):
+            return {"id_responsable": uuid4(), "numero_sequence": 7}
+
+        async def lire_participation(self, id_utilisateur, id_projet):
+            lectures.append(id_utilisateur)
+            if len(lectures) == 2:  # la relecture : les rôles changent avant qu'elle ne rende les anciens
+                await seances.notifier(projet, RolesModifies(participant=_participant(utilisateur, relecteur=True)))
+            return {"login": "alice", "est_concepteur": True, "est_relecteur": False}
+
+    class _Fabrique:
+        @asynccontextmanager
+        async def ouvrir(self):
+            yield SimpleNamespace(projets=_Projets())
+
+    class _Socket(SocketFactice):
+        trames = [{"type": "websocket.receive", "text": json.dumps({"type": "auth", "jeton_acces": "x"})}]
+
+        async def receive(self):
+            if self.trames:
+                return self.trames.pop()
+            await _laisser_tourner()  # laisse partir `auth_ok` avant la déconnexion
+            return {"type": "websocket.disconnect"}
+
+    monkeypatch.setattr(routeur, "identifier", lambda reglages, jeton: SimpleNamespace(id_utilisateur=utilisateur))
+    socket = _Socket()
+
+    await routeur._tenir_la_seance(socket, projet, _Fabrique(), seances, None)
+
+    auth_ok = socket.recus[0]
+    assert auth_ok["numero_sequence"] == 7
+    assert auth_ok["roles"] == {"est_concepteur": False, "est_relecteur": True, "est_responsable": False}
