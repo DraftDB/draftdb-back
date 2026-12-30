@@ -60,7 +60,7 @@ def _entrer(socket, *deja_presents) -> str:
 def test_extra_deux_onglets_fermes_et_seance_prevenue(api, base, base_url, projet):
     """Les deux onglets de la personne sont fermés en 4403, les autres sont prévenus, la reconnexion est refusée"""
     base.executer(
-        "INSERT INTO prise_de_main (statut, id_projet, id_demandeur) VALUES ('EN_COURS', :p, :u)",  # pas de route (CU 2.6)
+        "INSERT INTO prise_de_main (statut, id_projet, id_demandeur) VALUES ('EN_COURS', :p, :u)",  # sans dépendre du CU 2.6
         p=projet.id,
         u=projet.relecteur,
     )
@@ -89,6 +89,7 @@ def test_extra_deux_onglets_fermes_et_seance_prevenue(api, base, base_url, proje
                 assert {m["id_connexion"] for m in departs} == {un, deux}
                 assert recevoir(observateur) == {"type": "participant_retire", "id_utilisateur": cible}
                 assert recevoir(observateur) == {"type": "main_liberee", "id_utilisateur": cible, "motif": "RETRAIT"}
+                assert recevoir(observateur) == {"type": "main_modifiee", "main": {"detenteur": None, "demandes": []}}
                 _rien_recu(observateur)
 
     with canal(base_url, projet.id, projet.relecteur) as retour:
