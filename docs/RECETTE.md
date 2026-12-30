@@ -10,8 +10,8 @@ l'automatise. Il sert de référence pour la recette : on y voit ce qui est rejo
   **forme des requêtes** que le dossier laisse « à valider » (corps du PATCH du CU 2.2, route et corps du CU 3.1),
   lue dans le code.
 - **Périmètre** : les CU dont la route est dans `develop`, soit les CU 1.1, 1.5, 1.6, 2.1 et 2.3 (sprint 1) et les
-  CU 2.2, 2.4 et 3.1 (sprint 2). Les CU **3.2** (route livrée, tests à écrire), **2.5** et **3.3** (rien côté
-  serveur, ou calcul fait dans le navigateur) ne sont pas encore traités ici. Le CU **1.2** a des tests, mais son
+  CU 2.2, 2.4 et 3.1 (sprint 2). Les CU **3.2** (route livrée, tests à écrire) et **3.3** (calcul fait
+  dans le navigateur) ne sont pas encore traités ici. Le CU **2.5** a des tests, mais pas de cahier. Le CU **1.2** a des tests, mais son
   cahier (DRAFTDB-104) n'est pas encore disponible. Il en est de même des CU **1.3** (cahier DRAFTDB-108) et **1.4**
   (cahier DRAFTDB-112).
 
@@ -401,6 +401,20 @@ insérée en SQL, pour ne pas dépendre du CU 2.6.
 
 Non couvert : la demande de confirmation faite par l'éditeur. **Limite** (RG-07) : les contributions d'une personne
 retirée restent en base, mais le nom d'un auteur retiré n'est donné par aucune route.
+
+## CU 2.5 · Vérifier la cohérence du schéma
+
+Fichier : `e2e/test_cu_2_5_verifier_coherence.py` · Route : `GET …/coherence` (contrat, § 3.23) · Pas de cahier : tous les
+cas sont `extra`, et les attendus viennent du cahier des charges (§ 3.3.5).
+
+| Test API | Ce qu'il vérifie | Règles |
+|---|---|---|
+| `test_extra_problemes_classes_avec_leur_element` | Erreurs et avertissements avec leur élément ; le schéma n'est pas modifié | RG-12, RG-13, RG-16 |
+| `test_extra_colonne_orpheline` | `auteur_id` signalée, puis plus rien une fois reliée | choix à valider |
+| `test_extra_table_supprimee_ignoree` | Une table supprimée n'est plus vérifiée | RG-15 |
+| `test_extra_droits` | 200 pour un relecteur, 403 pour un étranger, 401 sans identification | EX-08, choix à valider |
+
+Chaque règle est détaillée dans `tests/test_coherence.py`. Non couvert ici : l'affichage dans l'onglet « Vérifier ».
 
 ## CU 2.6 · Demander la main
 

@@ -33,7 +33,7 @@ class TableAjoutee(BaseModel):
     restauree: bool
 
 
-def _avertissement_nom(nom: str, nature: str, id_element: str) -> Avertissement | None:
+def avertissement_nom(nom: str, nature: str, id_element: str) -> Avertissement | None:
     mot = nom.lower()
     sgbd = [s for s, mots in (("MySQL", MOTS_RESERVES_MYSQL), ("PostgreSQL", MOTS_RESERVES_POSTGRESQL)) if mot in mots]
     if sgbd:
@@ -53,21 +53,26 @@ def _avertissement_nom(nom: str, nature: str, id_element: str) -> Avertissement 
     return None
 
 
+def avertissement_sans_cle_primaire(id_table: str, nom: str) -> Avertissement:
+    """L'avertissement de RG-12, commun à l'écriture d'une table et à la vérification complète (CU 2.5)."""
+    return Avertissement(
+        code="TABLE_SANS_CLE_PRIMAIRE",
+        id_element=id_table,
+        message=f"La table {nom!r} n'a aucune colonne clé primaire (RG-12).",
+    )
+
+
 def avertissement_cle_primaire(table: TableAjout) -> Avertissement | None:
     """EX-05, RG-12 : une table sans clé primaire est acceptée, avec un avertissement."""
     if any(champ.primary_key for champ in table.fields):
         return None
-    return Avertissement(
-        code="TABLE_SANS_CLE_PRIMAIRE",
-        id_element=table.id,
-        message=f"La table {table.name!r} n'a aucune colonne clé primaire (RG-12).",
-    )
+    return avertissement_sans_cle_primaire(table.id, table.name)
 
 
 def avertissements_noms(table: DBTable) -> list[Avertissement]:
     """Avertissements sur les noms d'une table (objet DBTable) et de ses colonnes : mots réservés, noms à protéger."""
-    candidats = [_avertissement_nom(table.name, "table", table.id)]
-    candidats += [_avertissement_nom(champ.name, "colonne", champ.id) for champ in table.fields]
+    candidats = [avertissement_nom(table.name, "table", table.id)]
+    candidats += [avertissement_nom(champ.name, "colonne", champ.id) for champ in table.fields]
     return [a for a in candidats if a is not None]
 
 
@@ -75,6 +80,34 @@ def avertissements_table(table: TableAjout) -> list[Avertissement]:
     """Avertissements à l'ajout d'une table (CU 2.1) : clé primaire (RG-12), puis noms (RG-10)."""
     cle_primaire = avertissement_cle_primaire(table)
     return ([cle_primaire] if cle_primaire else []) + avertissements_noms(table)
+
+
+def avertissement_types(
+    id_relation: str,
+    type_source: str,
+    type_cible: str,
+    *,
+    nom_source: str,
+    nom_cible: str,
+) -> Avertissement | None:
+    """RG-13 : types différents aux deux bouts d'une clé étrangère, incompatibles ou de la même famille."""
+    compatibilite = compatibilite_types(type_source, type_cible)
+    if compatibilite == "incompatible":
+        return Avertissement(
+            code="TYPE_INCOMPATIBLE",
+            id_element=id_relation,
+            message=f"Les types de {nom_source} ({type_source!r}) et de "
+            f"{nom_cible} ({type_cible!r}) sont incompatibles : la clé étrangère "
+            "ne fonctionnera pas dans le script SQL (RG-13).",
+        )
+    if compatibilite == "compatible":
+        return Avertissement(
+            code="TYPE_DIFFERENT",
+            id_element=id_relation,
+            message=f"Les types de {nom_source} ({type_source!r}) et de "
+            f"{nom_cible} ({type_cible!r}) sont différents mais compatibles (RG-13).",
+        )
+    return None
 
 
 def avertissements_relation(  # ruff: ignore[too-many-arguments]  # pylint: disable=too-many-arguments
@@ -92,27 +125,8 @@ def avertissements_relation(  # ruff: ignore[too-many-arguments]  # pylint: disa
     Fonction pure : le service lui donne les types relus en base, les noms « table.colonne » de la source et de la
     cible, et le résultat de la recherche d'une relation en double. Ordre : type, relation en double, réflexive.
     """
-    avertissements = []
-    compatibilite = compatibilite_types(type_source, type_cible)
-    if compatibilite == "incompatible":
-        avertissements.append(
-            Avertissement(
-                code="TYPE_INCOMPATIBLE",
-                id_element=relation.id,
-                message=f"Les types de {nom_source} ({type_source!r}) et de "
-                f"{nom_cible} ({type_cible!r}) sont incompatibles : la clé étrangère "
-                "ne fonctionnera pas dans le script SQL (RG-13).",
-            ),
-        )
-    elif compatibilite == "compatible":
-        avertissements.append(
-            Avertissement(
-                code="TYPE_DIFFERENT",
-                id_element=relation.id,
-                message=f"Les types de {nom_source} ({type_source!r}) et de "
-                f"{nom_cible} ({type_cible!r}) sont différents mais compatibles (RG-13).",
-            ),
-        )
+    types = avertissement_types(relation.id, type_source, type_cible, nom_source=nom_source, nom_cible=nom_cible)
+    avertissements = [types] if types else []
     if en_double:
         avertissements.append(
             Avertissement(

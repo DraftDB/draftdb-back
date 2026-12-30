@@ -9,6 +9,7 @@ from app.config import API_PREFIX
 from app.repositories import FabriqueDepotsRequete
 from app.routers import (
     auth,
+    coherence,
     disposition,
     health,
     imports,
@@ -58,6 +59,7 @@ def create_app() -> FastAPI:
     # app/routers/<sujet>.py puis l'inclure ici (ex. projets.py pour DRAFTDB-8).
     api = APIRouter(prefix=API_PREFIX)
     api.include_router(auth.router)
+    api.include_router(coherence.router)
     api.include_router(disposition.router)
     api.include_router(health.router)
     api.include_router(imports.router)

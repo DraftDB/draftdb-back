@@ -50,6 +50,7 @@ app/
                          + les dépendances projet_concepteur et projet_modifiable (personne d'autre n'a la main)
     relations.py         POST /api/projets/{id_projet}/relations (réutilise projet_modifiable de tables.py)
                          PUT et DELETE /api/projets/{id_projet}/relations/{id_relation}
+    coherence.py         GET  /api/projets/{id_projet}/coherence (lecture seule)
     versions.py          POST et GET /api/projets/{id_projet}/versions, GET …/versions/{id_version}
                          + les dépendances projet_versionnable (responsable) et projet_consultable (participant)
     participants.py      POST, GET, PATCH et DELETE /api/projets/{id_projet}/participants, PUT …/responsable
@@ -71,6 +72,7 @@ app/
                          table, ou d'une de ses colonnes : 409 de CU 2.2 et 2.3) (+ vérifications privées)
     modification_table.py  modifier_table (CU 2.2) : six changements, un par requête, état avant et après
     relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles), modifier_relation (+ sens_du_serveur), supprimer_relation (+ _relation_visible)
+    coherence.py         verifier_schema (CU 2.5) : règles pures sur le diagramme reconstitué, sans dépôt
     versions.py          creer_version (CU 3.1), lister_versions et consulter_version (CU 3.2)
     participants.py      inviter_participant, lister_participants (CU 1.2), modifier_roles et transmettre_responsable
                          (CU 1.3), retirer_participant (CU 1.4)
@@ -112,6 +114,7 @@ app/
     tables.py            TableAjout, TableAjoutee, TableSupprimee
     modification_table.py  ModificationTable (union discriminée sur `nature`), TableModifiee
     relations.py         RelationAjout, RelationAjoutee, RelationModification, RelationModifiee, RelationSupprimee
+    coherence.py         RapportCoherence, Coherence
     versions.py          VersionCreation, VersionCreee, VersionResume, VersionConsultee
     participants.py      Invitation, Participant, ListeParticipants, ModificationRoles, ParticipantModifie,
                          ParticipantRetrait, Transmission, TransmissionFaite
@@ -353,7 +356,7 @@ déclenche une vérification factice, pour que le temps de réponse n'apprenne p
 | Fonction | Refuse (403) quand… | Utilisée par |
 |---|---|---|
 | `charger_projet` | (404 si le projet n'existe pas) | toutes les routes sur un projet |
-| `exiger_participant` | l'utilisateur ne participe pas au projet (le responsable est toujours accepté) | ouverture, import, versions, liste des participants |
+| `exiger_participant` | l'utilisateur ne participe pas au projet (le responsable est toujours accepté) | ouverture, import, versions, liste des participants, cohérence |
 | `exiger_responsable` | l'utilisateur n'est pas le responsable du projet | import, création d'une version, invitation, changement de rôles, transmission, retrait |
 | `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) ; un non-participant est refusé de la même façon | ajout, modification et suppression de table et de relation |
 
@@ -634,7 +637,7 @@ Corps d'erreur : `{"detail": …}`.
 | Retrait d'un participant | Une requête de la personne déjà passée aux contrôles peut se terminer. La fermeture partant après la réponse, une personne réinvitée et reconnectée entre les deux pourrait recevoir un 4403 ; la reconnexion suivante est acceptée. Le dernier message est perdu si le serveur s'arrête. |
 | Nom d'un auteur retiré (RG-07) | Les contributions restent, mais aucune route ne donne le login d'une personne retirée. |
 | Prise de main | Les 30 s partent quand le serveur voit la connexion se fermer : après une coupure réseau brutale, il ne la voit qu'à l'échec du ping d'uvicorn (20 s d'intervalle, 20 s d'attente). |
-| Contrôles de cohérence complets | Non réalisés (CU 2.5). Existent : avertissement « table sans clé primaire », avertissements de nommage et de type, et à l'ajout d'une relation `TYPE_INCOMPATIBLE`, `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE`, `RELATION_REFLEXIVE` (EX-05). |
+| Vérification de la cohérence (CU 2.5) | Chaque appel relit tout le schéma, sans cache. « Colonne orpheline » n'est définie nulle part : elle est repérée par son **nom** (`services/coherence.py`, `_noms_de_reference`), une colonne au nom inhabituel passe donc inaperçue. Règle, classement et droits à valider. |
 | Modification d'une relation | `PUT …/relations/{id_relation}` change le nom et les cardinalités, pas les colonnes reliées. Choix à valider, le dossier ne décrit pas ce cas. |
 | Suppression d'une relation | `DELETE …/relations/{id_relation}` retire la ligne `relation` (pas de date de suppression sur cette table) ; l'état avant reste dans l'opération. Choix à valider, le dossier ne décrit pas ce cas. |
 | Compatibilité de types (RG-13) | Le dossier ne la définit pas : familles de types dans `schemas/regles.py` (`FAMILLES_TYPES`), seul endroit à modifier. |
@@ -651,7 +654,7 @@ Corps d'erreur : `{"detail": …}`.
 
 ## Tests
 
-879 tests (au 30/12/2026), en deux familles :
+908 tests (au 30/12/2026), en deux familles :
 
 - **Sans base** : validation des objets ChartDB (`tests/test_import_diagramme.py`, `tests/test_table_ajout.py`),
   traduction en lignes de tables, route de santé avec une session factice.
