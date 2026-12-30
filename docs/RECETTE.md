@@ -361,8 +361,8 @@ contrat proposé (le dossier ne détaille pas ce CU).
 
 Fichiers : `e2e/test_cu_1_3_modifier_roles.py` et `e2e/test_cu_1_3_transmettre_responsable.py` · Routes :
 `PATCH …/participants/{id_utilisateur}` et `PUT …/responsable` · Cahier DRAFTDB-108 **non disponible** : tous les cas
-sont `extra`, et les attendus viennent du § 4.3 (document « CU 1.3 V2.1 »). La prise de main est insérée en SQL, le
-CU 2.6 n'existant pas.
+sont `extra`, et les attendus viennent du § 4.3 (document « CU 1.3 V2.1 »). La prise de main est insérée en SQL,
+pour ne pas dépendre du CU 2.6.
 
 | Test API | Ce qu'il vérifie | Règles |
 |---|---|---|
@@ -384,7 +384,7 @@ Non couvert : le contrôle « au moins un rôle » fait par l'éditeur.
 
 Fichier : `e2e/test_cu_1_4_retirer_participant.py` · Route : `DELETE …/participants/{id_utilisateur}` · Cahier
 DRAFTDB-112 **non disponible** : tous les cas sont `extra`, et les attendus viennent du § 4.4. La prise de main est
-insérée en SQL, le CU 2.6 n'existant pas.
+insérée en SQL, pour ne pas dépendre du CU 2.6.
 
 | Test API | Ce qu'il vérifie | Règles |
 |---|---|---|
@@ -399,6 +399,29 @@ insérée en SQL, le CU 2.6 n'existant pas.
 
 Non couvert : la demande de confirmation faite par l'éditeur. **Limite** (RG-07) : les contributions d'une personne
 retirée restent en base, mais le nom d'un auteur retiré n'est donné par aucune route.
+
+## CU 2.6 · Demander la main
+
+Fichier : `e2e/test_cu_2_6_demander_la_main.py` · Routes : `…/main` (contrat, § 3.21) · Pas de cahier : tous les cas sont
+`extra`, et les attendus viennent du cahier des charges et des règles RG-28 et RG-29.
+
+| Test API | Ce qu'il vérifie | Règles |
+|---|---|---|
+| `test_extra_demande_acceptee_en_direct` | Demande puis acceptation vues par la séance et par un nouvel arrivant | EX-16 |
+| `test_extra_demande_refusee` | Demandeur prévenu, qui peut redemander | EX-16 |
+| `test_extra_seul_le_detenteur_modifie` | 409 `MAIN_DETENUE` pour le responsable, 200 pour le détenteur, glisser refusé | RG-29 |
+| `test_extra_acceptations_simultanees` | Jamais deux détenteurs (10 essais) | RG-28, P2 |
+| `test_extra_demandes_simultanees_de_la_meme_personne` | Une seule demande inscrite sur quatre envois | P2 |
+| `test_extra_absence_de_30_s_et_redemarrage` | Main gardée après un redémarrage, libérée après 30 s réelles d'absence (test de 35 s) | EX-17, RG-28 |
+
+## CU 2.7 · Rendre la main
+
+Fichier : `e2e/test_cu_2_7_rendre_la_main.py` · Route : `DELETE …/main` · Pas de cahier non plus.
+
+| Test API | Ce qu'il vérifie | Règles |
+|---|---|---|
+| `test_extra_rendre_ou_retirer` (2 variantes) | Motif `RENDUE` ou `RETIREE`, en base et en direct | RG-28 |
+| `test_extra_un_autre_concepteur_ne_retire_pas_la_main` | 403 | RG-28 |
 
 ## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
 

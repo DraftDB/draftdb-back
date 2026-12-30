@@ -48,6 +48,9 @@ Les cas d'utilisation suivants sont réalisés côté serveur.
 | CU 1.3 Modifier les rôles d'un participant | `PATCH /api/projets/{id_projet}/participants/{id_utilisateur}` | responsable du projet |
 | CU 1.3 Transmettre le rôle de responsable | `PUT /api/projets/{id_projet}/responsable` | responsable du projet |
 | CU 1.4 Retirer un participant | `DELETE /api/projets/{id_projet}/participants/{id_utilisateur}` | responsable du projet |
+| CU 2.6 Demander la main, annuler sa demande | `POST /api/projets/{id_projet}/main/demandes`, `DELETE …/main/demandes/moi` | concepteur du projet |
+| CU 2.6 Accepter ou refuser une demande | `POST /api/projets/{id_projet}/main/demandes/{id_prise}/acceptation` ou `/refus` | responsable du projet |
+| CU 2.7 Rendre la main (ou la retirer) | `DELETE /api/projets/{id_projet}/main` | celui qui a la main, ou le responsable |
 | CU 1.2 Canal temps réel de la séance | WebSocket `/api/projets/{id_projet}/temps-reel` | participant du projet |
 | CU 1.2 Position, largeur et couleur des tables | `PATCH /api/projets/{id_projet}/disposition` | concepteur du projet |
 | CU 1.6 Ouvrir un projet | `GET /api/projets/{id_projet}` | participant du projet |
@@ -421,8 +424,8 @@ app/
   config.py        configuration lue dans .env
   database.py      connexion PostgreSQL asynchrone (asyncpg), une session par requête, validée à la fin de la route ; engine créé au démarrage (dépendance de portée « lifespan »)
   security.py      identification de l'utilisateur (JWT d'accès)
-  routers/         une route par sujet : auth, disposition, health, imports, ouverture, participants, projets, relations, tables, temps_reel, versions
-  services/        logique métier (aucune requête SQL) : acces, auth, disposition, ecritures, importer, lecture, modification_table, participants, projets, relations, tables, temps_reel, versions
+  routers/         une route par sujet : auth, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, tables, temps_reel, versions
+  services/        logique métier (aucune requête SQL) : acces, auth, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, tables, temps_reel, versions
   repositories/    persistance : les requêtes SQL, un dépôt par domaine (projets, schéma, colonnes, relations, historique, versions…)
   schemas/         objets Pydantic : format ChartDB, requêtes et réponses
   modeles/         modèles ORM des 19 tables, qui décrivent db/01_schema.sql sans le créer
