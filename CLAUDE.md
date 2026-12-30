@@ -72,8 +72,8 @@ app/
   database.py        DBEngine (engine asynchrone, asyncpg, dépendance de portée « lifespan ») + get_session_async : une session par requête, validée à la fin de la route (annulée sur erreur)
   security.py        get_current_user : identification par le JWT d'accès (en-tête Authorization: Bearer)
   diffusion.py       accès des routes aux séances temps réel
-  routers/           une route par sujet (auth, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, tables, temps_reel, versions)
-  services/          logique métier (acces, auth, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, tables, temps_reel, versions) : AUCUNE requête SQL
+  routers/           une route par sujet (auth, coherence, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, tables, temps_reel, versions)
+  services/          logique métier (acces, auth, coherence, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, tables, temps_reel, versions) : AUCUNE requête SQL
   repositories/      persistance : seule couche qui écrit du SQL (un dépôt par domaine) ; `Depots` les regroupe, injecté par `DepotsRequete`
   schemas/           DTO Pydantic : objets ChartDB (chartdb.py), requêtes et réponses
   modeles/           modèles ORM des 19 tables (un fichier par domaine), décrivent db/01_schema.sql sans le créer
@@ -151,6 +151,7 @@ uv run pytest tests/test_x.py -v           # un fichier
   `POST /api/projets/{id}/relations` (source = colonne qui porte la clé étrangère, cible = colonne référencée),
   `PUT /api/projets/{id}/relations/{id_relation}` (nom et cardinalités seulement, DRAFTDB-84),
   `DELETE /api/projets/{id}/relations/{id_relation}` (retire la ligne, l'état avant reste dans l'opération),
+  `GET /api/projets/{id}/coherence` (CU 2.5, participant, lecture seule : `services/coherence.py`, fonctions pures),
   `POST /api/projets/{id}/versions` (responsable), `GET /api/projets/{id}/versions` et `GET …/versions/{id_version}` (participant),
   `POST /api/projets/{id}/participants` (responsable), `GET /api/projets/{id}/participants` (participant),
   `PATCH /api/projets/{id}/participants/{id_utilisateur}` et `PUT /api/projets/{id}/responsable` (CU 1.3, responsable),

@@ -2,7 +2,7 @@
 
 Contrat entre le **front** (éditeur ChartDB adapté) et le **back** (ce dépôt) : pour chaque route, ce que le front
 envoie, ce que le serveur renvoie, et dans quels cas il refuse. **Les exemples sont de vraies réponses du serveur**
-(sprint 1 au 22/11/2026 ; routes des versions au 15/12/2026 ; routes des CU 1.3 et 1.4 au 29/12/2026 ; prise de main au 30/12/2026).
+(sprint 1 au 22/11/2026 ; routes des versions au 15/12/2026 ; routes des CU 1.3 et 1.4 au 29/12/2026 ; prise de main, modification d'une relation et cohérence au 30/12/2026).
 
 Source : dossier de conception V1.2, chapitre 5.1, complété par ce qui a été réalisé ; pour le CU 1.3, les documents
 « CU 1.3 V2.1 » (§ 4.3) et « CU 1.2 à 1.4, ajouts au chapitre 05 » (§ 5.1.10 et 5.1.11) ; pour le CU 1.4, le § 4.4 et le § 5.1.12. Les écarts avec le dossier sont
@@ -25,6 +25,7 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`POST /api/projets/{id_projet}/relations`](#37-post-apiprojetsid_projetrelations-cu-24) | CU 2.4 | concepteur |
 | [`DELETE /api/projets/{id_projet}/relations/{id_relation}`](#38-delete-apiprojetsid_projetrelationsid_relation-suite-du-cu-24) | suite du CU 2.4 | concepteur |
 | [`PUT /api/projets/{id_projet}/relations/{id_relation}`](#322-put-apiprojetsid_projetrelationsid_relation-suite-du-cu-24) | suite du CU 2.4 | concepteur |
+| [`GET /api/projets/{id_projet}/coherence`](#323-get-apiprojetsid_projetcoherence-cu-25) | CU 2.5 | participant |
 | [`POST /api/projets/{id_projet}/versions`](#39-post-apiprojetsid_projetversions-cu-31) | CU 3.1 | responsable |
 | [`GET /api/projets/{id_projet}/versions`](#310-get-apiprojetsid_projetversions-cu-32) | CU 3.2 | participant |
 | [`GET /api/projets/{id_projet}/versions/{id_version}`](#311-get-apiprojetsid_projetversionsid_version-cu-32) | CU 3.2 | participant |
@@ -608,7 +609,7 @@ Un champ inconnu est refusé (422). Exemples :
 | `RELATION_INCOMPATIBLE` | le **type** d'une colonne a changé et ne correspond plus à celui de l'autre extrémité d'une clé étrangère (RG-13) | la relation |
 
 Le contrôle est **incrémental** : il ne porte que sur l'élément modifié et ses voisins directs. Les mots réservés relèvent
-de la vérification complète du schéma (CU 2.5).
+de la vérification complète du schéma (CU 2.5, [§ 3.23](#323-get-apiprojetsid_projetcoherence-cu-25)).
 
 **Suppression d'une colonne liée : 409**, rien n'est modifié. Si la colonne est reliée à une clé étrangère (dans un sens ou
 dans l'autre) ou fait partie d'un index, et que `confirme_suppression` (paramètre de requête) n'est pas `true` :
@@ -1548,6 +1549,61 @@ changement, au même format que l'ajout ([§ 3.7](#37-post-apiprojetsid_projetre
 
 ---
 
+### 3.23 `GET /api/projets/{id_projet}/coherence` (CU 2.5)
+
+Parcourt **tout** le schéma actuel et liste ses problèmes. **Lecture seule** : rien n'est écrit, aucune opération n'est
+numérotée, rien n'est diffusé. Une prise de main n'empêche pas de vérifier.
+
+**Droits** : tout **participant** du projet, relecteur compris (**à valider**, voir le
+[§ 5](#5-écarts-et-choix-par-rapport-au-dossier)).
+
+**Entrée** : `id_projet` (chemin), `Authorization` (en-tête). Ni corps ni paramètre.
+
+**Réponse 200** : deux listes, vides s'il n'y a aucun problème, et `numero_sequence`, l'état vérifié (RG-16).
+
+```json
+{
+  "numero_sequence": 12,
+  "erreurs": [
+    { "code": "CIBLE_NON_UNIQUE", "id_element": "rel_cmd_client_01",
+      "message": "La relation 'fk_cmd' référence client.nom, qui n'est ni unique ni clé primaire à elle seule : la clé étrangère sera refusée dans le script SQL (RG-13)." }
+  ],
+  "avertissements": [
+    { "code": "TABLE_SANS_CLE_PRIMAIRE", "id_element": "tbl_journal",
+      "message": "La table 'journal' n'a aucune colonne clé primaire (RG-12)." }
+  ]
+}
+```
+
+**Erreurs** : le script SQL échouerait.
+
+| `code` | Cas | `id_element` |
+|---|---|---|
+| `NOM_EN_DOUBLE` | même nom, sans tenir compte de la casse, pour deux tables d'un schéma SQL, deux colonnes d'une table ou deux relations (RG-10) | l'élément en trop |
+| `TYPE_INCOMPATIBLE` | types incompatibles aux deux bouts d'une clé étrangère (RG-13) | la relation |
+| `CIBLE_NON_UNIQUE` | la colonne référencée n'est ni unique ni clé primaire simple (RG-13) ; possible après un import | la relation |
+
+**Avertissements** : à regarder, sans être bloquants.
+
+| `code` | Cas | `id_element` |
+|---|---|---|
+| `TABLE_SANS_CLE_PRIMAIRE` | table sans clé primaire (RG-12) ; une vue n'est pas signalée | la table |
+| `NOM_RESERVE`, `NOM_A_PROTEGER` | mot réservé de MySQL ou de PostgreSQL, nom à mettre entre guillemets (§ 2) | la table ou la colonne |
+| `TYPE_DIFFERENT` | types différents mais compatibles (RG-13) | la relation |
+| `RELATION_EN_DOUBLE` | deux relations entre les mêmes colonnes | la seconde relation |
+| `COLONNE_ORPHELINE` | colonne nommée comme une référence à une autre table (`client_id`, `id_client`), sans relation qui la relie | la colonne |
+
+**Refus** : 401 (non identifié), 404 (projet introuvable), 403 (non-participant).
+
+**Comportement**
+
+- Les éléments supprimés ne sont pas vérifiés (RG-15).
+- Une relation importée (`one → many`) est lue dans le sens du serveur, comme au § 3.22.
+- Une relation `many → many` n'a pas de clé étrangère : ni sa cible ni ses types ne sont contrôlés.
+- Une relation réflexive (hiérarchie) n'est pas signalée ici : c'est un choix normal, déjà annoncé à sa création.
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -1564,6 +1620,7 @@ changement, au même format que l'ajout ([§ 3.7](#37-post-apiprojetsid_projetre
 | `POST …/relations` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (corps) → 422 (éléments trouvés et actifs, identifiant libre, source ≠ cible, cible unique, nom libre) → avertissements → écriture |
 | `DELETE …/relations/{id_relation}` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (paramètre) → 404 (relation) → écriture |
 | `PUT …/relations/{id_relation}` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (corps) → 404 (relation) → 422 (identifiant, tables et colonnes inchangés, cible unique, nom libre) → avertissements → écriture |
+| `GET …/coherence` | 401 → 404 → 403 → lecture |
 | `POST …/versions` | 401 → 404 → 403 (participant) → 403 (responsable) → 422 (corps) → 422 (nom pris) → écriture |
 | `GET …/versions` | 401 → 404 → 403 → lecture |
 | `GET …/versions/{id_version}` | 401 → 404 (projet) → 403 → 404 (version) → lecture et événement `CONSULTATION` |
@@ -1615,6 +1672,9 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Cible d'une relation | `unique` de la colonne ou clé primaire simple ; une clé primaire composite et un index unique mono-colonne ne comptent pas |
 | Modification d'une relation | Le dossier ne la décrit pas. Choix à valider (§ 3.22) : `PUT` de la relation entière ; seuls le nom et les cardinalités changent ; RG-13 n'est contrôlée que si les cardinalités changent et donnent une clé étrangère ; une relation importée en `one → many` est remise dans le sens du serveur (la règle « le serveur n'inverse rien » du § 4.7.4 reste entière à la création) |
 | Suppression d'une relation | Le dossier ne la décrit pas (seul le § 3 cite l'action `suppression` d'une opération et l'appel `deleteRelationship` de ChartDB). Choix à valider : un seul appel sans confirmation ; la ligne `relation` est **retirée** (la table `relation` n'a pas de date de suppression et P4 ne vise que les tables et les colonnes), l'état avant reste dans l'opération ; nom et identifiant redeviennent libres (annuler = renvoyer la relation par `POST`) ; 404 pour une relation masquée par la suppression de sa table |
+| Colonnes orphelines (CU 2.5) | Citées par le cahier des charges (§ 3.3.5) sans être définies. Choix à valider : colonne nommée comme la clé d'une autre table, sans relation qui la relie ; c'est donc un **avertissement**, car le nom seul ne prouve rien |
+| Droit de vérifier (CU 2.5) | Tout participant, comme le front l'a prévu (DRAFTDB-18). La matrice des droits du dossier V1.3 le réserve au concepteur : à trancher |
+| Classement des alertes (CU 2.5) | Erreur si le script SQL échouerait, avertissement sinon ; `CIBLE_NON_UNIQUE` est ajouté, l'import ne contrôlant pas la cible. Choix à valider |
 | Relations et index à la suppression d'une table | Non traités, ils disparaissent du schéma avec leur table (dossier, § 4.5.11) |
 | Forme du PATCH (CU 2.2) | Un changement par requête, nature dans `nature`, propriétés d'une colonne dans `champs`, clé primaire dans `ids_colonnes` : **format du front** (`table-changes.ts`), aligné sur lui ; l'alternative (envoyer la table entière et calculer la différence) n'est pas retenue |
 | 404 pour la colonne (CU 2.2) | Comme le 404 de la table en CU 2.3 : une autre personne a pu la supprimer entre-temps. À confirmer |
@@ -1654,6 +1714,7 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **Gérer le 409** des deux routes de confirmation : afficher, demander, renvoyer avec le paramètre de confirmation.
 - **Modifier une relation** : `PUT …/relations/{id_relation}` avec la relation entière, dans le sens du serveur. Afficher `relation` telle que reçue. Pour relier d'autres colonnes, supprimer puis créer.
 - **Supprimer une relation** : `DELETE …/relations/{id_relation}`, sans corps ni confirmation. Un 404 avec `detail` = `"Relation introuvable dans ce projet."` veut dire qu'elle n'existe déjà plus côté serveur : la retirer de l'éditeur sans message. Pour annuler, renvoyer la même relation par `POST …/relations`.
+- **Vérifier la cohérence** : `GET …/coherence`, à la demande. Afficher `erreurs` puis `avertissements` ; `id_element` désigne une table, une colonne ou une relation. Le résultat est périmé dès que le schéma change.
 - **Relier deux tables** : envoyer la relation **dans le sens du serveur** (source = colonne qui porte la clé étrangère, cible = colonne référencée) ; retourner côté éditeur si besoin. Transmettre `name` (obligatoire, défaut ChartDB `<table>_<colonne>_fk`). Afficher `avertissements` et le motif d'un 422 (`detail`). La relation n'apparaît qu'après le 201.
 - **Un 422 de validation** a un `detail` en **liste** (champ par champ) ; un 422 métier a un `detail` en **texte**.
 - **Le front génère les identifiants ChartDB** : un identifiant déjà utilisé donne un 422, sauf pour restaurer une table supprimée du même projet.

@@ -282,6 +282,7 @@ async def test_retrait_acces_refuse_partout(client_db, monde, db_session):
         ("post", "/relations"): {},
         ("put", "/relations/{id_relation}"): {},
         ("delete", "/relations/{id_relation}"): None,
+        ("get", "/coherence"): None,
         ("patch", "/disposition"): {},
         ("post", "/versions"): {},
         ("get", "/versions"): None,
