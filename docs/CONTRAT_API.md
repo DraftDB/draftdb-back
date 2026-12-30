@@ -2,7 +2,7 @@
 
 Contrat entre le **front** (éditeur ChartDB adapté) et le **back** (ce dépôt) : pour chaque route, ce que le front
 envoie, ce que le serveur renvoie, et dans quels cas il refuse. **Les exemples sont de vraies réponses du serveur**
-(sprint 1 au 22/11/2026 ; routes des versions au 15/12/2026 ; routes des CU 1.3 et 1.4 au 29/12/2026).
+(sprint 1 au 22/11/2026 ; routes des versions au 15/12/2026 ; routes des CU 1.3 et 1.4 au 29/12/2026 ; prise de main au 30/12/2026).
 
 Source : dossier de conception V1.2, chapitre 5.1, complété par ce qui a été réalisé ; pour le CU 1.3, les documents
 « CU 1.3 V2.1 » (§ 4.3) et « CU 1.2 à 1.4, ajouts au chapitre 05 » (§ 5.1.10 et 5.1.11) ; pour le CU 1.4, le § 4.4 et le § 5.1.12. Les écarts avec le dossier sont
@@ -30,6 +30,7 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`PATCH /api/projets/{id_projet}/participants/{id_utilisateur}`](#318-patch-apiprojetsid_projetparticipantsid_utilisateur-cu-13) | CU 1.3 | responsable |
 | [`PUT /api/projets/{id_projet}/responsable`](#319-put-apiprojetsid_projetresponsable-cu-13) | CU 1.3 | responsable |
 | [`DELETE /api/projets/{id_projet}/participants/{id_utilisateur}`](#320-delete-apiprojetsid_projetparticipantsid_utilisateur-cu-14) | CU 1.4 | responsable |
+| [`/api/projets/{id_projet}/main…`](#321-prise-de-main-cu-26-et-27) (5 routes) | CU 2.6 et 2.7 | voir § 3.21 |
 
 ---
 
@@ -77,7 +78,7 @@ responsable, dans le corps). Le serveur impose cette confirmation : elle ne dép
 | 401 | Utilisateur non identifié |
 | 403 | L'utilisateur n'a pas le droit |
 | 404 | Projet, table ou colonne introuvable (sauf pour une relation : table ou colonne absente = 422) |
-| 409 | Confirmation requise : rien n'est modifié |
+| 409 | Confirmation requise, ou état du projet incompatible (une autre personne a la main, par exemple) : rien n'est modifié |
 | 413 | Fichier déclaré trop volumineux (import) |
 | 422 | Requête invalide ou règle de gestion violée : rien n'est créé |
 | 500 | Erreur technique : tout est annulé, l'état précédent est intact |
@@ -749,7 +750,7 @@ Exemple de 422 : `{ "detail": "La colonne cible 'nom' n'est ni clé primaire ni 
   si la table est restaurée (RG-09).
 - Le 403 passe **avant** la validation du corps : un non-concepteur reçoit 403 même si sa relation est mal formée.
 - Au rechargement (`GET /api/projets/{id}`), la relation revient **dans le sens du serveur** (clé étrangère en source).
-- Le contrôle de la prise de main (RG-29, CU 2.6) n'existe pas encore.
+- Pendant une prise de main, seul le détenteur modifie le schéma : 409 `MAIN_DETENUE` (RG-29, § 3.21).
 
 ---
 
@@ -801,7 +802,7 @@ Le 404 de la relation porte un **motif métier** : le front le distingue du 404 
   par `POST …/relations` (201, nouvelle opération d'ajout).
 - Une relation **masquée** par la suppression de sa table n'est pas supprimable (404) : elle réapparaît si la table est
   restaurée (RG-09), et son nom reste réservé.
-- Le contrôle de la prise de main (RG-29, CU 2.6) n'existe pas encore.
+- Pendant une prise de main, seul le détenteur modifie le schéma : 409 `MAIN_DETENUE` (RG-29, § 3.21).
 
 ---
 
@@ -1098,8 +1099,11 @@ Trames texte JSON seulement ; `ws://` en développement, `wss://` derrière HTTP
  "connectes": [{"est_concepteur": true, "est_relecteur": false, "est_responsable": true,
                 "id_connexion": "c1a5298f-9396-4e2b-8c58-2f1b0c7f9d11",
                 "id_utilisateur": "00000000-0000-0000-0000-000000000001", "login": "responsable",
-                "id_element": null}]}
+                "id_element": null}],
+ "main": {"detenteur": null, "demandes": []}}
 ```
+
+`main` dit qui a la main et qui la demande (§ 3.21).
 
 `connectes` a une entrée par onglet, **celui du client compris** : regrouper par `id_utilisateur` pour l'affichage.
 
@@ -1116,7 +1120,9 @@ Trames texte JSON seulement ; `ws://` en développement, `wss://` derrière HTTP
 | `operation_appliquee` | voir ci-dessous | toute la séance, **auteur compris** | après une modification du schéma validée |
 | `roles_modifies` | `participant` : les champs du participant (§ 3.18) | toute la séance | après un changement de rôles |
 | `responsable_transmis` | `nouveau_responsable`, `ancien_responsable` : deux participants | toute la séance | après une transmission |
-| `main_liberee` | `id_utilisateur`, `motif` (`RETIREE` : rôle perdu ; `RETRAIT` : personne retirée) | toute la séance, sauf une personne retirée | une prise de main en cours a été terminée par le serveur |
+| `main_liberee` | `id_utilisateur`, `motif` (`RENDUE` ; `RETIREE` : par le responsable, ou rôle perdu ; `DECONNEXION` : 30 s d'absence ; `RETRAIT` : personne retirée) | toute la séance, sauf une personne retirée | une prise de main en cours a pris fin |
+| `main_modifiee` | `main` : l'état complet, comme dans `auth_ok` | toute la séance | le détenteur ou la liste des demandes a changé (§ 3.21) |
+| `main_refusee` | `id_utilisateur` : le demandeur | toute la séance | le responsable a refusé sa demande |
 | `acces_retire` | `id_projet`, `id_utilisateur` | la personne retirée, sur **tous** ses onglets ; dernier message avant la fermeture 4403 | après son retrait (§ 3.20) |
 | `participant_retire` | `id_utilisateur` | les autres | après un retrait (§ 3.20) |
 
@@ -1134,7 +1140,7 @@ de `connectes` qui portent ce `id_utilisateur`, et ses propres droits si c'est l
 
 **Retrait d'un participant (CU 1.4).** Les connexions de la personne sur ce projet reçoivent `acces_retire`, puis sont
 fermées en 4403 ; ses connexions sur d'autres projets ne sont pas touchées. Les autres reçoivent un `connexion_fermee`
-par onglet fermé, puis `participant_retire`, puis `main_liberee` s'il y a lieu. Une connexion qui n'a pas encore reçu
+par onglet fermé, puis `participant_retire`, puis `main_liberee` et `main_modifiee` s'il y a lieu. Une connexion qui n'a pas encore reçu
 `auth_ok` est fermée en 4403 **sans** `acces_retire` : le front traite donc 4403 même sans ce message.
 
 ```json
@@ -1177,6 +1183,7 @@ Un message refusé reçoit une erreur, à l'auteur seul ; le canal reste ouvert 
 | `TYPE_INCONNU` | `type` inconnu (un second `auth` compris) |
 | `MESSAGE_TROP_GROS` | plus de 8 Kio |
 | `DROIT_INSUFFISANT` | `deplacement` sans le rôle de concepteur |
+| `MAIN_DETENUE` | `deplacement` alors qu'une autre personne a la main (RG-29) |
 
 **Fin d'un déplacement (à appliquer par le front)**
 
@@ -1321,7 +1328,7 @@ passe à `TERMINEE` (`date_fin`, `motif_fin` = `RETIREE`) et sa demande en atten
 `CHANGEMENT_ROLES` (`id_utilisateur` = le responsable ; `details` = `id_utilisateur_concerne`, `avant`, `apres`). Tout
 est dans la même transaction. `numero_sequence` ne change pas.
 
-**Diffusé à la séance** : `roles_modifies`, puis `main_liberee` s'il y a lieu (§ 3.16).
+**Diffusé à la séance** : `roles_modifies`, puis `main_liberee` et `main_modifiee` s'il y a lieu (§ 3.16).
 
 **Erreurs**, dans l'ordre des contrôles (rien n'est écrit)
 
@@ -1415,7 +1422,7 @@ serveur : **le front demande confirmation avant d'appeler**.
 (`id_utilisateur` = le responsable ; `details` = `id_utilisateur_concerne`, `login`, `avant`). Tout est dans la même
 transaction. `numero_sequence` ne change pas.
 
-**Diffusé à la séance** : `acces_retire`, puis `participant_retire`, puis `main_liberee` s'il y a lieu (§ 3.16).
+**Diffusé à la séance** : `acces_retire`, puis `participant_retire`, puis `main_liberee` et `main_modifiee` s'il y a lieu (§ 3.16).
 
 **Erreurs**, dans l'ordre des contrôles (rien n'est écrit)
 
@@ -1433,6 +1440,59 @@ Ici, le 409 n'est pas une demande de confirmation.
 
 ---
 
+### 3.21 Prise de main (CU 2.6 et 2.7)
+
+Un concepteur demande la main, le responsable répond. Tant que quelqu'un a la main, **lui seul modifie le schéma**,
+responsable compris (RG-29). Une seule personne l'a à la fois dans un projet (RG-28). Une simple demande ne bloque rien.
+
+| Route | Effet | Droits | Succès |
+|---|---|---|---|
+| `POST /api/projets/{id_projet}/main/demandes` | demander la main ; le responsable l'obtient aussitôt | concepteur | 201 |
+| `DELETE /api/projets/{id_projet}/main/demandes/moi` | annuler sa propre demande | participant | 200 |
+| `POST /api/projets/{id_projet}/main/demandes/{id_prise}/acceptation` | donner la main ; elle est retirée à celui qui l'avait | responsable | 200 |
+| `POST /api/projets/{id_projet}/main/demandes/{id_prise}/refus` | refuser | responsable | 200 |
+| `DELETE /api/projets/{id_projet}/main` | rendre la main, ou la retirer | détenteur, ou responsable | 200 |
+
+Aucune n'a de corps. Toutes répondent **le nouvel état complet**, celui de `auth_ok` et de `main_modifiee` :
+
+```json
+{"detenteur": {"id_utilisateur": "c3df4e86-bfdf-4c7a-8f35-01dba3a8d64a", "login": "sasha_0612"},
+ "demandes": [{"id_utilisateur": "0b552f99-6972-4b22-a0da-f462dab18308", "login": "camille_0b92",
+               "id_prise": "6c52af65-384c-45e7-bb7e-ce8c7887ab4d", "date_demande": "2026-12-30T13:22:11.506105Z"}]}
+```
+
+`detenteur` est `null` quand la main est libre ; `demandes` va de la plus ancienne à la plus récente.
+
+**Erreurs** (rien n'est écrit), en plus de 401, 403 et 404 `"Projet introuvable."`
+
+| Code | `detail.code` | Cas |
+|---|---|---|
+| 409 | `MAIN_DEJA_OBTENUE` | demander alors qu'on a déjà la main |
+| 409 | `DEMANDE_DEJA_FAITE` | demander alors qu'on attend déjà une réponse |
+| 404 | `DEMANDE_INTROUVABLE` | demande inconnue dans ce projet, ou aucune demande à annuler |
+| 409 | `DEMANDE_TRAITEE` | demande déjà acceptée, refusée ou annulée |
+| 409 | `MAIN_LIBRE` | rendre ou retirer la main alors que personne ne l'a (double clic, main déjà libérée) |
+
+**Écritures refusées aux autres.** Ajout, modification et suppression de table, ajout et suppression de relation,
+disposition et import répondent, avant la validation du corps (sauf l'import, validé d'abord) :
+
+```json
+{"detail": {"code": "MAIN_DETENUE", "message": "sasha_0612 a la main : le schéma est en lecture seule pour les autres.",
+            "detenteur": {"id_utilisateur": "c3df4e86-bfdf-4c7a-8f35-01dba3a8d64a", "login": "sasha_0612"}}}
+```
+
+**Libération automatique (EX-17).** Après 30 s sans **aucun** onglet connecté au projet, la main est libérée (motif
+`DECONNEXION`) et une demande en attente est annulée. Recharger la page ne fait donc rien perdre. La main survit à un
+redémarrage du serveur : son détenteur a de nouveau 30 s pour se reconnecter. Un client qui n'utilise que les routes,
+sans ouvrir le canal, compte comme absent.
+
+**Écrit en base** : une ligne `prise_de_main` par demande, jamais effacée (P4), et les événements `MAIN_ATTRIBUEE` et
+`MAIN_LIBEREE` (`details` = `id_utilisateur_concerne`, `motif`). `numero_sequence` ne change pas.
+
+**Diffusé à la séance** : `main_liberee` ou `main_refusee` s'il y a lieu, puis `main_modifiee` (§ 3.16).
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -1442,12 +1502,12 @@ Ici, le 409 n'est pas une demande de confirmation.
 | `PUT /api/auth/mot-de-passe` | 401 → 422 (corps) → 429 → 422 (actuel faux, échec enregistré) → écriture |
 | `POST /api/projets` | 401 → 422 |
 | `GET /api/projets/{id}` | 401 → 404 → 403 |
-| `POST …/import` | 401 → 422 (corps) → 404 → 403 → 413 → 409 → écriture (422 si la base refuse) |
-| `POST …/tables` | 401 → 404 → 403 → 422 (corps) → 422 (nom, types, identifiants) → écriture (ajout ou restauration) |
-| `PATCH …/tables/{id_table}` | 401 → 404 → 403 → 422 (forme du changement) → 404 (table) → 404 (colonne) → 422 (RG-10, RG-11, RG-12, P3) → 409 → écriture |
-| `DELETE …/tables/{id_table}` | 401 → 404 → 403 → 422 (paramètres) → 404 (table) → 409 → écriture |
-| `POST …/relations` | 401 → 404 → 403 → 422 (corps) → 422 (éléments trouvés et actifs, identifiant libre, source ≠ cible, cible unique, nom libre) → avertissements → écriture |
-| `DELETE …/relations/{id_relation}` | 401 → 404 → 403 → 422 (paramètre) → 404 (relation) → écriture |
+| `POST …/import` | 401 → 422 (corps) → 404 → 403 → 409 (`MAIN_DETENUE`) → 413 → 409 (confirmation) → écriture (422 si la base refuse) |
+| `POST …/tables` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (corps) → 422 (nom, types, identifiants) → écriture (ajout ou restauration) |
+| `PATCH …/tables/{id_table}` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (forme du changement) → 404 (table) → 404 (colonne) → 422 (RG-10, RG-11, RG-12, P3) → 409 → écriture |
+| `DELETE …/tables/{id_table}` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (paramètres) → 404 (table) → 409 → écriture |
+| `POST …/relations` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (corps) → 422 (éléments trouvés et actifs, identifiant libre, source ≠ cible, cible unique, nom libre) → avertissements → écriture |
+| `DELETE …/relations/{id_relation}` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (paramètre) → 404 (relation) → écriture |
 | `POST …/versions` | 401 → 404 → 403 (participant) → 403 (responsable) → 422 (corps) → 422 (nom pris) → écriture |
 | `GET …/versions` | 401 → 404 → 403 → lecture |
 | `GET …/versions/{id_version}` | 401 → 404 (projet) → 403 → 404 (version) → lecture et événement `CONSULTATION` |
@@ -1455,8 +1515,12 @@ Ici, le 409 n'est pas une demande de confirmation.
 | `PATCH …/participants/{id_utilisateur}` | 401 → 404 (projet) → 403 → 422 (corps, identifiant) → 422 (`AUCUN_ROLE`) → 404 (participant) → écriture |
 | `PUT …/responsable` | 401 → 404 → 403 → 422 (corps) → 422 (`DEJA_RESPONSABLE`) → 422 (`NON_PARTICIPANT`) → 409 → écriture |
 | `DELETE …/participants/{id_utilisateur}` | 401 → 404 (projet) → 403 → 422 (identifiant) → 404 (participant) → 409 (responsable) → écriture |
-| `PATCH …/disposition` | 401 → 404 → 403 → 422 (corps) → 404 (tables) → écriture |
+| `PATCH …/disposition` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (corps) → 404 (tables) → écriture |
 | `GET …/participants` | 401 → 404 → 403 → lecture |
+| `POST …/main/demandes` | 401 → 404 → 403 → 409 → écriture |
+| `DELETE …/main/demandes/moi` | 401 → 404 (projet) → 403 → 404 (demande) → écriture |
+| `POST …/main/demandes/{id_prise}/acceptation` et `…/refus` | 401 → 404 (projet) → 403 → 422 (identifiant) → 404 (demande) → 409 → écriture |
+| `DELETE …/main` | 401 → 404 → 403 (participant) → 409 → 403 (détenteur ou responsable) → écriture |
 | WebSocket `…/temps-reel` | 4401 → 4404 → 4403 → `auth_ok` |
 
 ---
@@ -1483,7 +1547,11 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | RG-11 | Types de colonnes limités aux listes de ChartDB v1.20.1 selon le dialecte du projet (CU 2.1 étape 3) : 422 à l'ajout, avertissement à l'import |
 | RG-09 et P3 | Un identifiant supprimé peut resservir pour **restaurer** sa table dans le même projet (annuler une suppression) ; les autres cas restent refusés |
 | Version à l'import | Aucune (dossier, § 4.2.5) : `import_dump.id_version_produite` reste vide |
-| Prise de main (RG-29) | Non contrôlée (CU 2.6), pour l'ajout et la suppression de table comme pour la relation |
+| Main tenue par un autre (RG-29) | Le dossier laisse le code « à définir » : 409 `MAIN_DETENUE`, avec le détenteur. S'applique à toute écriture du schéma, import compris, et au responsable. La création d'une version, qui ne modifie pas le schéma, reste possible |
+| Le responsable demande la main (CU 2.6) | Il l'obtient aussitôt, sans se répondre à lui-même : non prévu par le dossier |
+| Demande d'un absent (CU 2.6) | Annulée après 30 s sans connexion, comme la main : le dossier ne parle que du détenteur |
+| Délai de 30 s (RG-28) | Compté depuis la fermeture du dernier onglet sur le projet, vérifié chaque seconde ; il repart en entier au redémarrage du serveur. Valeur « à valider avec le client » (cahier des charges) |
+| Natures d'événement (CU 2.6, 2.7) | `MAIN_ATTRIBUEE` et `MAIN_LIBEREE` ajoutées ; demandes, refus et annulations sont dans `prise_de_main` |
 | Sens d'une relation (CU 2.4) | Source = colonne qui porte la clé étrangère (côté many), cible = colonne référencée. L'éditeur retourne la relation si besoin, le serveur n'inverse rien |
 | Compatibilité de types (RG-13) | Non définie par le dossier : familles de types (`FAMILLES_TYPES`), avertissement `TYPE_INCOMPATIBLE` ou `TYPE_DIFFERENT`, jamais de refus. Nom `TYPE_DIFFERENT` proposé |
 | Identifiant de relation (P3) | La fiche dit « déjà utilisé dans le projet » ; la clé primaire de `relation` est globale, le refus l'est donc aussi. Pas de restauration |
@@ -1499,14 +1567,13 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Index d'une colonne supprimée | Aucune ligne modifiée (document CU 2.2). La table renvoyée par `PATCH` et l'opération l'omettent, mais `GET /api/projets/{id}` et le 409 de CU 2.3 le montrent encore avec un `fieldIds` amputé : leurs fonctions n'ont pas été modifiées |
 | Clé primaire (CU 2.2) | Seul l'indicateur des colonnes change ; l'ordre de `ids_colonnes` n'est pas conservé et les index `isPrimaryKey` ne sont pas touchés |
 | Colonne supprimée | Son identifiant ne peut pas resservir (P3) : pas de restauration d'une colonne seule |
-| Prise de main (RG-29) | Non contrôlée pour `PATCH` non plus (CU 2.6) |
 | Longueurs d'une version | Nom 100 caractères, description 500 : longueurs de `db/01_schema.sql`, le dossier ne les précise pas (§ 4.9.12, à valider) |
 | Unicité du nom d'une version (RG-18) | Comparaison **exacte**, casse comprise (contrainte `uq_version_nom`), à la différence des noms de tables (RG-10) |
 | Droit de créer une version | Responsable du projet seulement (CU 3.1) ; tout participant peut lister et consulter (CU 3.2) |
 | Invitation (CU 1.2) | Le dossier ne donne ni cas détaillé ni contrat (seulement la matrice des droits, RG-06 et l'événement `INVITATION`) : routes, réponses et codes d'erreur sont à valider et à ajouter aux chapitres 4 et 5 |
 | Liste des participants | Non prévue par le dossier : ouverte à tout participant |
 | Personne non participante à la transmission (CU 1.3) | 422 `NON_PARTICIPANT` (document V2.1). Le dossier V1.6, § 4.6.7, donne 404 `PARTICIPANT_INTROUVABLE` : à corriger dans le dossier |
-| `main_liberee` (CU 1.3) | Diffusé seulement si une prise de main **en cours** a pris fin (§ 5.1.10) ; le § 4.3.7 le prévoit aussi pour une simple demande, annulée ici sans message |
+| `main_liberee` (CU 1.3) | Diffusé seulement si une prise de main **en cours** a pris fin (§ 5.1.10) ; le § 4.3.7 le prévoit aussi pour une simple demande, annulée ici sans `main_liberee` ; `main_modifiee` donne la nouvelle liste |
 | `responsable_transmis` (CU 1.3) | Porte les deux participants complets ; le § 5.1.13 ne prévoit que les rôles de l'ancien |
 | Détails non fixés (CU 1.3) | Contenu de `nouveau_responsable` et `roles_ancien_apres` dans le 409, clés de `details` au journal ; un `PATCH` sans changement répond 200 et est journalisé : à valider |
 | `main_liberee` (CU 1.4) | Comme au CU 1.3, seulement si une prise **en cours** a pris fin (§ 5.1.12 ; le § 4.4.7 le prévoit aussi pour une simple demande). La personne retirée, déjà sortie de la séance, ne le reçoit pas |
@@ -1550,6 +1617,9 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
   `false` : pour cela, il faut retirer le participant (CU 1.4).
 - **Retirer un participant** : demander confirmation, puis `DELETE …/participants/{id_utilisateur}`, sans corps. À la
   réception de `acces_retire` ou d'un 4403, quitter le projet ; à celle de `participant_retire`, l'ôter de la liste.
+- **Prise de main** : afficher l'état de `auth_ok.main`, puis le **remplacer** à chaque `main_modifiee` ; `main_liberee` et
+  `main_refusee` ne servent qu'à dire pourquoi. Si `detenteur` est une autre personne, passer en lecture seule. Un 409
+  `MAIN_DETENUE` peut quand même arriver (la main vient de changer) : annuler la modification locale.
 - **Transmettre le rôle de responsable** : `PUT …/responsable`, sur 409 afficher les conséquences, puis renvoyer avec
   `confirme_transmission: true` **dans le corps** (et non dans la requête).
 - **Inviter** : `POST …/participants` avec le login exact et les deux rôles (booléens). Un login inconnu donne un 422 avec `detail.code` =

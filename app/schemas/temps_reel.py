@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, TypeAdapter
 
 from app.schemas.chartdb import Coordonnee, IdChartDB
 from app.schemas.participants import Participant
+from app.schemas.prise_de_main import EtatMain
 
 
 class Authentification(BaseModel):
@@ -39,6 +40,7 @@ class AuthOk(BaseModel):
     numero_sequence: int
     roles: Roles
     connectes: list[Connecte]
+    main: EtatMain
 
 
 class ParticipantAjoute(BaseModel):
@@ -76,15 +78,29 @@ class ParticipantRetire(BaseModel):
     id_utilisateur: UUID
 
 
-MotifFinMain = Literal["RETIREE", "RETRAIT"]
+MotifFinMain = Literal["RENDUE", "RETIREE", "DECONNEXION", "RETRAIT"]
 
 
 class MainLiberee(BaseModel):
-    """La prise de main en cours a été terminée par le serveur (RG-28)."""
+    """La personne n'a plus la main, et pourquoi (RG-28)."""
 
     type: Literal["main_liberee"] = "main_liberee"
     id_utilisateur: UUID
     motif: MotifFinMain
+
+
+class MainModifiee(BaseModel):
+    """Qui a la main et qui la demande : l'état complet, envoyé à chaque changement (CU 2.6 et 2.7)."""
+
+    type: Literal["main_modifiee"] = "main_modifiee"
+    main: EtatMain
+
+
+class MainRefusee(BaseModel):
+    """Le responsable a refusé la demande de main de cette personne (CU 2.6)."""
+
+    type: Literal["main_refusee"] = "main_refusee"
+    id_utilisateur: UUID
 
 
 class OperationAppliquee(BaseModel):
@@ -173,7 +189,7 @@ class CurseurRelaye(_Relaye):
     y: float
 
 
-CodeErreur = Literal["MESSAGE_INVALIDE", "TYPE_INCONNU", "MESSAGE_TROP_GROS", "DROIT_INSUFFISANT"]
+CodeErreur = Literal["MESSAGE_INVALIDE", "TYPE_INCONNU", "MESSAGE_TROP_GROS", "DROIT_INSUFFISANT", "MAIN_DETENUE"]
 
 
 class Erreur(BaseModel):

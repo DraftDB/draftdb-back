@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path
 
-from app.diffusion import SeancesRequete
+from app.diffusion import GardienRequete, SeancesRequete
 from app.repositories import DepotsRequete
 from app.routers.versions import GetProjetConsultable
 from app.schemas.participants import (
@@ -124,6 +124,7 @@ async def modifier(  # ruff: ignore[too-many-arguments, too-many-positional-argu
     id_participant: Annotated[UUID, Path(alias="id_utilisateur")],
     projet: GetProjetAdministrable,
     seances: SeancesRequete,
+    gardien: GardienRequete,
     taches: BackgroundTasks,
 ) -> ParticipantModifie:
     """Remplace les deux rôles d'un participant. Le changement vaut dès la requête suivante."""
@@ -133,6 +134,7 @@ async def modifier(  # ruff: ignore[too-many-arguments, too-many-positional-argu
     if resultat.main_liberee:
         liberation = MainLiberee(id_utilisateur=id_participant, motif="RETIREE")
         taches.add_task(seances.notifier, projet.id_projet, liberation)
+    taches.add_task(gardien.actualiser, projet.id_projet)  # sa prise ou sa demande de main a pu prendre fin
     return resultat
 
 
@@ -153,6 +155,7 @@ async def retirer(  # ruff: ignore[too-many-arguments, too-many-positional-argum
     id_participant: Annotated[UUID, Path(alias="id_utilisateur")],
     projet: GetProjetAdministrable,
     seances: SeancesRequete,
+    gardien: GardienRequete,
     taches: BackgroundTasks,
 ) -> ParticipantRetrait:
     """Retire la personne : son accès cesse aussitôt, ses connexions sont fermées (4403), ses contributions restent."""
@@ -165,6 +168,7 @@ async def retirer(  # ruff: ignore[too-many-arguments, too-many-positional-argum
     if resultat.main_liberee:
         liberation = MainLiberee(id_utilisateur=id_participant, motif="RETRAIT")
         taches.add_task(seances.notifier, projet.id_projet, liberation)
+    taches.add_task(gardien.actualiser, projet.id_projet)  # sa prise ou sa demande de main a pu prendre fin
     return resultat
 
 

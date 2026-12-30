@@ -1,9 +1,12 @@
-from fastapi import APIRouter, FastAPI, Request
+from collections.abc import AsyncIterator
+
+from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.config import API_PREFIX
+from app.repositories import FabriqueDepotsRequete
 from app.routers import (
     auth,
     disposition,
@@ -11,12 +14,14 @@ from app.routers import (
     imports,
     ouverture,
     participants,
+    prise_de_main,
     projets,
     relations,
     tables,
     temps_reel,
     versions,
 )
+from app.services.gardien_main import GardienMain
 from app.services.temps_reel import GestionnaireSeances
 
 
@@ -41,6 +46,13 @@ def create_app() -> FastAPI:
 
     # Séances temps réel en mémoire : une seule instance du serveur.
     application.state.seances = GestionnaireSeances()
+    gardien = GardienMain(application.state.seances)
+    application.state.gardien = gardien
+
+    async def garder_la_main(fabrique: FabriqueDepotsRequete) -> AsyncIterator[None]:
+        """Le gardien travaille du démarrage à l'arrêt du serveur, tant que l'engine est ouvert."""
+        async with gardien.en_service(fabrique):
+            yield  # ruff: ignore[yield-in-context-manager-in-async-generator] : FastAPI referme le générateur
 
     # Toutes les routes sont sous /api. Pour ajouter une route : créer
     # app/routers/<sujet>.py puis l'inclure ici (ex. projets.py pour DRAFTDB-8).
@@ -51,10 +63,11 @@ def create_app() -> FastAPI:
     api.include_router(imports.router)
     api.include_router(ouverture.router)
     api.include_router(participants.router)
+    api.include_router(prise_de_main.router)
     api.include_router(projets.router)
     api.include_router(relations.router)
     api.include_router(tables.router)
-    api.include_router(temps_reel.router)
+    api.include_router(temps_reel.router, dependencies=[Depends(garder_la_main, scope="lifespan")])
     api.include_router(versions.router)
     application.include_router(api)
     return application

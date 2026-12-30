@@ -16,6 +16,7 @@ from app.schemas.imports import ImportRequest, ImportResponse
 from app.schemas.types_colonnes import noms_types_personnalises, types_admis, types_inconnus
 from app.services.acces import charger_projet, exiger_participant, exiger_responsable
 from app.services.ecritures import refuser_ecriture
+from app.services.prise_de_main import exiger_main
 
 
 def avertissements_import(diagramme: Diagramme, dialecte: str) -> list[Avertissement]:
@@ -123,6 +124,7 @@ async def importer_diagramme(
     projet = await charger_projet(depots, id_projet, verrouiller=True)  # verrou : un seul import à la fois par projet
     await exiger_participant(depots, projet, id_utilisateur)
     exiger_responsable(projet, id_utilisateur)
+    await exiger_main(depots, id_projet, id_utilisateur)  # RG-29 : l'import remplace le schéma
 
     taille_max = get_settings().import_taille_max_octets
     if requete.fichier.taille_octets > taille_max:

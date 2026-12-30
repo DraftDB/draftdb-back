@@ -106,9 +106,6 @@ async def ajouter_relation(
     """
     id_projet = projet.id_projet
 
-    # RG-29 (prise de main, CU 2.6) : le contrôle « aucun autre concepteur ne détient la main » viendra ici.
-    # Il est grisé dans le dossier : il n'existe pas encore, il n'est pas réalisé.
-
     ligne = construire_lignes(Diagramme.model_construct(tables=[], relationships=[relation]), id_projet).relations[0]
     numero_sequence = projet.numero_sequence + 1  # le projet est verrouillé : personne d'autre ne le prend (RG-16)
     enregistree = relation.model_dump(by_alias=True, mode="json")
@@ -186,8 +183,6 @@ async def supprimer_relation(
     Les écritures forment un bloc indivisible ; cette fonction n'appelle pas commit() : `get_session_async` valide.
     """
     id_projet = projet.id_projet
-
-    # RG-29 (prise de main, CU 2.6) : le contrôle « aucun autre concepteur ne détient la main » viendra ici.
 
     avant = await _relation_visible(depots, id_projet, id_relation)
     if avant is None:

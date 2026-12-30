@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from app.routers import temps_reel as routeur
 from app.schemas.participants import Participant
+from app.schemas.prise_de_main import EtatMain, PersonneMain
 from app.schemas.temps_reel import (
     AccesRetire,
     Connecte,
@@ -25,6 +26,7 @@ from app.schemas.temps_reel import (
     RolesModifies,
 )
 from app.services import temps_reel
+from app.services.gardien_main import GardienMain
 from app.services.temps_reel import Connexion, GestionnaireSeances
 
 
@@ -54,6 +56,16 @@ class SocketFactice:
         return [m["type"] for m in self.recus]
 
 
+class MainLibre:
+    """Dépôt des prises de main d'un projet où personne n'a ni ne demande la main."""
+
+    async def lire_detenteur(self, id_projet):
+        return None
+
+    async def lister_demandes(self, id_projet):
+        return []
+
+
 async def _laisser_tourner():
     for _ in range(20):
         await asyncio.sleep(0)
@@ -76,7 +88,7 @@ def _connexion(socket, login="alice", id_utilisateur=None, concepteur=True):
 def _entrer(seances, id_projet, socket, **identite):
     connexion = _connexion(socket, **identite)
     seances.rejoindre(id_projet, connexion)
-    seances.accueillir(id_projet, connexion, 7)
+    seances.accueillir(id_projet, connexion, 7, EtatMain())
     return connexion
 
 
@@ -90,7 +102,7 @@ async def test_auth_ok_en_premier_meme_si_un_message_attend(seances):
     connexion = _connexion(socket)
     seances.rejoindre(projet, connexion)
     await seances.notifier(projet, Note())  # arrivé avant l'accueil : en file
-    seances.accueillir(projet, connexion, 7)
+    seances.accueillir(projet, connexion, 7, EtatMain())
     await _laisser_tourner()
     assert socket.types() == ["auth_ok", "note"]
     auth_ok = socket.recus[0]
@@ -279,7 +291,7 @@ async def test_deplacement_refuse_sans_le_role_de_concepteur(seances, duo):
     socket = SocketFactice()
     relecteur = _connexion(socket, concepteur=False)
     seances.rejoindre(projet, relecteur)
-    seances.accueillir(projet, relecteur, 0)
+    seances.accueillir(projet, relecteur, 0, EtatMain())
     await _laisser_tourner()
     sb.recus.clear()
     _envoyer(seances, projet, relecteur, {"type": "deplacement", "numero_sequence": 0, "tables": [{"id": "a", "x": 1, "y": 2}]})
@@ -444,7 +456,7 @@ async def test_roles_annonces_pendant_la_relecture_a_la_connexion(seances, monke
     class _Fabrique:
         @asynccontextmanager
         async def ouvrir(self):
-            yield SimpleNamespace(projets=_Projets())
+            yield SimpleNamespace(projets=_Projets(), prises_de_main=MainLibre())
 
     class _Socket(SocketFactice):
         trames = [{"type": "websocket.receive", "text": json.dumps({"type": "auth", "jeton_acces": "x"})}]
@@ -458,7 +470,7 @@ async def test_roles_annonces_pendant_la_relecture_a_la_connexion(seances, monke
     monkeypatch.setattr(routeur, "identifier", lambda reglages, jeton: SimpleNamespace(id_utilisateur=utilisateur))
     socket = _Socket()
 
-    await routeur._tenir_la_seance(socket, projet, _Fabrique(), seances, None)
+    await routeur._tenir_la_seance(socket, projet, _Fabrique(), GardienMain(seances), None)
 
     auth_ok = socket.recus[0]
     assert auth_ok["numero_sequence"] == 7
@@ -604,7 +616,7 @@ async def test_retrait_pendant_la_relecture(seances, monkeypatch):
     class _Fabrique:
         @asynccontextmanager
         async def ouvrir(self):
-            yield SimpleNamespace(projets=_Projets())
+            yield SimpleNamespace(projets=_Projets(), prises_de_main=MainLibre())
 
     class _Socket(SocketFactice):
         trames = [{"type": "websocket.receive", "text": json.dumps({"type": "auth", "jeton_acces": "x"})}]
@@ -618,7 +630,7 @@ async def test_retrait_pendant_la_relecture(seances, monkeypatch):
     monkeypatch.setattr(routeur, "identifier", lambda reglages, jeton: SimpleNamespace(id_utilisateur=utilisateur))
     socket = _Socket()
 
-    await routeur._tenir_la_seance(socket, projet, _Fabrique(), seances, None)
+    await routeur._tenir_la_seance(socket, projet, _Fabrique(), GardienMain(seances), None)
     await _laisser_tourner()
 
     assert socket.recus == [] and socket.codes == [4403]
@@ -642,7 +654,7 @@ async def test_adieu_survit_a_la_fin_de_la_route(seances):
     projet, utilisateur, socket = uuid4(), uuid4(), SocketLent()
     connexion = _connexion(socket, id_utilisateur=utilisateur)
     with seances.presence(projet, connexion):
-        seances.accueillir(projet, connexion, 7)
+        seances.accueillir(projet, connexion, 7, EtatMain())
         await _laisser_tourner()
         await seances.notifier(projet, _acces_retire(projet, utilisateur))
         await socket.en_cours.wait()
@@ -714,3 +726,50 @@ async def test_onglet_en_erreur_n_empeche_pas_les_autres(seances, monkeypatch, c
     assert sockets[2].types() == ["acces_retire"]
     assert "Dernier message non envoyé" in caplog.text and "Adieu impossible" in caplog.text
     assert len(seances.connexions(projet)) == 1  # l'observateur seul
+
+
+# --- État de la main dans la séance (CU 2.6) -----------------------------------------------------------------
+
+
+def _main(connexion):
+    return EtatMain(
+        detenteur=PersonneMain(id_utilisateur=connexion.connecte.id_utilisateur, login=connexion.connecte.login)
+    )
+
+
+async def test_etat_de_la_main_dans_auth_ok_puis_a_chaque_changement(seances):
+    projet, socket = uuid4(), SocketFactice()
+    alice = _entrer(seances, projet, socket)
+    seances.actualiser_main(projet, _main(alice))
+    seances.actualiser_main(projet, _main(alice))  # rien de neuf : pas de second message
+    await _laisser_tourner()
+    assert socket.recus[0]["main"] == {"detenteur": None, "demandes": []}
+    assert socket.types() == ["auth_ok", "main_modifiee"]
+    assert socket.recus[1]["main"]["detenteur"]["login"] == "alice"
+
+
+async def test_seul_le_detenteur_deplace_pendant_une_prise(seances):
+    projet, socket_a, socket_b = uuid4(), SocketFactice(), SocketFactice()
+    alice = _entrer(seances, projet, socket_a)
+    bob = _entrer(seances, projet, socket_b, login="bob")
+    seances.actualiser_main(projet, _main(alice))
+    deplacement = {"type": "deplacement", "numero_sequence": 7, "tables": [{"id": "t", "x": 1, "y": 2}]}
+    seances.recevoir(projet, bob, json.dumps(deplacement))
+    seances.recevoir(projet, alice, json.dumps(deplacement))
+    seances.recevoir(projet, bob, json.dumps({"type": "curseur", "x": 1, "y": 2}))
+    await _laisser_tourner()
+    assert "deplacement" not in socket_a.types() and "curseur" in socket_a.types()
+    assert [m["code"] for m in socket_b.recus if m["type"] == "erreur"] == ["MAIN_DETENUE"]
+    assert "deplacement" in socket_b.types()
+
+
+async def test_absent_seulement_sans_aucun_onglet(seances):
+    projet, personne = uuid4(), uuid4()
+    un = _entrer(seances, projet, SocketFactice(), id_utilisateur=personne)
+    deux = _entrer(seances, projet, SocketFactice(), id_utilisateur=personne)
+    seances.quitter(projet, un)
+    assert seances.absents == {}
+    seances.quitter(projet, deux)
+    assert list(seances.absents) == [(projet, personne)]
+    _entrer(seances, projet, SocketFactice(), id_utilisateur=personne)
+    assert seances.absents == {}

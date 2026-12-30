@@ -118,6 +118,10 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `PUT /api/projets/{id_projet}/responsable` | CU 1.3 Transmettre le rôle de responsable | responsable | 200 `{id_responsable, ancien_responsable}` (après un 409 de confirmation) |
 | `DELETE /api/projets/{id_projet}/participants/{id_utilisateur}` | CU 1.4 Retirer un participant | responsable | 200 `{id_utilisateur, main_liberee}` |
 | `PATCH /api/projets/{id_projet}/disposition` | CU 1.2 Enregistrer position, largeur et couleur de tables | concepteur | 200 `{numero_sequence, tables}` |
+| `POST /api/projets/{id_projet}/main/demandes` | CU 2.6 Demander la main | concepteur | 201 `{detenteur, demandes}` |
+| `DELETE /api/projets/{id_projet}/main/demandes/moi` | CU 2.6 Annuler sa demande | participant | 200 `{detenteur, demandes}` |
+| `POST /api/projets/{id_projet}/main/demandes/{id_prise}/acceptation` ou `/refus` | CU 2.6 Répondre à une demande | responsable | 200 `{detenteur, demandes}` |
+| `DELETE /api/projets/{id_projet}/main` | CU 2.7 Rendre la main, CU 2.6 la retirer | détenteur ou responsable | 200 `{detenteur, demandes}` |
 | WebSocket `/api/projets/{id_projet}/temps-reel` | CU 1.2 Canal de la séance : modifications du schéma, présents, invitations | participant | `auth_ok` puis les messages |
 
 ### Droits d'accès
@@ -143,11 +147,18 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `PUT /api/projets/{id}/responsable` | 401 | 403 | 403 | 403 | **oui** |
 | `DELETE /api/projets/{id}/participants/{id_utilisateur}` | 401 | 403 | 403 | 403 | **oui** |
 | `PATCH /api/projets/{id}/disposition` | 401 | 403 | 403 | **oui** | oui si concepteur |
+| `POST /api/projets/{id}/main/demandes` | 401 | 403 | 403 | **oui** | oui si concepteur |
+| `DELETE /api/projets/{id}/main/demandes/moi` | 401 | 403 | oui | oui | oui |
+| `POST /api/projets/{id}/main/demandes/{id_prise}/…` | 401 | 403 | 403 | 403 | **oui** |
+| `DELETE /api/projets/{id}/main` | 401 | 403 | 403 | s'il a la main | **oui** |
 
 Le « visiteur » est une requête sans JWT valide. Un utilisateur qui n'est pas dans le projet reçoit 403. Le
 responsable reçoit le rôle de concepteur à la création du projet ; seul ce rôle autorise la modification du schéma. Le responsable peut
 changer les rôles et transmettre le sien (CU 1.3), et retirer un participant (CU 1.4) : un changement vaut dès la requête
 suivante. Le responsable ne peut pas être retiré.
+
+Pendant une prise de main, seul le détenteur modifie le schéma : les autres, responsable compris, reçoivent 409
+`MAIN_DETENUE` (RG-29).
 
 ---
 
@@ -170,8 +181,8 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 | EX-05 | Être prévenu quand une modification pose problème | Should | CU 2.1 à 2.5 | 🟡 | Avertissements « table sans clé primaire » (ajout et modification), « relation incompatible » (modification), types incompatibles ou différents, relation en double et relation réflexive (ajout d'une relation), mots réservés et noms à protéger (ajout et import), types inconnus (import) ; vérification complète à faire |
 | EX-07 | Retrouver l'état du schéma à une date antérieure | Should | CU 1.6, 3.1 à 3.3 | 🟡 | Ouverture du dernier état ; création, liste et consultation des versions nommées (CU 3.1, 3.2) ; comparaison à faire (CU 3.3) |
 | EX-10 | Commenter une table ou une colonne | Should | CU 2.8, 2.9 | ⬜ | |
-| EX-16 | Prendre la main | Should | CU 2.6, 2.7 | ⬜ | |
-| EX-17 | La séance n'est pas bloquée si celui qui a la main part | Should | CU 2.6 | ⬜ | |
+| EX-16 | Prendre la main | Should | CU 2.6, 2.7 | 🟡 | Côté serveur : demander, accepter, refuser, rendre, retirer ; écritures des autres refusées ; affichage à faire côté front |
+| EX-17 | La séance n'est pas bloquée si celui qui a la main part | Should | CU 2.6 | ✅ | Main libérée après 30 s sans connexion |
 | EX-11 | Répondre à un commentaire et clôturer une discussion | Could | CU 2.9 à 2.11 | ⬜ | |
 | EX-12 | Discussion conservée si l'élément est renommé ou supprimé | Could | CU 2.8 | ⬜ | |
 | EX-13 | Retrouver les commentaires d'une version antérieure | Could | CU 3.2 | ⬜ | |
@@ -186,7 +197,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 |---|---|---|
 | **P0** Accéder à l'application | 0.1 Créer un compte · 0.2 S'authentifier · 0.3 Modifier son mot de passe | ⬜ |
 | **P1** Mettre en place un projet | **1.1 Créer un projet** ✅ · **1.2 Inviter un participant** ✅ · **1.3 Modifier les rôles** ✅ · **1.4 Retirer un participant** ✅ · **1.5 Importer le dump** ✅ · **1.6 Ouvrir un projet** ✅ | 6 sur 6 |
-| **P2** Concevoir le schéma en atelier | **2.1 Ajouter une table** ✅ · **2.2 Modifier une table et ses colonnes** ✅ · **2.3 Supprimer une table** ✅ · **2.4 Relier deux tables** ✅ (création et suppression ; modification d'une relation à faire) · 2.5 Vérifier la cohérence ⬜ · 2.6 Demander la main ⬜ · 2.7 Rendre la main ⬜ · 2.8 à 2.11 Discussions ⬜ | 4 sur 11 |
+| **P2** Concevoir le schéma en atelier | **2.1 Ajouter une table** ✅ · **2.2 Modifier une table et ses colonnes** ✅ · **2.3 Supprimer une table** ✅ · **2.4 Relier deux tables** ✅ (création et suppression ; modification d'une relation à faire) · 2.5 Vérifier la cohérence ⬜ · **2.6 Demander la main** ✅ · **2.7 Rendre la main** ✅ (côté serveur) · 2.8 à 2.11 Discussions ⬜ | 6 sur 11 |
 | **P3** Valider et livrer une évolution | **3.1 Créer une version nommée** ✅ · **3.2 Consulter une version antérieure** ✅ · 3.3 Comparer ⬜ · 3.4 Soumettre ⬜ · 3.5 Approuver ou refuser ⬜ · 3.6 Générer le script de migration ⬜ · 3.7 Exporter en SQL ⬜ | 2 sur 7 |
 
 ---
@@ -203,13 +214,12 @@ tourner en **une seule instance**. Le canal est décrit dans [`CONTRAT_API.md`](
 - Fait aussi : changement de rôles et transmission annoncés (`roles_modifies`, `responsable_transmis`, `main_liberee`),
   et droits de la séance mis à jour sans reconnexion.
 - Fait aussi : retrait d'un participant (`acces_retire`, `participant_retire`), avec fermeture de ses connexions en 4403.
-- À faire : prise de main et sa libération
-  automatique.
+- Fait aussi : prise de main (`main_modifiee`, `main_liberee`, `main_refusee`) et sa libération après 30 s d'absence.
 
 ---
 
 ## 6. Ce qui reste à faire côté API
 
-Dans l'ordre où le dossier les place : modification d'une relation (suite du CU 2.4, `PATCH` sur `…/relations/{id_relation}` : contrat à écrire ; la suppression, `DELETE`, est faite), vérification de cohérence (CU 2.5), prise
-de main et temps réel (CU 2.6 et 2.7), discussions (CU 2.8 à 2.11), comparaison, soumission et approbation des versions (CU 3.3 à 3.5),
+Dans l'ordre où le dossier les place : modification d'une relation (suite du CU 2.4, `PATCH` sur `…/relations/{id_relation}` : contrat à écrire ; la suppression, `DELETE`, est faite), vérification de cohérence (CU 2.5),
+discussions (CU 2.8 à 2.11), comparaison, soumission et approbation des versions (CU 3.3 à 3.5),
 génération des scripts de migration et export SQL (CU 3.6 et 3.7).

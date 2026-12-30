@@ -7,6 +7,7 @@ from fastapi import BackgroundTasks, Depends
 from starlette.requests import HTTPConnection
 
 from app.repositories import DepotsRequete
+from app.services.gardien_main import GardienMain
 from app.services.temps_reel import GestionnaireSeances
 
 
@@ -16,6 +17,14 @@ def get_seances(connexion: HTTPConnection) -> GestionnaireSeances:
 
 
 SeancesRequete = Annotated[GestionnaireSeances, Depends(get_seances)]
+
+
+def get_gardien(connexion: HTTPConnection) -> GardienMain:
+    """Le gardien de la main de l'application (`create_app`)."""
+    return connexion.app.state.gardien
+
+
+GardienRequete = Annotated[GardienMain, Depends(get_gardien)]
 
 
 async def diffuser_operations(  # ruff: ignore[unused-async] : `add_task` doit rester dans la boucle d'événements

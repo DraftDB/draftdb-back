@@ -72,8 +72,8 @@ app/
   database.py        DBEngine (engine asynchrone, asyncpg, dépendance de portée « lifespan ») + get_session_async : une session par requête, validée à la fin de la route (annulée sur erreur)
   security.py        get_current_user : identification par le JWT d'accès (en-tête Authorization: Bearer)
   diffusion.py       accès des routes aux séances temps réel
-  routers/           une route par sujet (auth, disposition, health, imports, ouverture, participants, projets, relations, tables, temps_reel, versions)
-  services/          logique métier (acces, auth, disposition, ecritures, importer, lecture, modification_table, participants, projets, relations, tables, temps_reel, versions) : AUCUNE requête SQL
+  routers/           une route par sujet (auth, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, tables, temps_reel, versions)
+  services/          logique métier (acces, auth, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, tables, temps_reel, versions) : AUCUNE requête SQL
   repositories/      persistance : seule couche qui écrit du SQL (un dépôt par domaine) ; `Depots` les regroupe, injecté par `DepotsRequete`
   schemas/           DTO Pydantic : objets ChartDB (chartdb.py), requêtes et réponses
   modeles/           modèles ORM des 19 tables (un fichier par domaine), décrivent db/01_schema.sql sans le créer
@@ -89,7 +89,8 @@ docker-compose.e2e.yml  base PostgreSQL jetable des tests e2e (port 5434)
 Pour ajouter une fonctionnalité : un fichier dans `app/routers/` (+ `app/services/` et `app/schemas/`),
 puis l'inclure dans `app/main.py`.
 Une route qui modifie le schéma porte `dependencies=DIFFUSION` (`app/diffusion.py`), pour que les participants
-connectés reçoivent l'opération.
+connectés reçoivent l'opération, et la dépendance `GetProjetModifiable` (`app/routers/tables.py`), qui la refuse si une
+autre personne a la main (RG-29).
 
 ## Lancer le projet
 
@@ -153,6 +154,8 @@ uv run pytest tests/test_x.py -v           # un fichier
   `POST /api/projets/{id}/participants` (responsable), `GET /api/projets/{id}/participants` (participant),
   `PATCH /api/projets/{id}/participants/{id_utilisateur}` et `PUT /api/projets/{id}/responsable` (CU 1.3, responsable),
   `DELETE /api/projets/{id}/participants/{id_utilisateur}` (CU 1.4, responsable ; jamais le responsable lui-même),
+  `POST /api/projets/{id}/main/demandes` (concepteur), `DELETE …/main/demandes/moi`, `POST …/main/demandes/{id_prise}/acceptation`
+  et `/refus` (responsable), `DELETE /api/projets/{id}/main` (détenteur ou responsable) (CU 2.6 et 2.7),
   WebSocket `/api/projets/{id}/temps-reel` (participant), `PATCH /api/projets/{id}/disposition` (concepteur).
 
 ## Base de données

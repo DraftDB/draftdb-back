@@ -22,7 +22,7 @@ flowchart LR
 - Le serveur **fait foi** (P2) : il vérifie les droits et les règles, et calcule lui-même les numéros de séquence.
 - La base ne contient que les données de DraftDB. Le serveur **ne se connecte jamais aux bases du client** et ne
   conserve jamais le contenu d'un dump (P6).
-- Temps réel : **REST écrit, WebSocket diffuse** (voir « Séances temps réel », § 4). La prise de main arrive ensuite (voir [§ 10](#10-limites-connues-et-évolutions-prévues)).
+- Temps réel : **REST écrit, WebSocket diffuse** (voir « Séances temps réel », § 4).
 
 ---
 
@@ -47,13 +47,16 @@ app/
     tables.py            POST /api/projets/{id_projet}/tables
                          PATCH /api/projets/{id_projet}/tables/{id_table}
                          DELETE /api/projets/{id_projet}/tables/{id_table}
-                         + la dépendance projet_modifiable
+                         + les dépendances projet_concepteur et projet_modifiable (personne d'autre n'a la main)
     relations.py         POST /api/projets/{id_projet}/relations (réutilise projet_modifiable de tables.py)
                          DELETE /api/projets/{id_projet}/relations/{id_relation}
     versions.py          POST et GET /api/projets/{id_projet}/versions, GET …/versions/{id_version}
                          + les dépendances projet_versionnable (responsable) et projet_consultable (participant)
     participants.py      POST, GET, PATCH et DELETE /api/projets/{id_projet}/participants, PUT …/responsable
                          + la dépendance projet_administrable (responsable)
+    prise_de_main.py     POST /api/projets/{id_projet}/main/demandes, DELETE …/demandes/moi,
+                         POST …/demandes/{id_prise}/acceptation et /refus, DELETE /api/projets/{id_projet}/main
+                         + la dépendance projet_participant
     temps_reel.py        WebSocket /api/projets/{id_projet}/temps-reel
     disposition.py       PATCH /api/projets/{id_projet}/disposition
 
@@ -72,6 +75,9 @@ app/
     participants.py      inviter_participant, lister_participants (CU 1.2), modifier_roles et transmettre_responsable
                          (CU 1.3), retirer_participant (CU 1.4)
     disposition.py       modifier_disposition : position, largeur et couleur des tables
+    prise_de_main.py     demander_main, accepter_demande, refuser_demande, annuler_demande, liberer_main (CU 2.6, 2.7),
+                         exiger_main (RG-29), lire_etat
+    gardien_main.py      GardienMain : annonce l'état de la main, la libère après 30 s d'absence (RG-28)
     temps_reel.py        GestionnaireSeances et Connexion (séances en mémoire), lire_acces
 
   repositories/          couche 3 : persistance. Seule couche qui écrit du SQL (SQLAlchemy, modèles ORM)
@@ -81,7 +87,7 @@ app/
     erreurs.py           ValeurRefusee, ContrainteViolee, ErreurBase : les erreurs de la base, vues des services
     utilisateurs.py      UtilisateurRepository : comptes, compte par son login, compteur d'échecs et blocage
     sessions.py          SessionRepository : connexions ouvertes, rotation et fermeture
-    prises_de_main.py    PriseDeMainRepository : terminer une prise de main, annuler une demande (CU 1.3 et 1.4)
+    prises_de_main.py    PriseDeMainRepository : demandes, prise en cours et leur fin (CU 1.3, 1.4, 2.6 et 2.7)
     projets.py           ProjetRepository : projet (lecture, verrou FOR UPDATE, création), participations et rôles
     historique.py        HistoriqueRepository : opérations numérotées (RG-16) et journal d'activité
     schema.py            SchemaRepository : tables et index (lecture du schéma, contrôles, ajout, restauration,
@@ -110,9 +116,10 @@ app/
     participants.py      Invitation, Participant, ListeParticipants, ModificationRoles, ParticipantModifie,
                          ParticipantRetrait, Transmission, TransmissionFaite
     disposition.py       DispositionModification, DispositionModifiee
+    prise_de_main.py     EtatMain, PersonneMain, DemandeMain
     temps_reel.py        messages du canal temps réel
 
-  diffusion.py           SeancesRequete, et diffuser_operations (dépendance DIFFUSION des routes d'écriture)
+  diffusion.py           SeancesRequete, GardienRequete, et diffuser_operations (dépendance DIFFUSION des routes d'écriture)
     regles.py            règles de nommage (RG-10), Avertissement, avertissements de nommage, de clé primaire et de relation
                          (compatibilité de types : FAMILLES_TYPES, compatibilite_types)
     mots_reserves.py     mots réservés de MySQL 8.4 et de PostgreSQL 16 (avec leur source)
@@ -301,6 +308,26 @@ dépendance `DIFFUSION` (`app/diffusion.py`), placée dans le décorateur d'une 
 ni le corps des routes ni la signature des services ne changent. **Toute nouvelle route qui modifie le schéma doit la
 porter** (`tests/test_diffusion.py` le vérifie pour les routeurs qu'il liste : y ajouter les nouveaux).
 
+### Prise de main (CU 2.6 et 2.7)
+
+**La base fait foi**, sous le verrou du projet : la main ne peut pas changer pendant qu'une modification s'écrit, et deux
+acceptations simultanées passent l'une après l'autre. `projet_modifiable` appelle `exiger_main` : toute route qui modifie
+le schéma doit utiliser cette dépendance (l'import, qui a ses propres contrôles, appelle `exiger_main` lui-même).
+
+Un `GardienMain` par application (`application.state.gardien`) fait deux choses :
+
+- **Annoncer.** Après la validation d'une route qui peut changer la main, `actualiser` relit l'état en base et le confie à
+  la séance, qui ne diffuse que s'il a changé. Lecture et dépôt se font sous un verrou par projet, que prend aussi
+  l'arrivée d'une connexion : un état périmé ne peut pas passer après un plus récent. La séance garde ce dernier état
+  pour refuser les `deplacement` des autres sans lire la base.
+- **Libérer.** La séance note dans `absents` depuis quand une personne n'a plus aucun onglet. Chaque seconde, le gardien
+  libère la main (et annule la demande) de celles absentes depuis 30 s, après avoir pris le verrou du projet et vérifié
+  qu'elles ne sont pas revenues. Au démarrage, il surveille toutes les prises et demandes en cours. Une base en panne ne
+  l'arrête pas : il réessaie.
+
+Il démarre et s'arrête avec le serveur, par une dépendance de portée « lifespan » (`app/main.py`), avant la fermeture de
+l'engine. Ses écritures passent par `FabriqueDepots.ecrire()`, une transaction courte hors de toute requête.
+
 ## 5. Identification et droits
 
 ### Identification (CU 0.1 à 0.3)
@@ -346,6 +373,7 @@ Pour respecter l'ordre, les routes `tables` et `relations` utilisent une **dépe
 401  get_current_user          (dépendance)
 404  charger_projet            (dépendance projet_modifiable)
 403  exiger_concepteur         (dépendance projet_modifiable)
+409  exiger_main               (dépendance projet_modifiable : une autre personne a la main, RG-29)
 422  validation du corps       (Pydantic, après les dépendances)
 422  règles lues en base       (service : nom libre RG-10, types admis RG-11, identifiants P3 / restauration RG-09 ;
                                  pour une relation : éléments actifs, identifiant libre, source ≠ cible, cible unique RG-13, nom libre)
@@ -558,8 +586,8 @@ sequenceDiagram
 
 La source est la colonne qui porte la clé étrangère (côté many), la cible la colonne référencée (RG-13) : l'éditeur
 retourne la relation avant l'envoi si besoin, le serveur n'inverse rien. Types, clé primaire et unicité sont relus dans la
-base sous verrou (P2), pas pris dans le corps. Le contrôle de la prise de main (RG-29, CU 2.6) est marqué par un
-commentaire dans le service : il n'existe pas encore. Les avertissements ne bloquent pas : la relation est créée.
+base sous verrou (P2), pas pris dans le corps. La prise de main (RG-29) est contrôlée par
+`projet_modifiable`. Les avertissements ne bloquent pas : la relation est créée.
 
 ### Importer un dump (CU 1.5)
 
@@ -601,11 +629,11 @@ Corps d'erreur : `{"detail": …}`.
 | Sujet | État |
 |---|---|
 | Authentification | Réalisée (CU 0.1 à 0.3). Pas de mot de passe oublié (aucun e-mail), pas de limite du nombre d'inscriptions, connexions expirées jamais purgées. |
-| Temps réel | Modifications du schéma, connectés et invitations diffusés ; présence, déplacements et curseurs relayés ; changements de rôles et retraits annoncés. Prise de main à venir. Une seule instance du serveur. |
+| Temps réel | Modifications du schéma, connectés et invitations diffusés ; présence, déplacements et curseurs relayés ; changements de rôles et retraits annoncés. Prise de main annoncée. Une seule instance du serveur. |
 | Ordre des annonces de rôles | Deux changements presque simultanés sur la même personne peuvent être annoncés dans l'ordre inverse de leur validation : seule la copie de la séance serait fausse, jusqu'au prochain changement ou à la reconnexion ; la base et les routes restent justes. |
 | Retrait d'un participant | Une requête de la personne déjà passée aux contrôles peut se terminer. La fermeture partant après la réponse, une personne réinvitée et reconnectée entre les deux pourrait recevoir un 4403 ; la reconnexion suivante est acceptée. Le dernier message est perdu si le serveur s'arrête. |
 | Nom d'un auteur retiré (RG-07) | Les contributions restent, mais aucune route ne donne le login d'une personne retirée. |
-| Prise de main (RG-29) | Non contrôlée : l'ajout, la modification et la suppression de table, et l'ajout et la suppression de relation, ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
+| Prise de main | Les 30 s partent quand le serveur voit la connexion se fermer : après une coupure réseau brutale, il ne la voit qu'à l'échec du ping d'uvicorn (20 s d'intervalle, 20 s d'attente). |
 | Contrôles de cohérence complets | Non réalisés (CU 2.5). Existent : avertissement « table sans clé primaire », avertissements de nommage et de type, et à l'ajout d'une relation `TYPE_INCOMPATIBLE`, `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE`, `RELATION_REFLEXIVE` (EX-05). |
 | Modification d'une relation | Non réalisée : le contrat de `PATCH` sur `…/relations/{id_relation}` n'est pas écrit. |
 | Suppression d'une relation | `DELETE …/relations/{id_relation}` retire la ligne `relation` (pas de date de suppression sur cette table) ; l'état avant reste dans l'opération. Choix à valider, le dossier ne décrit pas ce cas. |
