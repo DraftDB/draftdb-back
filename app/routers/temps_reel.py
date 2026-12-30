@@ -7,14 +7,15 @@ from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisco
 from pydantic import ValidationError
 
 from app.config import Settings, get_settings
-from app.diffusion import SeancesRequete
+from app.diffusion import GardienRequete
 from app.repositories import FabriqueDepots, FabriqueDepotsRequete
 from app.schemas.temps_reel import Authentification, Connecte
 from app.security import identifier
+from app.services.gardien_main import GardienMain
+from app.services.prise_de_main import lire_etat
 from app.services.temps_reel import (
     FERMETURE_NON_IDENTIFIE,
     Connexion,
-    GestionnaireSeances,
     RefusCanalError,
     lire_acces,
 )
@@ -63,20 +64,23 @@ async def _tenir_la_seance(
     socket: WebSocket,
     id_projet: UUID,
     fabrique: FabriqueDepots,
-    seances: GestionnaireSeances,
+    gardien: GardienMain,
     reglages: Settings,
 ) -> None:
     """Fait entrer la connexion dans la séance du projet et l'y garde jusqu'à sa déconnexion."""
+    seances = gardien.seances
     connexion = await _identifier_participant(socket, id_projet, fabrique, reglages)
     with seances.presence(id_projet, connexion):
         # Relecture APRÈS avoir rejoint la séance : une opération est soit dans le numéro lu, soit dans la file,
         # et les rôles ne peuvent pas être périmés.
         avant = connexion.connecte
-        async with fabrique.ouvrir() as depots:
-            login, roles, numero_sequence = await lire_acces(depots, id_projet, avant.id_utilisateur)
-        if connexion.connecte is avant:  # sinon des rôles plus récents ont été annoncés pendant la relecture
-            connexion.connecte = avant.model_copy(update={"login": login, **roles.model_dump()})
-        seances.accueillir(id_projet, connexion, numero_sequence)
+        async with gardien.verrou(id_projet):  # l'état de la main lu ici n'est pas dépassé par une annonce
+            async with fabrique.ouvrir() as depots:
+                login, roles, numero_sequence = await lire_acces(depots, id_projet, avant.id_utilisateur)
+                main = await lire_etat(depots, id_projet)
+            if connexion.connecte is avant:  # sinon des rôles plus récents ont été annoncés pendant la relecture
+                connexion.connecte = avant.model_copy(update={"login": login, **roles.model_dump()})
+            seances.accueillir(id_projet, connexion, numero_sequence, main)
         while (trame := await socket.receive())["type"] != "websocket.disconnect":
             seances.recevoir(id_projet, connexion, trame.get("text"))
 
@@ -86,7 +90,7 @@ async def temps_reel(
     socket: WebSocket,
     id_projet: UUID,
     fabrique: FabriqueDepotsRequete,
-    seances: SeancesRequete,
+    gardien: GardienRequete,
     reglages: Annotated[Settings, Depends(get_settings)],
 ) -> None:
     """Canal d'un projet (CU 1.2) : le serveur y pousse les nouvelles de la séance. Une connexion par onglet.
@@ -97,7 +101,7 @@ async def temps_reel(
     """
     await socket.accept()
     try:
-        await _tenir_la_seance(socket, id_projet, fabrique, seances, reglages)
+        await _tenir_la_seance(socket, id_projet, fabrique, gardien, reglages)
     except RefusCanalError as refus:
         with suppress(WebSocketDisconnect, RuntimeError):  # le client est peut-être déjà parti
             await socket.close(refus.code)

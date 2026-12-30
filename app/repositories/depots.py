@@ -14,7 +14,7 @@ from typing import Annotated
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.database import AsyncDBSession, DBEngine
+from app.database import AsyncDBSession, DBEngine, transaction_de_requete
 from app.repositories.colonnes import ColonneRepository
 from app.repositories.historique import HistoriqueRepository
 from app.repositories.imports import ImportRepository
@@ -60,7 +60,7 @@ DepotsRequete = Annotated[Depots, Depends(get_depots)]
 
 
 class FabriqueDepots:
-    """Ouvre des dépôts sur une session courte, hors du cycle d'une requête HTTP (canal temps réel).
+    """Ouvre des dépôts sur une session courte, hors du cycle d'une requête HTTP (canal temps réel, gardien).
 
     Un WebSocket reste ouvert longtemps : la session de la requête retiendrait une connexion du pool tout ce temps.
     """
@@ -74,9 +74,15 @@ class FabriqueDepots:
         async with AsyncSession(self._engine, expire_on_commit=False) as session:
             yield Depots(session)
 
+    @asynccontextmanager
+    async def ecrire(self) -> AsyncGenerator[Depots]:
+        """Pour des écritures : validées à la sortie, toutes annulées en cas d'erreur, comme pour une requête."""
+        async with AsyncSession(self._engine, expire_on_commit=False) as session, transaction_de_requete(session):
+            yield Depots(session)
+
 
 def get_fabrique_depots(engine: DBEngine) -> FabriqueDepots:
     return FabriqueDepots(engine)
 
 
-FabriqueDepotsRequete = Annotated[FabriqueDepots, Depends(get_fabrique_depots)]
+FabriqueDepotsRequete = Annotated[FabriqueDepots, Depends(get_fabrique_depots, scope="lifespan")]

@@ -12,12 +12,13 @@ from app.schemas.tables import TableAjout, TableSupprimee
 from app.security import CurrentUser
 from app.services.acces import charger_projet, exiger_concepteur
 from app.services.modification_table import modifier_table
+from app.services.prise_de_main import exiger_main
 from app.services.tables import ajouter_table, supprimer_table
 
 router = APIRouter(tags=["Tables"])
 
 
-async def projet_modifiable(
+async def projet_concepteur(
     id_projet: UUID,
     depots: DepotsRequete,
     id_utilisateur: CurrentUser,
@@ -30,6 +31,19 @@ async def projet_modifiable(
     """
     projet = await charger_projet(depots, id_projet, verrouiller=True)
     await exiger_concepteur(depots, projet, id_utilisateur)
+    return projet
+
+
+GetProjetConcepteur = Annotated[ProjetOuvertComplet, Depends(projet_concepteur)]
+
+
+async def projet_modifiable(
+    depots: DepotsRequete,
+    id_utilisateur: CurrentUser,
+    projet: GetProjetConcepteur,
+) -> ProjetOuvertComplet:
+    """Exige en plus que personne d'autre n'ait la main (RG-29). À mettre sur toute route qui modifie le schéma."""
+    await exiger_main(depots, projet.id_projet, id_utilisateur)
     return projet
 
 

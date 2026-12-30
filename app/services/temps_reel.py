@@ -18,6 +18,7 @@ from fastapi import WebSocketDisconnect
 from pydantic import BaseModel, ValidationError
 
 from app.repositories import Depots
+from app.schemas.prise_de_main import EtatMain
 from app.schemas.temps_reel import (
     LECTEUR_MESSAGE,
     AccesRetire,
@@ -31,6 +32,7 @@ from app.schemas.temps_reel import (
     Deplacement,
     DeplacementRelaye,
     Erreur,
+    MainModifiee,
     MessageClient,
     OperationAppliquee,
     Presence,
@@ -232,6 +234,9 @@ class GestionnaireSeances:
 
     def __init__(self) -> None:
         self._seances: dict[UUID, dict[UUID, Connexion]] = {}
+        self._mains: dict[UUID, EtatMain] = {}  # dernier état annoncé à chaque séance ouverte
+        # (projet, personne) sans aucune connexion, et depuis quand : lu par le gardien de la main (RG-28).
+        self.absents: dict[tuple[UUID, UUID], float] = {}
         # Référence forte : une fois la route finie, plus rien d'autre ne retient une connexion et sa tâche d'adieu.
         self._adieux: set[asyncio.Task] = set()
 
@@ -241,18 +246,33 @@ class GestionnaireSeances:
     def rejoindre(self, id_projet: UUID, connexion: Connexion) -> None:
         """À partir de cet appel, la file de la connexion reçoit les messages du projet."""
         self._seances.setdefault(id_projet, {})[connexion.id_connexion] = connexion
+        self.absents.pop((id_projet, connexion.connecte.id_utilisateur), None)
 
-    def accueillir(self, id_projet: UUID, connexion: Connexion, numero_sequence: int) -> None:
+    def surveiller(self, id_projet: UUID, id_utilisateur: UUID) -> None:
+        """Note l'absence de la personne si aucun de ses onglets n'est connecté ; une absence déjà notée est gardée."""
+        if all(c.connecte.id_utilisateur != id_utilisateur for c in self.connexions(id_projet)):
+            self.absents.setdefault((id_projet, id_utilisateur), horloge())
+
+    def actualiser_main(self, id_projet: UUID, etat: EtatMain) -> None:
+        """Annonce le nouvel état de la main à la séance. Sans effet s'il n'a pas changé ou si personne n'est là."""
+        if self._mains.get(id_projet, etat) != etat:
+            self._mains[id_projet] = etat
+            self._deposer(id_projet, MainModifiee(main=etat))
+
+    def accueillir(self, id_projet: UUID, connexion: Connexion, numero_sequence: int, main: EtatMain) -> None:
         """Envoie `auth_ok` en premier à la nouvelle connexion, et annonce son arrivée aux autres."""
         if connexion.fermee:  # fermée pendant la relecture (accès retiré) : l'annoncer créerait un fantôme
             return
         connecte = connexion.connecte
+        self._mains.setdefault(id_projet, main)
+        self.actualiser_main(id_projet, main)
         connexion.demarrer(
             AuthOk(
                 id_connexion=connexion.id_connexion,
                 numero_sequence=numero_sequence,
                 roles=Roles(**connecte.model_dump(include=set(Roles.model_fields))),
                 connectes=[c.connecte for c in self.connexions(id_projet)],
+                main=main,
             ).model_dump_json(),
         )
         self._deposer(id_projet, ConnexionOuverte(connexion=connecte), sauf=connexion.id_connexion)
@@ -265,6 +285,8 @@ class GestionnaireSeances:
             return
         if not seance:
             del self._seances[id_projet]
+            self._mains.pop(id_projet, None)
+        self.surveiller(id_projet, connexion.connecte.id_utilisateur)
         self._deposer(id_projet, ConnexionFermee(id_connexion=connexion.id_connexion))
 
     @contextmanager
@@ -282,6 +304,8 @@ class GestionnaireSeances:
             return
         try:
             message = lire_message(texte, connexion.connecte)
+            if isinstance(message, Deplacement):
+                self._exiger_main(id_projet, connexion.connecte.id_utilisateur)
         except MessageRefuseError as refus:
             erreur = Erreur(code=refus.code, message=refus.message)
             connexion.deposer(erreur.model_dump_json(), durable=False)
@@ -292,6 +316,12 @@ class GestionnaireSeances:
         auteur = {"id_connexion": connexion.id_connexion, "id_utilisateur": connexion.connecte.id_utilisateur}
         relaye = _RELAIS[type(message)].model_validate({**message.model_dump(exclude={"type"}), **auteur})
         self._deposer(id_projet, relaye, sauf=connexion.id_connexion, durable=False)
+
+    def _exiger_main(self, id_projet: UUID, id_utilisateur: UUID) -> None:
+        """Pendant une prise de main, seul le détenteur déplace les tables (RG-29)."""
+        main = self._mains.get(id_projet)
+        if main is not None and main.detenteur is not None and main.detenteur.id_utilisateur != id_utilisateur:
+            raise MessageRefuseError("MAIN_DETENUE", f"{main.detenteur.login} a la main.")
 
     async def notifier(self, id_projet: UUID, message: BaseModel) -> None:
         """Message durable à toute la séance du projet (sans effet si personne n'est connecté).

@@ -290,6 +290,11 @@ async def test_retrait_acces_refuse_partout(client_db, monde, db_session):
         ("patch", "/participants/{id_utilisateur}"): {},
         ("delete", "/participants/{id_utilisateur}"): None,
         ("put", "/responsable"): {},
+        ("post", "/main/demandes"): None,
+        ("delete", "/main/demandes/moi"): None,
+        ("post", "/main/demandes/{id_prise}/acceptation"): None,
+        ("post", "/main/demandes/{id_prise}/refus"): None,
+        ("delete", "/main"): None,
     }
     # Garde-fou : une nouvelle route de projet doit être ajoutée à la liste.
     declarees = {
@@ -303,7 +308,7 @@ async def test_retrait_acces_refuse_partout(client_db, monde, db_session):
     assert (await _retirer(client_db, monde)).status_code == 200
 
     for (methode, chemin), corps in routes.items():
-        url = base + chemin.format(id_table=i("t_x"), id_relation=i("r_x"), id_version=autre, id_utilisateur=autre)
+        url = base + chemin.format(id_table=i("t_x"), id_relation=i("r_x"), id_version=autre, id_utilisateur=autre, id_prise=autre)
         options = {} if corps is None else {"json": corps}
         r = await client_db.request(methode.upper(), url, headers=jeton, **options)
         assert r.status_code == 403, (methode, chemin, r.text)
