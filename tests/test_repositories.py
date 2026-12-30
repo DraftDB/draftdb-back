@@ -115,6 +115,18 @@ async def test_modifier_roles_d_une_seule_participation(depots, monde):
 
 
 @integration
+async def test_supprimer_une_seule_participation(depots, monde):
+    p, relecteur, responsable = monde["projet"], monde["relecteur"], monde["responsable"]
+    autre = await _autre_projet(depots, monde)
+
+    await depots.projets.supprimer_participation(relecteur, p)
+
+    assert await depots.projets.lire_participation(relecteur, p) is None
+    assert await depots.projets.est_participant(responsable, p) is True  # autre personne
+    assert await _roles(depots, relecteur, autre) == (False, True)  # autre projet
+
+
+@integration
 async def test_changer_responsable(depots, monde):
     autre = await _autre_projet(depots, monde)
 

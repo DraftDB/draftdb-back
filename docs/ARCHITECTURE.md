@@ -52,7 +52,7 @@ app/
                          DELETE /api/projets/{id_projet}/relations/{id_relation}
     versions.py          POST et GET /api/projets/{id_projet}/versions, GET …/versions/{id_version}
                          + les dépendances projet_versionnable (responsable) et projet_consultable (participant)
-    participants.py      POST, GET et PATCH /api/projets/{id_projet}/participants, PUT …/responsable
+    participants.py      POST, GET, PATCH et DELETE /api/projets/{id_projet}/participants, PUT …/responsable
                          + la dépendance projet_administrable (responsable)
     temps_reel.py        WebSocket /api/projets/{id_projet}/temps-reel
     disposition.py       PATCH /api/projets/{id_projet}/disposition
@@ -70,7 +70,7 @@ app/
     relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles), supprimer_relation (+ _relation_visible)
     versions.py          creer_version (CU 3.1), lister_versions et consulter_version (CU 3.2)
     participants.py      inviter_participant, lister_participants (CU 1.2), modifier_roles et transmettre_responsable
-                         (CU 1.3)
+                         (CU 1.3), retirer_participant (CU 1.4)
     disposition.py       modifier_disposition : position, largeur et couleur des tables
     temps_reel.py        GestionnaireSeances et Connexion (séances en mémoire), lire_acces
 
@@ -81,7 +81,7 @@ app/
     erreurs.py           ValeurRefusee, ContrainteViolee, ErreurBase : les erreurs de la base, vues des services
     utilisateurs.py      UtilisateurRepository : comptes, compte par son login, compteur d'échecs et blocage
     sessions.py          SessionRepository : connexions ouvertes, rotation et fermeture
-    prises_de_main.py    PriseDeMainRepository : terminer une prise de main, annuler une demande (CU 1.3)
+    prises_de_main.py    PriseDeMainRepository : terminer une prise de main, annuler une demande (CU 1.3 et 1.4)
     projets.py           ProjetRepository : projet (lecture, verrou FOR UPDATE, création), participations et rôles
     historique.py        HistoriqueRepository : opérations numérotées (RG-16) et journal d'activité
     schema.py            SchemaRepository : tables et index (lecture du schéma, contrôles, ajout, restauration,
@@ -108,7 +108,7 @@ app/
     relations.py         RelationAjout, RelationAjoutee, RelationSupprimee
     versions.py          VersionCreation, VersionCreee, VersionResume, VersionConsultee
     participants.py      Invitation, Participant, ListeParticipants, ModificationRoles, ParticipantModifie,
-                         Transmission, TransmissionFaite
+                         ParticipantRetrait, Transmission, TransmissionFaite
     disposition.py       DispositionModification, DispositionModifiee
     temps_reel.py        messages du canal temps réel
 
@@ -281,6 +281,14 @@ séquence : une nouvelle est ainsi soit dans ce qu'elle lit, soit dans sa file.
 diffuser. Si l'annonce passe pendant la relecture faite à la connexion, la relecture, plus ancienne, est ignorée.
 `notifier` ne lève jamais : une panne n'empêche pas les tâches de fond suivantes.
 
+**Retrait d'un participant (CU 1.4).** `AccesRetire` n'est pas diffusé : `notifier` congédie toutes les connexions de la
+personne, puis les sort de la séance, sans `await`, si bien qu'aucune annonce suivante ne les atteint. `fermer` abandonne
+la file ; `Connexion.congedier`, lui, envoie un dernier message puis ferme en 4403, dans une **tâche d'adieu** que ni
+`quitter`, ni `fermer`, ni la fin de la route n'annulent. Le gestionnaire en garde une référence jusqu'à sa fin. Si
+`auth_ok` n'est pas encore parti, la connexion est fermée sans message. `accueillir` et `recevoir` ignorent une
+connexion fermée : une personne retirée pendant la relecture n'est pas annoncée, et ses trames en attente ne sont plus
+relayées.
+
 Une route annonce un message par une tâche de fond (`BackgroundTasks`) : elle part après la validation de la
 transaction, et jamais si la route échoue.
 
@@ -319,7 +327,7 @@ déclenche une vérification factice, pour que le temps de réponse n'apprenne p
 |---|---|---|
 | `charger_projet` | (404 si le projet n'existe pas) | toutes les routes sur un projet |
 | `exiger_participant` | l'utilisateur ne participe pas au projet (le responsable est toujours accepté) | ouverture, import, versions, liste des participants |
-| `exiger_responsable` | l'utilisateur n'est pas le responsable du projet | import, création d'une version, invitation, changement de rôles, transmission |
+| `exiger_responsable` | l'utilisateur n'est pas le responsable du projet | import, création d'une version, invitation, changement de rôles, transmission, retrait |
 | `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) ; un non-participant est refusé de la même façon | ajout, modification et suppression de table, ajout et suppression de relation |
 
 Le responsable n'est concepteur que s'il a ce rôle : il le reçoit à la création du projet (CU 1.1) et peut l'ajuster (CU 1.3).
@@ -593,8 +601,10 @@ Corps d'erreur : `{"detail": …}`.
 | Sujet | État |
 |---|---|
 | Authentification | Réalisée (CU 0.1 à 0.3). Pas de mot de passe oublié (aucun e-mail), pas de limite du nombre d'inscriptions, connexions expirées jamais purgées. |
-| Temps réel | Modifications du schéma, connectés et invitations diffusés ; présence, déplacements et curseurs relayés ; changements de rôles annoncés. Prise de main à venir. Une seule instance du serveur. |
+| Temps réel | Modifications du schéma, connectés et invitations diffusés ; présence, déplacements et curseurs relayés ; changements de rôles et retraits annoncés. Prise de main à venir. Une seule instance du serveur. |
 | Ordre des annonces de rôles | Deux changements presque simultanés sur la même personne peuvent être annoncés dans l'ordre inverse de leur validation : seule la copie de la séance serait fausse, jusqu'au prochain changement ou à la reconnexion ; la base et les routes restent justes. |
+| Retrait d'un participant | Une requête de la personne déjà passée aux contrôles peut se terminer. La fermeture partant après la réponse, une personne réinvitée et reconnectée entre les deux pourrait recevoir un 4403 ; la reconnexion suivante est acceptée. Le dernier message est perdu si le serveur s'arrête. |
+| Nom d'un auteur retiré (RG-07) | Les contributions restent, mais aucune route ne donne le login d'une personne retirée. |
 | Prise de main (RG-29) | Non contrôlée : l'ajout, la modification et la suppression de table, et l'ajout et la suppression de relation, ne vérifient pas qu'un autre concepteur détient la main (CU 2.6). |
 | Contrôles de cohérence complets | Non réalisés (CU 2.5). Existent : avertissement « table sans clé primaire », avertissements de nommage et de type, et à l'ajout d'une relation `TYPE_INCOMPATIBLE`, `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE`, `RELATION_REFLEXIVE` (EX-05). |
 | Modification d'une relation | Non réalisée : le contrat de `PATCH` sur `…/relations/{id_relation}` n'est pas écrit. |
@@ -613,7 +623,7 @@ Corps d'erreur : `{"detail": …}`.
 
 ## Tests
 
-576 tests (au 29/12/2026), en deux familles :
+808 tests (au 29/12/2026), en deux familles :
 
 - **Sans base** : validation des objets ChartDB (`tests/test_import_diagramme.py`, `tests/test_table_ajout.py`),
   traduction en lignes de tables, route de santé avec une session factice.

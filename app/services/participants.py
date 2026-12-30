@@ -1,4 +1,5 @@
-"""Participants d'un projet : inviter, lister (CU 1.2), modifier les rôles et transmettre le rôle (CU 1.3).
+"""Participants d'un projet : inviter, lister (CU 1.2), modifier les rôles, transmettre le rôle (CU 1.3), retirer
+(CU 1.4).
 
 Les lectures et les écritures passent par les dépôts (app/repositories) : ce module ne contient aucune requête.
 """
@@ -16,6 +17,7 @@ from app.schemas.participants import (
     ModificationRoles,
     Participant,
     ParticipantModifie,
+    ParticipantRetrait,
     Transmission,
 )
 from app.schemas.projets import ProjetOuvertComplet
@@ -34,6 +36,13 @@ def _aucun_role() -> HTTPException:  # RG-06
     return HTTPException(
         status_code=422,
         detail={"code": "AUCUN_ROLE", "message": "Attribuez au moins un rôle : concepteur ou relecteur."},
+    )
+
+
+def _participant_introuvable() -> HTTPException:  # la personne est désignée par l'URL : 404
+    return HTTPException(
+        status_code=404,
+        detail={"code": "PARTICIPANT_INTROUVABLE", "message": "Cette personne ne participe pas au projet."},
     )
 
 
@@ -134,11 +143,8 @@ async def modifier_roles(
     if not (roles.est_concepteur or roles.est_relecteur):
         raise _aucun_role()
     participation = await depots.projets.lire_participation(id_participant, projet.id_projet)
-    if participation is None:  # la personne est désignée par l'URL : 404
-        raise HTTPException(
-            status_code=404,
-            detail={"code": "PARTICIPANT_INTROUVABLE", "message": "Cette personne ne participe pas au projet."},
-        )
+    if participation is None:
+        raise _participant_introuvable()
     main_liberee = False
     try:
         await depots.projets.modifier_roles(id_participant, projet.id_projet, **roles.model_dump())
@@ -167,6 +173,50 @@ async def modifier_roles(
         ),
         main_liberee=main_liberee,
     )
+
+
+async def retirer_participant(
+    depots: Depots,
+    projet: ProjetOuvertComplet,
+    id_responsable: UUID,
+    id_participant: UUID,
+) -> ParticipantRetrait:
+    """Retire la personne du projet et trace l'événement RETRAIT (RG-30, P4) ; ses contributions restent (RG-07).
+
+    Sa prise de main prend fin dans la même transaction (RG-28). Le responsable n'est jamais retiré, pas même par
+    lui-même : il doit d'abord transmettre son rôle. Le projet a été chargé avec verrou, donc une transmission
+    simultanée ne peut pas désigner la personne entre le contrôle et la suppression. Le numéro de séquence ne change
+    pas (RG-16).
+    """
+    participation = await depots.projets.lire_participation(id_participant, projet.id_projet)
+    if participation is None:
+        raise _participant_introuvable()
+    if id_participant == projet.id_responsable:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "RESPONSABLE_NON_RETIRABLE",
+                "message": "Le responsable ne peut pas être retiré : transmettez d'abord son rôle.",
+            },
+        )
+    main_liberee = False
+    try:
+        main_liberee = await _terminer_main(depots, projet.id_projet, id_participant, "RETRAIT")
+        await depots.projets.supprimer_participation(id_participant, projet.id_projet)
+        await depots.historique.inscrire_evenement(
+            "RETRAIT",
+            {
+                "id_utilisateur_concerne": str(id_participant),
+                "login": participation["login"],
+                "avant": {cle: participation[cle] for cle in ("est_concepteur", "est_relecteur")},
+            },
+            id_responsable,
+            projet.id_projet,
+        )
+    except (ContrainteViolee, ValeurRefusee) as err:
+        await refuser_ecriture(depots, err, "Retrait refusé")
+
+    return ParticipantRetrait(id_utilisateur=id_participant, main_liberee=main_liberee)
 
 
 async def transmettre_responsable(

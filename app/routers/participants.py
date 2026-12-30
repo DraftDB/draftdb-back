@@ -12,17 +12,26 @@ from app.schemas.participants import (
     ModificationRoles,
     Participant,
     ParticipantModifie,
+    ParticipantRetrait,
     Transmission,
     TransmissionFaite,
 )
 from app.schemas.projets import ProjetOuvertComplet
-from app.schemas.temps_reel import MainLiberee, ParticipantAjoute, ResponsableTransmis, RolesModifies
+from app.schemas.temps_reel import (
+    AccesRetire,
+    MainLiberee,
+    ParticipantAjoute,
+    ParticipantRetire,
+    ResponsableTransmis,
+    RolesModifies,
+)
 from app.security import CurrentUser
 from app.services.acces import charger_projet, exiger_responsable
 from app.services.participants import (
     inviter_participant,
     lister_participants,
     modifier_roles,
+    retirer_participant,
     transmettre_responsable,
 )
 
@@ -123,6 +132,38 @@ async def modifier(  # ruff: ignore[too-many-arguments, too-many-positional-argu
     taches.add_task(seances.notifier, projet.id_projet, RolesModifies(participant=resultat.participant))
     if resultat.main_liberee:
         liberation = MainLiberee(id_utilisateur=id_participant, motif="RETIREE")
+        taches.add_task(seances.notifier, projet.id_projet, liberation)
+    return resultat
+
+
+@router.delete(
+    "/projets/{id_projet}/participants/{id_utilisateur}",  # ruff: ignore[fast-api-unused-path-parameter]
+    summary="Retirer un participant (CU 1.4)",
+    responses={
+        401: {"description": "Utilisateur non identifié"},
+        403: {"description": "N'est pas le responsable du projet"},
+        404: {"description": "Projet introuvable ; la personne ne participe pas au projet (PARTICIPANT_INTROUVABLE)"},
+        409: {"description": "La personne est le responsable du projet (RESPONSABLE_NON_RETIRABLE)"},
+        422: {"description": "Identifiant invalide (pas un UUID) ; valeur refusée par la base"},
+    },
+)
+async def retirer(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    depots: DepotsRequete,
+    id_utilisateur: CurrentUser,
+    id_participant: Annotated[UUID, Path(alias="id_utilisateur")],
+    projet: GetProjetAdministrable,
+    seances: SeancesRequete,
+    taches: BackgroundTasks,
+) -> ParticipantRetrait:
+    """Retire la personne : son accès cesse aussitôt, ses connexions sont fermées (4403), ses contributions restent."""
+    resultat = await retirer_participant(depots, projet, id_utilisateur, id_participant)
+    # Les tâches partent dans l'ordre, après la validation de la transaction. La première sort la personne de la
+    # séance : les suivantes ne l'atteignent plus.
+    acces = AccesRetire(id_projet=projet.id_projet, id_utilisateur=id_participant)
+    taches.add_task(seances.notifier, projet.id_projet, acces)
+    taches.add_task(seances.notifier, projet.id_projet, ParticipantRetire(id_utilisateur=id_participant))
+    if resultat.main_liberee:
+        liberation = MainLiberee(id_utilisateur=id_participant, motif="RETRAIT")
         taches.add_task(seances.notifier, projet.id_projet, liberation)
     return resultat
 

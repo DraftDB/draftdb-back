@@ -4,6 +4,7 @@ Le canal lui-même (ouverture, codes de fermeture) est testé de bout en bout : 
 """
 
 import asyncio
+import gc
 import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -15,7 +16,14 @@ from pydantic import BaseModel
 
 from app.routers import temps_reel as routeur
 from app.schemas.participants import Participant
-from app.schemas.temps_reel import Connecte, ResponsableTransmis, RolesModifies
+from app.schemas.temps_reel import (
+    AccesRetire,
+    Connecte,
+    MainLiberee,
+    ParticipantRetire,
+    ResponsableTransmis,
+    RolesModifies,
+)
 from app.services import temps_reel
 from app.services.temps_reel import Connexion, GestionnaireSeances
 
@@ -455,3 +463,254 @@ async def test_roles_annonces_pendant_la_relecture_a_la_connexion(seances, monke
     auth_ok = socket.recus[0]
     assert auth_ok["numero_sequence"] == 7
     assert auth_ok["roles"] == {"est_concepteur": False, "est_relecteur": True, "est_responsable": False}
+
+
+# --- Retrait d'un participant (CU 1.4) -----------------------------------------------------------------------
+
+
+class SocketLent(SocketFactice):
+    """L'envoi d'`acces_retire` attend `feu_vert` : de quoi agir pendant l'adieu."""
+
+    def __init__(self):
+        super().__init__()
+        self.feu_vert = asyncio.Event()
+        self.en_cours = asyncio.Event()
+
+    async def send_text(self, data):
+        if json.loads(data)["type"] == "acces_retire":
+            self.en_cours.set()
+            await self.feu_vert.wait()
+        await super().send_text(data)
+
+
+def _acces_retire(projet, utilisateur):
+    return AccesRetire(id_projet=projet, id_utilisateur=utilisateur)
+
+
+async def _deux_onglets(seances, sockets=None):
+    """Deux onglets de la personne à retirer et un observateur, messages d'arrivée déjà consommés."""
+    projet, utilisateur = uuid4(), uuid4()
+    sockets = sockets or [SocketFactice(), SocketFactice()]
+    onglets = [_entrer(seances, projet, s, id_utilisateur=utilisateur) for s in sockets]
+    observateur = SocketFactice()
+    _entrer(seances, projet, observateur, login="bob")
+    await _laisser_tourner()
+    for socket in (*sockets, observateur):
+        socket.recus.clear()
+    return projet, utilisateur, onglets, sockets, observateur
+
+
+def _departs(socket):
+    return sorted(m["id_connexion"] for m in socket.recus if m["type"] == "connexion_fermee")
+
+
+async def test_acces_retire_ferme_tous_les_onglets(seances):
+    projet, utilisateur, _, sockets, _ = await _deux_onglets(seances)
+    await seances.notifier(projet, Note())  # encore en file au moment du retrait : abandonnée
+    await seances.notifier(projet, _acces_retire(projet, utilisateur))
+    await _laisser_tourner()
+
+    attendu = {"type": "acces_retire", "id_projet": str(projet), "id_utilisateur": str(utilisateur)}
+    for socket in sockets:
+        assert socket.recus == [attendu]
+        assert socket.codes == [4403]
+
+
+async def test_les_autres_sont_prevenus_du_retrait(seances):
+    projet, utilisateur, onglets, sockets, observateur = await _deux_onglets(seances)
+    await seances.notifier(projet, _acces_retire(projet, utilisateur))
+    await seances.notifier(projet, ParticipantRetire(id_utilisateur=utilisateur))
+    await seances.notifier(projet, MainLiberee(id_utilisateur=utilisateur, motif="RETRAIT"))
+    await _laisser_tourner()
+
+    assert observateur.types() == ["connexion_fermee", "connexion_fermee", "participant_retire", "main_liberee"]
+    assert _departs(observateur) == sorted(str(c.id_connexion) for c in onglets)
+    assert observateur.codes == []
+    for socket in sockets:
+        assert socket.types() == ["acces_retire"]
+
+
+async def test_retrait_autre_projet_intact(seances):
+    projet, utilisateur, _, _, _ = await _deux_onglets(seances)
+    ailleurs = SocketFactice()
+    connexion = _entrer(seances, uuid4(), ailleurs, id_utilisateur=utilisateur)
+    await _laisser_tourner()
+
+    await seances.notifier(projet, _acces_retire(projet, utilisateur))
+    await _laisser_tourner()
+
+    assert ailleurs.types() == ["auth_ok"] and ailleurs.codes == []
+    assert not connexion.fermee
+
+
+async def test_retrait_sans_seance(seances):
+    projet = uuid4()
+    await seances.notifier(projet, _acces_retire(projet, uuid4()))
+    assert projet not in seances._seances and not seances._adieux
+
+
+async def test_retrait_client_bloque_quand_meme_ferme(seances, monkeypatch):
+    monkeypatch.setattr(temps_reel, "DELAI_ENVOI_S", 0.01)
+    projet, utilisateur, _, sockets, _ = await _deux_onglets(seances)
+    sockets[0].bloque = True
+
+    await seances.notifier(projet, _acces_retire(projet, utilisateur))
+    await asyncio.sleep(0.05)
+
+    assert sockets[0].recus == [] and sockets[0].codes == [4403]
+
+
+async def test_message_ignore_apres_la_fermeture(seances):
+    projet, utilisateur, onglets, sockets, observateur = await _deux_onglets(seances)
+    await seances.notifier(projet, _acces_retire(projet, utilisateur))
+    await _laisser_tourner()
+    observateur.recus.clear()
+
+    _envoyer(seances, projet, onglets[0], {"type": "curseur", "x": 1, "y": 2})
+    _envoyer(seances, projet, onglets[0], "pas du JSON")
+    await _laisser_tourner()
+
+    assert observateur.recus == []
+    assert sockets[0].types() == ["acces_retire"]
+
+
+async def test_retrait_avant_le_depart_d_auth_ok(seances):
+    projet, utilisateur, socket = uuid4(), uuid4(), SocketFactice()
+    _entrer(seances, projet, socket, id_utilisateur=utilisateur)  # la tâche d'écriture n'a pas encore tourné
+
+    await seances.notifier(projet, _acces_retire(projet, utilisateur))
+    await _laisser_tourner()
+
+    assert socket.recus == [] and socket.codes == [4403]
+
+
+async def test_retrait_pendant_la_relecture(seances, monkeypatch):
+    projet, utilisateur, observateur = uuid4(), uuid4(), SocketFactice()
+    _entrer(seances, projet, observateur, login="bob")
+    await _laisser_tourner()
+    observateur.recus.clear()
+    lectures = []
+
+    class _Projets:
+        async def lire(self, id_projet):
+            return {"id_responsable": uuid4(), "numero_sequence": 7}
+
+        async def lire_participation(self, id_utilisateur, id_projet):
+            lectures.append(id_utilisateur)
+            if len(lectures) == 2:  # la relecture : le retrait est annoncé avant qu'elle ne rende la participation
+                await seances.notifier(projet, _acces_retire(projet, utilisateur))
+            return {"login": "alice", "est_concepteur": True, "est_relecteur": False}
+
+    class _Fabrique:
+        @asynccontextmanager
+        async def ouvrir(self):
+            yield SimpleNamespace(projets=_Projets())
+
+    class _Socket(SocketFactice):
+        trames = [{"type": "websocket.receive", "text": json.dumps({"type": "auth", "jeton_acces": "x"})}]
+
+        async def receive(self):
+            if self.trames:
+                return self.trames.pop()
+            await _laisser_tourner()
+            return {"type": "websocket.disconnect"}
+
+    monkeypatch.setattr(routeur, "identifier", lambda reglages, jeton: SimpleNamespace(id_utilisateur=utilisateur))
+    socket = _Socket()
+
+    await routeur._tenir_la_seance(socket, projet, _Fabrique(), seances, None)
+    await _laisser_tourner()
+
+    assert socket.recus == [] and socket.codes == [4403]
+    assert "connexion_ouverte" not in observateur.types()
+
+
+async def test_adieu_survit_a_quitter_et_fermer(seances):
+    projet, utilisateur, onglets, sockets, _ = await _deux_onglets(seances, [SocketLent()])
+    await seances.notifier(projet, _acces_retire(projet, utilisateur))
+    await sockets[0].en_cours.wait()
+
+    seances.quitter(projet, onglets[0])
+    onglets[0].fermer(1013)
+    sockets[0].feu_vert.set()
+    await _laisser_tourner()
+
+    assert sockets[0].types() == ["acces_retire"] and sockets[0].codes == [4403]
+
+
+async def test_adieu_survit_a_la_fin_de_la_route(seances):
+    projet, utilisateur, socket = uuid4(), uuid4(), SocketLent()
+    connexion = _connexion(socket, id_utilisateur=utilisateur)
+    with seances.presence(projet, connexion):
+        seances.accueillir(projet, connexion, 7)
+        await _laisser_tourner()
+        await seances.notifier(projet, _acces_retire(projet, utilisateur))
+        await socket.en_cours.wait()
+    socket.feu_vert.set()
+    await _laisser_tourner()
+
+    assert socket.types() == ["auth_ok", "acces_retire"] and socket.codes == [4403]
+
+
+async def test_adieu_garde_une_reference_forte(seances):
+    projet, utilisateur, socket = uuid4(), uuid4(), SocketLent()
+    _entrer(seances, projet, socket, id_utilisateur=utilisateur)  # aucune référence à la connexion n'est gardée
+    await _laisser_tourner()
+    await seances.notifier(projet, _acces_retire(projet, utilisateur))
+    await socket.en_cours.wait()
+    assert len(seances._adieux) == 1
+
+    gc.collect()
+    socket.feu_vert.set()
+    await _laisser_tourner()
+
+    assert socket.types() == ["auth_ok", "acces_retire"] and socket.codes == [4403]
+    assert not seances._adieux
+
+
+async def test_un_seul_depart_annonce_par_onglet(seances):
+    projet, utilisateur, onglets, _, observateur = await _deux_onglets(seances)
+    await seances.notifier(projet, _acces_retire(projet, utilisateur))
+    for connexion in onglets:  # la fin de chaque route
+        seances.quitter(projet, connexion)
+    await _laisser_tourner()
+
+    assert _departs(observateur) == sorted(str(c.id_connexion) for c in onglets)
+
+
+@pytest.mark.parametrize("avant", [True, False], ids=["avant_le_retrait", "pendant_l_adieu"])
+async def test_onglet_parti_de_lui_meme_pendant_le_retrait(seances, avant):
+    projet, utilisateur, onglets, sockets, observateur = await _deux_onglets(seances, [SocketLent(), SocketFactice()])
+    parti, reste = sockets
+
+    if avant:
+        seances.quitter(projet, onglets[0])
+    await seances.notifier(projet, _acces_retire(projet, utilisateur))
+    if not avant:
+        await parti.en_cours.wait()
+        parti.erreur = True  # le socket est rompu : l'adieu échoue
+        seances.quitter(projet, onglets[0])
+    parti.feu_vert.set()
+    await _laisser_tourner()
+
+    assert _departs(observateur) == sorted(str(c.id_connexion) for c in onglets)
+    assert reste.types() == ["acces_retire"] and reste.codes == [4403]
+
+
+async def test_onglet_en_erreur_n_empeche_pas_les_autres(seances, monkeypatch, caplog):
+    sockets = [SocketFactice(), SocketFactice(), SocketFactice()]
+    projet, utilisateur, onglets, _, _ = await _deux_onglets(seances, sockets)
+    sockets[0].erreur = True
+
+    def _panne(*args):
+        raise RuntimeError("panne")
+
+    monkeypatch.setattr(onglets[1], "congedier", _panne)
+
+    await seances.notifier(projet, _acces_retire(projet, utilisateur))
+    await _laisser_tourner()
+
+    assert [s.codes for s in sockets] == [[4403], [4403], [4403]]
+    assert sockets[2].types() == ["acces_retire"]
+    assert "Dernier message non envoyé" in caplog.text and "Adieu impossible" in caplog.text
+    assert len(seances.connexions(projet)) == 1  # l'observateur seul

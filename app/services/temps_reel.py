@@ -20,6 +20,7 @@ from pydantic import BaseModel, ValidationError
 from app.repositories import Depots
 from app.schemas.temps_reel import (
     LECTEUR_MESSAGE,
+    AccesRetire,
     AuthOk,
     CodeErreur,
     Connecte,
@@ -122,7 +123,7 @@ def lire_message(texte: str | None, auteur: Connecte) -> MessageClient:
     return message
 
 
-class Connexion:
+class Connexion:  # pylint: disable=too-many-instance-attributes
     """Un onglet connecté : son identité, sa file d'envoi et la tâche qui la vide."""
 
     def __init__(self, socket: Socket, connecte: Connecte) -> None:
@@ -132,6 +133,7 @@ class Connexion:
         self._ecriture: asyncio.Task | None = None
         self._fermeture: asyncio.Task | None = None
         self._fermee = False
+        self._premier_parti = False  # `auth_ok` a commencé à partir
         self._recus: deque[float] = deque()  # instants des messages de la dernière seconde
 
     def dans_le_rythme(self) -> bool:
@@ -147,6 +149,11 @@ class Connexion:
     @property
     def id_connexion(self) -> UUID:
         return self.connecte.id_connexion
+
+    @property
+    def fermee(self) -> bool:
+        """Plus rien n'est envoyé à cette connexion ni accepté d'elle."""
+        return self._fermee
 
     def deposer(self, message: str, *, durable: bool = True) -> None:
         """Met le message en file. File pleine : un message éphémère est perdu, un durable ferme la connexion."""
@@ -166,6 +173,7 @@ class Connexion:
     async def _ecrire(self, message: str) -> None:
         try:
             while True:
+                self._premier_parti = True
                 async with asyncio.timeout(DELAI_ENVOI_S):
                     await self._socket.send_text(message)
                 message = await self._file.get()
@@ -176,7 +184,11 @@ class Connexion:
             self.fermer(FERMETURE_ERREUR)
 
     def arreter(self) -> None:
-        """Plus aucun envoi : la file est abandonnée et la tâche d'écriture annulée."""
+        """Plus aucun envoi : la file est abandonnée et la tâche d'écriture annulée.
+
+        Seule la tâche d'écriture est annulée, jamais l'adieu lancé par `congedier` : ni `quitter`, ni `fermer`, ni
+        la fin de la route ne doivent empêcher le dernier message de partir.
+        """
         self._fermee = True
         if self._ecriture is not None and self._ecriture is not asyncio.current_task():
             self._ecriture.cancel()
@@ -186,6 +198,28 @@ class Connexion:
         if not self._fermee:
             self.arreter()
             self._fermeture = asyncio.create_task(self._fermer_socket(code))
+
+    def congedier(self, message: str, code: int) -> asyncio.Task | None:
+        """Abandonne la file, envoie `message` en dernier puis ferme avec `code`, sans attendre.
+
+        Renvoie la tâche d'adieu, dont l'appelant doit garder une référence, ou None si la connexion est déjà fermée.
+        """
+        if self._fermee:
+            return None
+        ecriture = self._ecriture
+        self.arreter()
+        return asyncio.create_task(self._dire_adieu(ecriture, message, code))
+
+    async def _dire_adieu(self, ecriture: asyncio.Task | None, message: str, code: int) -> None:
+        if ecriture is not None:
+            await asyncio.wait([ecriture], timeout=DELAI_ENVOI_S)  # jamais deux envois à la fois
+        if self._premier_parti:  # sinon on ferme sans message : `auth_ok` reste toujours le premier
+            try:
+                async with asyncio.timeout(DELAI_ENVOI_S):
+                    await self._socket.send_text(message)
+            except (TimeoutError, WebSocketDisconnect, RuntimeError, OSError):
+                journal.exception("Dernier message non envoyé à la connexion %s", self.id_connexion)
+        await self._fermer_socket(code)
 
     async def _fermer_socket(self, code: int) -> None:
         with suppress(Exception):  # le client est peut-être déjà parti
@@ -198,6 +232,8 @@ class GestionnaireSeances:
 
     def __init__(self) -> None:
         self._seances: dict[UUID, dict[UUID, Connexion]] = {}
+        # Référence forte : une fois la route finie, plus rien d'autre ne retient une connexion et sa tâche d'adieu.
+        self._adieux: set[asyncio.Task] = set()
 
     def connexions(self, id_projet: UUID) -> list[Connexion]:
         return list(self._seances.get(id_projet, {}).values())
@@ -208,6 +244,8 @@ class GestionnaireSeances:
 
     def accueillir(self, id_projet: UUID, connexion: Connexion, numero_sequence: int) -> None:
         """Envoie `auth_ok` en premier à la nouvelle connexion, et annonce son arrivée aux autres."""
+        if connexion.fermee:  # fermée pendant la relecture (accès retiré) : l'annoncer créerait un fantôme
+            return
         connecte = connexion.connecte
         connexion.demarrer(
             AuthOk(
@@ -240,7 +278,7 @@ class GestionnaireSeances:
 
     def recevoir(self, id_projet: UUID, connexion: Connexion, texte: str | None) -> None:
         """Message d'un client : relayé aux **autres** connexions du projet, sans rien lire ni écrire en base."""
-        if not connexion.dans_le_rythme():
+        if connexion.fermee or not connexion.dans_le_rythme():  # des trames peuvent suivre la fermeture
             return
         try:
             message = lire_message(texte, connexion.connecte)
@@ -261,12 +299,37 @@ class GestionnaireSeances:
         `async` pour qu'une tâche de fond l'exécute dans la boucle d'événements, et non dans un fil à part.
         Ne lève jamais : la requête a déjà réussi, et une erreur empêcherait les tâches de fond suivantes.
         Un changement de rôles est d'abord recopié dans les connexions concernées, puis annoncé.
+        `AccesRetire` fait exception : il ne va qu'à la personne retirée, dont les connexions sont fermées (CU 1.4).
         """
         try:
-            self._actualiser_roles(id_projet, message)
-            self._deposer(id_projet, message)
+            if isinstance(message, AccesRetire):
+                self._retirer_acces(id_projet, message)
+            else:
+                self._actualiser_roles(id_projet, message)
+                self._deposer(id_projet, message)
         except Exception:  # ruff: ignore[blind-except]  # pylint: disable=broad-exception-caught
             journal.exception("Notification impossible pour le projet %s", id_projet)
+
+    def _retirer_acces(self, id_projet: UUID, message: AccesRetire) -> None:
+        """Congédie tous les onglets de la personne et les sort de la séance, sans `await` (CU 1.4).
+
+        Aucune annonce suivante ne peut donc plus les atteindre. Une erreur sur un onglet n'arrête pas les autres.
+        """
+        visees = [c for c in self.connexions(id_projet) if c.connecte.id_utilisateur == message.id_utilisateur]
+        texte = message.model_dump_json()
+        for connexion in visees:  # tous congédiés d'abord : aucun ne reçoit le départ des autres
+            try:
+                if (adieu := connexion.congedier(texte, FERMETURE_NON_PARTICIPANT)) is not None:
+                    self._adieux.add(adieu)
+                    adieu.add_done_callback(self._adieux.discard)
+            except Exception:  # ruff: ignore[blind-except]  # pylint: disable=broad-exception-caught
+                journal.exception("Adieu impossible à la connexion %s", connexion.id_connexion)
+                connexion.fermer(FERMETURE_NON_PARTICIPANT)  # l'accès est retiré : fermer même sans message
+        for connexion in visees:
+            try:
+                self.quitter(id_projet, connexion)
+            except Exception:  # ruff: ignore[blind-except]  # pylint: disable=broad-exception-caught
+                journal.exception("Départ impossible de la connexion %s", connexion.id_connexion)
 
     def _actualiser_roles(self, id_projet: UUID, message: BaseModel) -> None:
         """Recopie les rôles annoncés dans toutes les connexions des personnes concernées (CU 1.3).

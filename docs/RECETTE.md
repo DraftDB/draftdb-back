@@ -12,7 +12,8 @@ l'automatise. Il sert de référence pour la recette : on y voit ce qui est rejo
 - **Périmètre** : les CU dont la route est dans `develop`, soit les CU 1.1, 1.5, 1.6, 2.1 et 2.3 (sprint 1) et les
   CU 2.2, 2.4 et 3.1 (sprint 2). Les CU **3.2** (route livrée, tests à écrire), **2.5** et **3.3** (rien côté
   serveur, ou calcul fait dans le navigateur) ne sont pas encore traités ici. Le CU **1.2** a des tests, mais son
-  cahier (DRAFTDB-104) n'est pas encore disponible. Il en est de même du CU **1.3** (cahier DRAFTDB-108).
+  cahier (DRAFTDB-104) n'est pas encore disponible. Il en est de même des CU **1.3** (cahier DRAFTDB-108) et **1.4**
+  (cahier DRAFTDB-112).
 
 ## Lire ce document
 
@@ -378,6 +379,26 @@ CU 2.6 n'existant pas.
 | `test_extra_transmissions_simultanees` | Un 200, un 403, un seul événement | P2, RG-04 |
 
 Non couvert : le contrôle « au moins un rôle » fait par l'éditeur.
+
+## CU 1.4 · Retirer un participant
+
+Fichier : `e2e/test_cu_1_4_retirer_participant.py` · Route : `DELETE …/participants/{id_utilisateur}` · Cahier
+DRAFTDB-112 **non disponible** : tous les cas sont `extra`, et les attendus viennent du § 4.4. La prise de main est
+insérée en SQL, le CU 2.6 n'existant pas.
+
+| Test API | Ce qu'il vérifie | Règles |
+|---|---|---|
+| `test_extra_deux_onglets_fermes_et_seance_prevenue` | `acces_retire` puis 4403 sur chaque onglet, annonces aux autres, reconnexion et accès refusés, main terminée | EX-08, RG-28, RG-30 |
+| `test_extra_onglet_ferme_par_le_client_pendant_le_retrait` | 200, l'autre onglet fermé en 4403, un départ annoncé par onglet | EX-08 |
+| `test_extra_autre_projet_intact` | La connexion et l'accès sur un autre projet sont conservés | RG-05 |
+| `test_extra_retrait_sans_seance_puis_invitation` | 200 sans séance ; réinvitée, la personne se reconnecte | RG-05 |
+| `test_extra_refus_sans_effet` (5 variantes) | 403, `RESPONSABLE_NON_RETIRABLE`, `PARTICIPANT_INTROUVABLE` : rien ne change ni n'est annoncé | RG-04, EX-08 |
+| `test_extra_identification_et_identifiant` | 401 ; identifiant non UUID : 422 | EX-08 |
+| `test_extra_retrait_et_transmission_simultanes` | Un seul des deux réussit, le responsable garde sa participation | P2, RG-04, RG-05 |
+| `test_extra_retraits_simultanes` | Un 200, un 404, un seul événement | P2 |
+
+Non couvert : la demande de confirmation faite par l'éditeur. **Limite** (RG-07) : les contributions d'une personne
+retirée restent en base, mais le nom d'un auteur retiré n'est donné par aucune route.
 
 ## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
 
