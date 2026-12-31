@@ -54,6 +54,7 @@ Les cas d'utilisation suivants sont réalisés côté serveur.
 | CU 2.8 Ouvrir une discussion, lister les discussions | `POST` et `GET /api/projets/{id_projet}/discussions` | participant du projet |
 | CU 2.9 Répondre dans une discussion | `POST /api/projets/{id_projet}/discussions/{id_discussion}/messages` | participant du projet |
 | CU 2.10 Clôturer une discussion | `POST /api/projets/{id_projet}/discussions/{id_discussion}/cloture` | participant du projet |
+| CU 2.11 Rouvrir une discussion | `POST /api/projets/{id_projet}/discussions/{id_discussion}/reouverture` | participant du projet |
 | CU 3.2 Discussions d'une version antérieure | `GET /api/projets/{id_projet}/discussions?id_version=…` | participant du projet |
 | CU 1.2 Canal temps réel de la séance | WebSocket `/api/projets/{id_projet}/temps-reel` | participant du projet |
 | CU 1.2 Position, largeur et couleur des tables | `PATCH /api/projets/{id_projet}/disposition` | concepteur du projet |

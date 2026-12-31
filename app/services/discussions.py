@@ -10,7 +10,7 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from app.repositories import ContrainteViolee, Depots, ValeurRefusee
-from app.schemas.discussions import Cloture, Discussion, DiscussionOuverture, MessageDiscussion, Reponse
+from app.schemas.discussions import Cloture, Discussion, DiscussionOuverture, MessageDiscussion, Reouverture, Reponse
 from app.services.ecritures import refuser_ecriture
 
 
@@ -103,4 +103,22 @@ async def cloturer(
     except (ContrainteViolee, ValeurRefusee) as erreur:
         await refuser_ecriture(depots, erreur, "Clôture refusée")
     await depots.discussions.changer_statut(id_discussion, "REGLEE")
+    return await _relire(depots, id_projet, id_discussion)
+
+
+async def rouvrir(
+    depots: Depots,
+    id_projet: UUID,
+    id_discussion: UUID,
+    id_auteur: UUID,
+    reouverture: Reouverture,
+) -> Discussion:
+    """Rouvre un fil réglé (CU 2.11) : la décision notée à la clôture reste dans le fil (RG-26)."""
+    if await _statut_verrouille(depots, id_projet, id_discussion) == "OUVERTE":
+        raise _refus(409, "DISCUSSION_OUVERTE", "Cette discussion est déjà ouverte.")
+    try:
+        await depots.discussions.ajouter_message(id_discussion, id_auteur, reouverture.raison, nature="REOUVERTURE")
+    except (ContrainteViolee, ValeurRefusee) as erreur:
+        await refuser_ecriture(depots, erreur, "Réouverture refusée")
+    await depots.discussions.changer_statut(id_discussion, "OUVERTE")
     return await _relire(depots, id_projet, id_discussion)

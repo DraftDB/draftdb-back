@@ -41,6 +41,7 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`POST /api/projets/{id_projet}/discussions/{id_discussion}/messages`](#329-répondre-dans-une-discussion-cu-29) | CU 2.9 | participant |
 | [`POST /api/projets/{id_projet}/discussions/{id_discussion}/cloture`](#330-clôturer-une-discussion-cu-210) | CU 2.10 | participant |
 | [`GET /api/projets/{id_projet}/discussions?id_version=…`](#330-clôturer-une-discussion-cu-210) | CU 3.2 (EX-13) | participant |
+| [`POST /api/projets/{id_projet}/discussions/{id_discussion}/reouverture`](#331-rouvrir-une-discussion-cu-211) | CU 2.11 | participant |
 
 ---
 
@@ -1980,6 +1981,22 @@ pas même au journal : la consultation y est déjà inscrite par le § 3.11.
 
 ---
 
+### 3.31 Rouvrir une discussion (CU 2.11)
+
+`POST /api/projets/{id_projet}/discussions/{id_discussion}/reouverture`, corps `{"raison": "…"}`. `raison` est facultative,
+avec les mêmes règles que `decision` (§ 3.30) ; envoyer `{}` sans raison. Ouvert à tout participant, même pendant une prise
+de main, et même si l'élément a été supprimé.
+
+**Succès : 200**, le fil entier (§ 3.28) au statut `OUVERTE`, avec un dernier message de nature `REOUVERTURE` (`contenu` : la
+raison ou `null`). La clôture et sa décision restent dans le fil. Il est diffusé à la séance (`discussion`).
+
+**Erreurs** (rien n'est écrit) : celles du § 3.30, sauf le 409 : `DISCUSSION_OUVERTE`, seule une discussion réglée peut être
+rouverte.
+
+**Écrit en base** : une ligne `message` (`REOUVERTURE`), et `discussion.statut`.
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -2016,7 +2033,7 @@ pas même au journal : la consultation y est déjà inscrite par le § 3.11.
 | `DELETE …/main` | 401 → 404 → 403 (participant) → 409 → 403 (détenteur ou responsable) → écriture |
 | `GET …/discussions` | 401 → 404 (projet) → 403 → 422 (`id_version`) → 404 (version) → lecture |
 | `POST …/discussions` | 401 → 404 (projet) → 403 → 422 (corps) → 404 (élément) → écriture |
-| `POST …/discussions/{id_discussion}/messages` et `…/cloture` | 401 → 404 (projet) → 403 → 422 (corps, identifiant) → 404 (discussion) → 409 → écriture |
+| `POST …/discussions/{id_discussion}/messages`, `…/cloture` et `…/reouverture` | 401 → 404 (projet) → 403 → 422 (corps, identifiant) → 404 (discussion) → 409 → écriture |
 | WebSocket `…/temps-reel` | 4401 → 4404 → 4403 → `auth_ok` |
 
 ---

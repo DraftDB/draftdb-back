@@ -62,7 +62,7 @@ app/
     prise_de_main.py     POST /api/projets/{id_projet}/main/demandes, DELETE …/demandes/moi,
                          POST …/demandes/{id_prise}/acceptation et /refus, DELETE /api/projets/{id_projet}/main
                          + la dépendance projet_participant
-    discussions.py       GET et POST /api/projets/{id_projet}/discussions, POST …/{id_discussion}/messages et /cloture
+    discussions.py       GET et POST /api/projets/{id_projet}/discussions, POST …/{id_discussion}/messages, /cloture et /reouverture
     temps_reel.py        WebSocket /api/projets/{id_projet}/temps-reel
     disposition.py       PATCH /api/projets/{id_projet}/disposition
 
@@ -86,7 +86,7 @@ app/
     disposition.py       modifier_disposition : position, largeur et couleur des tables
     prise_de_main.py     demander_main, accepter_demande, refuser_demande, annuler_demande, liberer_main (CU 2.6, 2.7),
                          exiger_main (RG-29), lire_etat
-    discussions.py       lister_discussions, ouvrir_discussion (CU 2.8), repondre (CU 2.9), cloturer (CU 2.10),
+    discussions.py       lister_discussions, ouvrir_discussion (CU 2.8), repondre (CU 2.9), cloturer (CU 2.10), rouvrir (CU 2.11),
                          lister_discussions_de_la_version (EX-13)
     gardien_main.py      GardienMain : annonce l'état de la main, la libère après 30 s d'absence (RG-28)
     temps_reel.py        GestionnaireSeances et Connexion (séances en mémoire), lire_acces
@@ -139,7 +139,7 @@ app/
                          ParticipantRetrait, Transmission, TransmissionFaite
     disposition.py       DispositionModification, DispositionModifiee
     prise_de_main.py     EtatMain, PersonneMain, DemandeMain
-    discussions.py       DiscussionOuverture, Reponse, Cloture, Discussion, ElementDiscute, MessageDiscussion
+    discussions.py       DiscussionOuverture, Reponse, Cloture, Reouverture, Discussion, ElementDiscute, MessageDiscussion
     temps_reel.py        messages du canal temps réel
 
   diffusion.py           SeancesRequete, GardienRequete, et diffuser_operations (dépendance DIFFUSION des routes d'écriture)
@@ -693,7 +693,7 @@ Corps d'erreur : `{"detail": …}`.
 
 ## Tests
 
-906 tests (au 31/12/2026), en deux familles :
+1159 tests (au 31/12/2026), en deux familles :
 
 - **Sans base** : validation des objets ChartDB (`tests/test_import_diagramme.py`, `tests/test_table_ajout.py`),
   traduction en lignes de tables, route de santé avec une session factice.
