@@ -1,11 +1,12 @@
 """Dépôt des discussions (tables `discussion` et `message`, CU 2.8 à 2.11)."""
 
+from datetime import datetime
 from itertools import groupby
 from operator import itemgetter
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, insert, select
+from sqlalchemy import func, insert, select, update
 from sqlalchemy.orm import aliased
 
 from app.modeles import Colonne, Discussion, ElementSchema, Message, TableSchema, Utilisateur
@@ -16,8 +17,16 @@ _CHAMPS_ELEMENT = ("nature", "nom", "nom_table", "supprime")
 
 
 class DiscussionRepository(Repository):
-    async def lister(self, id_projet: UUID, *, id_discussion: UUID | None = None) -> list[dict[str, Any]]:
+    async def lister(
+        self,
+        id_projet: UUID,
+        *,
+        id_discussion: UUID | None = None,
+        jusqu_au: datetime | None = None,
+    ) -> list[dict[str, Any]]:
         """Discussions du projet (ou une seule), de la plus ancienne à la plus récente, avec leurs messages.
+
+        `jusqu_au` écarte les messages postérieurs, et donc les fils ouverts après ; `statut` reste celui d'aujourd'hui.
 
         L'élément est donné même supprimé (RG-25), et l'auteur même s'il a quitté le projet (RG-07). Une seule requête,
         une ligne par message : ni requête par discussion, ni statut lu à un autre instant que les messages.
@@ -53,6 +62,8 @@ class DiscussionRepository(Repository):
         )
         if id_discussion is not None:
             requete = requete.where(Discussion.id_discussion == id_discussion)
+        if jusqu_au is not None:
+            requete = requete.where(Message.date_envoi <= jusqu_au)
         lignes = (await self._db.execute(requete)).mappings()
         discussions = []
         for _, groupe in groupby(lignes, key=itemgetter("id_discussion")):
@@ -93,7 +104,14 @@ class DiscussionRepository(Repository):
             .with_for_update(of=Discussion),
         )
 
-    async def ajouter_message(self, id_discussion: UUID, id_auteur: UUID, contenu: str) -> None:
+    async def ajouter_message(
+        self,
+        id_discussion: UUID,
+        id_auteur: UUID,
+        contenu: str | None,
+        *,
+        nature: str = "MESSAGE",
+    ) -> None:
         """Ajoute un message au fil, dont la ligne doit être verrouillée (INSERT envoyé tout de suite).
 
         La date est celle de l'écriture : now() donnerait le début de la transaction, avant l'attente du verrou, et le
@@ -101,10 +119,16 @@ class DiscussionRepository(Repository):
         """
         await self._db.execute(
             insert(Message).values(
-                nature="MESSAGE",
+                nature=nature,
                 contenu=contenu,
                 date_envoi=func.clock_timestamp(),
                 id_discussion=id_discussion,
                 id_auteur=id_auteur,
             ),
+        )
+
+    async def changer_statut(self, id_discussion: UUID, statut: str) -> None:
+        """OUVERTE ou REGLEE (UPDATE envoyé tout de suite)."""
+        await self._db.execute(
+            update(Discussion).where(Discussion.id_discussion == id_discussion).values(statut=statut),
         )

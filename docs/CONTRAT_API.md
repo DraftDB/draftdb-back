@@ -39,6 +39,8 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`/api/projets/{id_projet}/main…`](#321-prise-de-main-cu-26-et-27) (5 routes) | CU 2.6 et 2.7 | voir § 3.21 |
 | [`GET` et `POST /api/projets/{id_projet}/discussions`](#328-ouvrir-et-lister-les-discussions-cu-28) | CU 2.8 | participant |
 | [`POST /api/projets/{id_projet}/discussions/{id_discussion}/messages`](#329-répondre-dans-une-discussion-cu-29) | CU 2.9 | participant |
+| [`POST /api/projets/{id_projet}/discussions/{id_discussion}/cloture`](#330-clôturer-une-discussion-cu-210) | CU 2.10 | participant |
+| [`GET /api/projets/{id_projet}/discussions?id_version=…`](#330-clôturer-une-discussion-cu-210) | CU 3.2 (EX-13) | participant |
 
 ---
 
@@ -978,7 +980,7 @@ l'inscription échoue, rien ne reste).
 | 404 | Version inexistante **ou d'un autre projet** : `{"detail": "Version introuvable."}` (son existence n'est pas révélée) |
 | 422 | `id_projet` ou `id_version` n'est pas un UUID (`detail` en liste) |
 
-Les discussions de l'époque (EX-13) ne sont pas encore jointes : elles viendront avec les CU 2.8 à 2.11.
+Les discussions de l'époque (EX-13) ne sont pas jointes : elles se lisent par `GET …/discussions?id_version=…` (§ 3.30).
 
 ---
 
@@ -1947,6 +1949,37 @@ désordre** : un fil ne fait que s'allonger, garder donc la version qui a le plu
 
 ---
 
+### 3.30 Clôturer une discussion (CU 2.10)
+
+`POST /api/projets/{id_projet}/discussions/{id_discussion}/cloture`, corps `{"decision": "…"}`. `decision` est facultative
+(2000 caractères au plus, bords épurés ; absente, vide ou `null` : pas de décision), mais le corps est requis : envoyer
+`{}`. Ouvert à tout participant, même pendant une prise de main, et même si l'élément a été supprimé.
+
+**Succès : 200**, le fil entier (§ 3.28) au statut `REGLEE`, avec un dernier message de nature `CLOTURE` : son `contenu` est
+la décision ou `null`, son auteur et sa date disent qui a clôturé et quand. Il est diffusé à la séance (`discussion`). Rien
+n'est effacé : le fil reste dans la liste.
+
+**Erreurs** (rien n'est écrit), en plus de 401, 404 `"Projet introuvable."` et 403
+
+| Code | `detail` | Cas |
+|---|---|---|
+| 422 | liste | `decision` trop longue ou qui n'est pas un texte ; `id_discussion` n'est pas un UUID |
+| 404 | `DISCUSSION_INTROUVABLE` (`detail.code`) | discussion inconnue, ou d'un autre projet |
+| 409 | `DISCUSSION_REGLEE` (`detail.code`) | discussion déjà réglée (double clic, ou quelqu'un vient de la clôturer) |
+| 422 | texte | valeur refusée par la base (caractère NUL) |
+
+**Écrit en base** : une ligne `message` (`CLOTURE`), et `discussion.statut`. Répondre et clôturer en même temps passent l'un
+après l'autre : aucune réponse ne peut suivre la clôture.
+
+**Discussions d'une version (EX-13).** `GET /api/projets/{id_projet}/discussions?id_version=<uuid>` renvoie les fils **tels
+qu'ils étaient à la date de la version**, nommée ou automatique : ceux ouverts avant elle, avec leurs seuls messages
+d'alors et le statut d'alors. Même forme que la liste du § 3.28. `element` donne le nom et `supprime` **d'aujourd'hui** :
+ceux de l'époque sont dans le diagramme de la version, à retrouver par `id_element`. 404 `VERSION_INTROUVABLE`
+(`detail.code`) pour une version inconnue ou d'un autre projet ; 422 si `id_version` n'est pas un UUID. Rien n'est écrit,
+pas même au journal : la consultation y est déjà inscrite par le § 3.11.
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -1981,9 +2014,9 @@ désordre** : un fil ne fait que s'allonger, garder donc la version qui a le plu
 | `DELETE …/main/demandes/moi` | 401 → 404 (projet) → 403 → 404 (demande) → écriture |
 | `POST …/main/demandes/{id_prise}/acceptation` et `…/refus` | 401 → 404 (projet) → 403 → 422 (identifiant) → 404 (demande) → 409 → écriture |
 | `DELETE …/main` | 401 → 404 → 403 (participant) → 409 → 403 (détenteur ou responsable) → écriture |
-| `GET …/discussions` | 401 → 404 → 403 → lecture |
+| `GET …/discussions` | 401 → 404 (projet) → 403 → 422 (`id_version`) → 404 (version) → lecture |
 | `POST …/discussions` | 401 → 404 (projet) → 403 → 422 (corps) → 404 (élément) → écriture |
-| `POST …/discussions/{id_discussion}/messages` | 401 → 404 (projet) → 403 → 422 (corps, identifiant) → 404 (discussion) → 409 → écriture |
+| `POST …/discussions/{id_discussion}/messages` et `…/cloture` | 401 → 404 (projet) → 403 → 422 (corps, identifiant) → 404 (discussion) → 409 → écriture |
 | WebSocket `…/temps-reel` | 4401 → 4404 → 4403 → `auth_ok` |
 
 ---
@@ -2105,6 +2138,8 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
   est vrai. Refaire le `GET` après une reconnexion : `numero_sequence` ne compte pas les messages.
 - **Répondre** : un 409 `DISCUSSION_REGLEE` peut arriver si quelqu'un vient de clôturer : garder le texte saisi et proposer de
   rouvrir.
+- **Discussions d'une version** : après `GET …/versions/{id_version}`, `GET …/discussions?id_version=…`, à afficher en lecture
+  seule. Ne pas y appliquer les messages `discussion` du canal, qui donnent l'état d'aujourd'hui.
 - **Transmettre le rôle de responsable** : `PUT …/responsable`, sur 409 afficher les conséquences, puis renvoyer avec
   `confirme_transmission: true` **dans le corps** (et non dans la requête).
 - **Inviter** : `POST …/participants` avec le login exact et les deux rôles (booléens). Un login inconnu donne un 422 avec `detail.code` =

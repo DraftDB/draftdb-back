@@ -62,7 +62,7 @@ app/
     prise_de_main.py     POST /api/projets/{id_projet}/main/demandes, DELETE …/demandes/moi,
                          POST …/demandes/{id_prise}/acceptation et /refus, DELETE /api/projets/{id_projet}/main
                          + la dépendance projet_participant
-    discussions.py       GET et POST /api/projets/{id_projet}/discussions, POST …/{id_discussion}/messages
+    discussions.py       GET et POST /api/projets/{id_projet}/discussions, POST …/{id_discussion}/messages et /cloture
     temps_reel.py        WebSocket /api/projets/{id_projet}/temps-reel
     disposition.py       PATCH /api/projets/{id_projet}/disposition
 
@@ -86,7 +86,8 @@ app/
     disposition.py       modifier_disposition : position, largeur et couleur des tables
     prise_de_main.py     demander_main, accepter_demande, refuser_demande, annuler_demande, liberer_main (CU 2.6, 2.7),
                          exiger_main (RG-29), lire_etat
-    discussions.py       lister_discussions, ouvrir_discussion (CU 2.8), repondre (CU 2.9)
+    discussions.py       lister_discussions, ouvrir_discussion (CU 2.8), repondre (CU 2.9), cloturer (CU 2.10),
+                         lister_discussions_de_la_version (EX-13)
     gardien_main.py      GardienMain : annonce l'état de la main, la libère après 30 s d'absence (RG-28)
     temps_reel.py        GestionnaireSeances et Connexion (séances en mémoire), lire_acces
 
@@ -138,7 +139,7 @@ app/
                          ParticipantRetrait, Transmission, TransmissionFaite
     disposition.py       DispositionModification, DispositionModifiee
     prise_de_main.py     EtatMain, PersonneMain, DemandeMain
-    discussions.py       DiscussionOuverture, Reponse, Discussion, ElementDiscute, MessageDiscussion
+    discussions.py       DiscussionOuverture, Reponse, Cloture, Discussion, ElementDiscute, MessageDiscussion
     temps_reel.py        messages du canal temps réel
 
   diffusion.py           SeancesRequete, GardienRequete, et diffuser_operations (dépendance DIFFUSION des routes d'écriture)
@@ -362,6 +363,8 @@ ni `DIFFUSION` ni `projet_modifiable` (RG-29 : tous écrivent pendant une prise 
 - **Verrou du fil.** Agir sur un fil prend `SELECT … FOR UPDATE` sur la seule ligne `discussion`, puis relit son statut :
   deux actions simultanées passent l'une après l'autre (RG-27). Chaque message ajouté est daté par `clock_timestamp()`,
   sous ce verrou : l'ordre des dates est celui des écritures, alors que `now()` donnerait le début de la transaction.
+- **Version antérieure (EX-13).** Rien n'est copié dans la version : les messages postérieurs à sa date sont écartés, et le
+  statut d'alors se déduit de la dernière clôture ou réouverture restante (`statut_d_apres`).
 - **Annonce.** Le fil entier part après la validation. Deux annonces peuvent se croiser ; comme un fil ne fait que
   s'allonger, le client garde celle qui a le plus de messages.
 
