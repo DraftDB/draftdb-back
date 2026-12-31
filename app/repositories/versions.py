@@ -69,6 +69,38 @@ class VersionRepository(Repository):
         await self._db.flush()  # INSERT … RETURNING : la base fournit id_version et date_creation
         return version.id_version, version.date_creation
 
+    async def creer_automatique(
+        self,
+        *,
+        id_projet: UUID,
+        id_auteur: UUID,
+        numero_sequence: int,
+        instantane: dict,
+    ) -> UUID:
+        """Écrit une version automatique : ni numéro, ni nom, ni statut (RG-18, RG-22)."""
+        version = Version(
+            nature="AUTOMATIQUE",
+            numero_sequence=numero_sequence,
+            instantane=instantane,
+            id_projet=id_projet,
+            id_auteur=id_auteur,
+        )
+        self._db.add(version)
+        await self._db.flush()
+        return version.id_version
+
+    async def automatique_a_l_etat(self, id_projet: UUID, numero_sequence: int) -> UUID | None:
+        """Version automatique qui fige déjà cet état du schéma (même numéro de séquence), s'il y en a une."""
+        return await self._db.scalar(
+            select(Version.id_version)
+            .where(
+                Version.id_projet == id_projet,
+                Version.nature == "AUTOMATIQUE",
+                Version.numero_sequence == numero_sequence,
+            )
+            .limit(1),
+        )
+
     async def lister(self, id_projet: UUID) -> list[dict[str, Any]]:
         """Versions du projet, de la plus récente à la plus ancienne, sans leur instantané (§ 4.10.10)."""
         lignes = (

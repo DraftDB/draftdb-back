@@ -27,6 +27,7 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`PUT /api/projets/{id_projet}/relations/{id_relation}`](#322-put-apiprojetsid_projetrelationsid_relation-suite-du-cu-24) | suite du CU 2.4 | concepteur |
 | [`GET /api/projets/{id_projet}/coherence`](#323-get-apiprojetsid_projetcoherence-cu-25) | CU 2.5 | participant |
 | [`POST /api/projets/{id_projet}/versions`](#39-post-apiprojetsid_projetversions-cu-31) | CU 3.1 | responsable |
+| [`POST /api/projets/{id_projet}/scripts/creation`](#324-post-apiprojetsid_projetscriptscreation-cu-37) | CU 3.7 | responsable |
 | [`GET /api/projets/{id_projet}/versions`](#310-get-apiprojetsid_projetversions-cu-32) | CU 3.2 | participant |
 | [`GET /api/projets/{id_projet}/versions/{id_version}`](#311-get-apiprojetsid_projetversionsid_version-cu-32) | CU 3.2 | participant |
 | [`PATCH /api/projets/{id_projet}/participants/{id_utilisateur}`](#318-patch-apiprojetsid_projetparticipantsid_utilisateur-cu-13) | CU 1.3 | responsable |
@@ -1606,6 +1607,72 @@ aucune opération n'est numérotée, rien n'est diffusé, et une prise de main n
 
 ---
 
+### 3.24 `POST /api/projets/{id_projet}/scripts/creation` (CU 3.7)
+
+Exporte le schéma en SQL (DRAFTDB-31) : un script qui recrée tout le schéma sur une base **vide**. Il est conservé,
+inscrit au journal, et **jamais exécuté** par l'application.
+
+**Droits** : **responsable** du projet (RG-21).
+
+**Entrée** : `id_projet` (chemin), `Authorization` (en-tête), et le corps :
+
+| Champ | Type | |
+|---|---|---|
+| `dialecte` | `"mysql"` ou `"postgresql"` | obligatoire |
+| `id_version` | UUID ou `null` | la version à exporter ; absent ou `null` : l'état courant |
+
+**Réponse 201**
+
+```json
+{
+  "id_script": "…", "nature": "CREATION", "dialecte": "postgresql",
+  "nom_fichier": "boutique_v3_postgresql_20261231-101500.sql",
+  "contenu": "-- Boutique, version 3 (Livraison)\n…",
+  "date_generation": "2026-12-31T10:15:00Z",
+  "id_version_depart": null, "id_version_arrivee": "…",
+  "pertes": [],
+  "avertissements": [
+    { "code": "TYPE_REMPLACE", "id_element": "col_ip",
+      "message": "Le type 'inet' de poste.ip est remplacé par varchar(43)." }
+  ]
+}
+```
+
+**Avertissements** : ce qui diffère du schéma dessiné. Le script reste exécutable.
+
+| `code` | Cas |
+|---|---|
+| `TYPE_REMPLACE` | type sans équivalent dans le SGBD choisi |
+| `TYPE_ADAPTE` | type accordé à la colonne référencée, ou raccourci pour tenir dans une clé (MySQL) |
+| `DEFAUT_IGNORE` | valeur par défaut que le SGBD refuserait, ou expression non reconnue |
+| `AUTO_INCREMENT_IGNORE` | colonne non entière ; en MySQL, seconde colonne ou colonne hors d'une clé |
+| `INDEX_IGNORE`, `INDEX_ADAPTE` | type non indexable ; méthode d'index qui ne convient pas |
+| `CLE_ETRANGERE_IGNOREE` | la cible n'a plus de clé dans le SGBD choisi |
+| `RELATION_SANS_CLE_ETRANGERE` | relation plusieurs à plusieurs : il faut une table d'association |
+| `VUE_IGNOREE` | vue : ChartDB n'en connaît pas la requête |
+| `TABLE_RENOMMEE`, `TABLE_SANS_COLONNE` | MySQL : homonymes de deux schémas ; table vide |
+
+**Erreurs** (dans cet ordre)
+
+| Code | Cas |
+|---|---|
+| 401, 404, 403 | non identifié ; projet introuvable ; non-participant ou non-responsable |
+| 422 | corps invalide (`detail` en liste) |
+| 404 | version introuvable, ou d'un autre projet |
+| 422 | `SCHEMA_VIDE` : aucune table |
+| 422 | `SCHEMA_INCOHERENT` : le script échouerait. `detail.erreurs` liste les erreurs de la vérification (§ 3.23) |
+
+**Écrit en base** : une ligne `script_sql`, un événement `EXPORT`, et pour l'état courant une version `AUTOMATIQUE`
+(RG-22), reprise si elle fige déjà ce numéro de séquence. Aucune opération, rien n'est diffusé.
+
+**Comportement**
+
+- **Déterministe** : même schéma et même SGBD, même `contenu`. Seul `nom_fichier` porte la date.
+- Noms toujours protégés. Clés étrangères en fin de script : l'ordre des tables est libre, les cycles passent.
+- Une valeur par défaut n'est jamais recopiée : elle est analysée, contrôlée, puis réécrite (RG-23).
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -1623,6 +1690,7 @@ aucune opération n'est numérotée, rien n'est diffusé, et une prise de main n
 | `DELETE …/relations/{id_relation}` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (paramètre) → 404 (relation) → écriture |
 | `PUT …/relations/{id_relation}` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (corps) → 404 (relation) → 422 (identifiant, tables et colonnes inchangés, cible unique, nom libre) → avertissements → écriture |
 | `GET …/coherence` | 401 → 404 → 403 → lecture |
+| `POST …/scripts/creation` | 401 → 404 → 403 → 422 (corps) → 404 (version) → 422 (`SCHEMA_VIDE`, `SCHEMA_INCOHERENT`) → écriture |
 | `POST …/versions` | 401 → 404 → 403 (participant) → 403 (responsable) → 422 (corps) → 422 (nom pris) → écriture |
 | `GET …/versions` | 401 → 404 → 403 → lecture |
 | `GET …/versions/{id_version}` | 401 → 404 (projet) → 403 → 404 (version) → lecture et événement `CONSULTATION` |
@@ -1677,6 +1745,7 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Colonnes orphelines (CU 2.5) | Définition du dossier V1.6 (§ 4.16.4). Une colonne unique n'est pas isolée : MySQL et PostgreSQL l'indexent. Toute colonne ordinaire (un libellé, un prix) est donc signalée : règle à revoir si le bruit gêne |
 | Droit de vérifier (CU 2.5) | Tout participant (dossier V1.6, § 4.16) |
 | Alertes de la vérification (CU 2.5) | Codes du dossier V1.6 (§ 4.16.4), plus `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE` et `NOM_EN_DOUBLE` pour les relations, déjà signalés à l'ajout d'une relation |
+| Export SQL (CU 3.7) | Le dossier V1.6 ne le détaille pas (cahier des charges, § 3.4.7). Choix à valider : noms de route et de codes ; schéma incohérent refusé ; toute version exportable, quel que soit son statut ; type sans équivalent remplacé et signalé ; table d'association non créée pour une relation plusieurs à plusieurs ; sqlglot sert à analyser les valeurs par défaut, les types suivent une table écrite à la main |
 | Relations et index à la suppression d'une table | Non traités, ils disparaissent du schéma avec leur table (dossier, § 4.5.11) |
 | Forme du PATCH (CU 2.2) | Un changement par requête, nature dans `nature`, propriétés d'une colonne dans `champs`, clé primaire dans `ids_colonnes` : **format du front** (`table-changes.ts`), aligné sur lui ; l'alternative (envoyer la table entière et calculer la différence) n'est pas retenue |
 | 404 pour la colonne (CU 2.2) | Comme le 404 de la table en CU 2.3 : une autre personne a pu la supprimer entre-temps. À confirmer |
@@ -1717,6 +1786,7 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **Modifier une relation** : `PUT …/relations/{id_relation}` avec la relation entière, dans le sens du serveur. Afficher `relation` telle que reçue. Pour relier d'autres colonnes, supprimer puis créer.
 - **Supprimer une relation** : `DELETE …/relations/{id_relation}`, sans corps ni confirmation. Un 404 avec `detail` = `"Relation introuvable dans ce projet."` veut dire qu'elle n'existe déjà plus côté serveur : la retirer de l'éditeur sans message. Pour annuler, renvoyer la même relation par `POST …/relations`.
 - **Vérifier la cohérence** : `GET …/coherence`, à la demande. Afficher `erreurs` puis `avertissements` ; `id_element` désigne une table, une colonne ou une relation. Le résultat est périmé dès que le schéma change.
+- **Exporter en SQL** : `POST …/scripts/creation`. Afficher `contenu` et `avertissements`, télécharger sous `nom_fichier`.
 - **Relier deux tables** : envoyer la relation **dans le sens du serveur** (source = colonne qui porte la clé étrangère, cible = colonne référencée) ; retourner côté éditeur si besoin. Transmettre `name` (obligatoire, défaut ChartDB `<table>_<colonne>_fk`). Afficher `avertissements` et le motif d'un 422 (`detail`). La relation n'apparaît qu'après le 201.
 - **Un 422 de validation** a un `detail` en **liste** (champ par champ) ; un 422 métier a un `detail` en **texte**.
 - **Le front génère les identifiants ChartDB** : un identifiant déjà utilisé donne un 422, sauf pour restaurer une table supprimée du même projet.

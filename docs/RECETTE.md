@@ -416,6 +416,21 @@ cas sont `extra`, et les attendus viennent du dossier V1.6 (§ 4.16).
 
 Chaque règle est détaillée dans `tests/test_coherence.py`. Non couvert ici : l'affichage dans l'onglet « Vérifier ».
 
+## CU 3.7 · Exporter le schéma en SQL
+
+Fichier : `e2e/test_cu_3_7_exporter_sql.py` · Route : `POST …/scripts/creation` (contrat, § 3.24) · Pas de cahier : les
+attendus viennent du cahier des charges (§ 3.4.7).
+
+| Test API | Ce qu'il vérifie | Règles |
+|---|---|---|
+| `test_extra_exporter_l_etat_courant` | Version automatique, script conservé, journal, schéma inchangé (deux SGBD) | RG-22, RG-30 |
+| `test_extra_meme_schema_meme_script` | Génération déterministe | cahier des charges |
+| `test_extra_reserve_au_responsable` | 403 pour un relecteur et un étranger | RG-21 |
+| `test_extra_schema_vide` | 422 `SCHEMA_VIDE`, rien n'est écrit | choix à valider |
+
+`tests/test_generation_creation.py` et `tests/test_export_sql.py` exécutent les scripts dans une base PostgreSQL neuve.
+L'exécution dans MySQL se vérifie à la main : la CI n'a pas de serveur MySQL.
+
 ## CU 2.6 · Demander la main
 
 Fichier : `e2e/test_cu_2_6_demander_la_main.py` · Routes : `…/main` (contrat, § 3.21) · Pas de cahier : tous les cas sont
