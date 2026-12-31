@@ -2,7 +2,7 @@
 
 Contrat entre le **front** (éditeur ChartDB adapté) et le **back** (ce dépôt) : pour chaque route, ce que le front
 envoie, ce que le serveur renvoie, et dans quels cas il refuse. **Les exemples sont de vraies réponses du serveur**
-(sprint 1 au 22/11/2026 ; routes des versions au 15/12/2026 ; routes des CU 1.3 et 1.4 au 29/12/2026 ; prise de main, modification d'une relation et cohérence au 30/12/2026 ; soumission d'une version au 31/12/2026).
+(sprint 1 au 22/11/2026 ; routes des versions au 15/12/2026 ; routes des CU 1.3 et 1.4 au 29/12/2026 ; prise de main, modification d'une relation et cohérence au 30/12/2026).
 
 Source : dossier de conception V1.2, chapitre 5.1, complété par ce qui a été réalisé ; pour le CU 1.3, les documents
 « CU 1.3 V2.1 » (§ 4.3) et « CU 1.2 à 1.4, ajouts au chapitre 05 » (§ 5.1.10 et 5.1.11) ; pour le CU 1.4, le § 4.4 et le § 5.1.12. Les écarts avec le dossier sont
@@ -30,7 +30,6 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`POST /api/projets/{id_projet}/scripts/creation`](#324-post-apiprojetsid_projetscriptscreation-cu-37) | CU 3.7 | responsable |
 | [`GET /api/projets/{id_projet}/versions`](#310-get-apiprojetsid_projetversions-cu-32) | CU 3.2 | participant |
 | [`GET /api/projets/{id_projet}/versions/{id_version}`](#311-get-apiprojetsid_projetversionsid_version-cu-32) | CU 3.2 | participant |
-| [`POST /api/projets/{id_projet}/versions/{id_version}/soumission`](#325-post-apiprojetsid_projetversionsid_versionsoumission-cu-34) | CU 3.4 | concepteur |
 | [`PATCH /api/projets/{id_projet}/participants/{id_utilisateur}`](#318-patch-apiprojetsid_projetparticipantsid_utilisateur-cu-13) | CU 1.3 | responsable |
 | [`PUT /api/projets/{id_projet}/responsable`](#319-put-apiprojetsid_projetresponsable-cu-13) | CU 1.3 | responsable |
 | [`DELETE /api/projets/{id_projet}/participants/{id_utilisateur}`](#320-delete-apiprojetsid_projetparticipantsid_utilisateur-cu-14) | CU 1.4 | responsable |
@@ -890,18 +889,13 @@ puis date). Liste légère : **jamais l'instantané**. Lecture seule : rien n'es
     "statut": "BROUILLON",
     "numero_sequence": 1,
     "date_creation": "2026-12-15T16:28:12.477826Z",
-    "id_auteur": "00000000-0000-0000-0000-000000000001",
-    "date_soumission": null,
-    "id_soumetteur": null,
-    "soumetteur": null
+    "id_auteur": "00000000-0000-0000-0000-000000000001"
   }
 ]
 ```
 
 - Une version **automatique** a `numero`, `nom`, `description` et `statut` à `null`, et peut ne pas avoir d'auteur.
-- `statut` : `BROUILLON`, `EN_ATTENTE`, `APPROUVEE` ou `REFUSEE` (RG-19) ; `BROUILLON` à la création, `EN_ATTENTE` après la soumission (§ 3.25).
-- `date_soumission`, `id_soumetteur` et `soumetteur` (son login, même s'il a quitté le projet) : `null` tant que la
-  version n'a pas été soumise.
+- `statut` : `BROUILLON`, `EN_ATTENTE`, `APPROUVEE` ou `REFUSEE` (RG-19) ; seul `BROUILLON` est produit aujourd'hui.
 
 **Erreurs** : 401 (non identifié), 404 (`"Projet introuvable."`), 403 (`"Vous ne participez pas à ce projet."`),
 422 (`id_projet` n'est pas un UUID).
@@ -931,9 +925,6 @@ versions et le journal des opérations ne sont pas modifiés.
   "numero_sequence": 1,
   "date_creation": "2026-12-15T16:28:12.477826Z",
   "id_auteur": "00000000-0000-0000-0000-000000000001",
-  "date_soumission": null,
-  "id_soumetteur": null,
-  "soumetteur": null,
   "diagramme": {
     "id": "ca7e2c79-54a2-4253-a2ec-3e8703b54889",
     "name": "Gestion des commandes",
@@ -1135,7 +1126,6 @@ Trames texte JSON seulement ; `ws://` en développement, `wss://` derrière HTTP
 | `main_liberee` | `id_utilisateur`, `motif` (`RENDUE` ; `RETIREE` : par le responsable, ou rôle perdu ; `DECONNEXION` : 30 s d'absence ; `RETRAIT` : personne retirée) | toute la séance, sauf une personne retirée | une prise de main en cours a pris fin |
 | `main_modifiee` | `main` : l'état complet, comme dans `auth_ok` | toute la séance | le détenteur ou la liste des demandes a changé (§ 3.21) |
 | `main_refusee` | `id_utilisateur` : le demandeur | toute la séance | le responsable a refusé sa demande |
-| `version` | `version` : l'état complet, comme dans la liste (§ 3.10) | toute la séance, auteur compris | une version a été soumise (§ 3.25) |
 | `acces_retire` | `id_projet`, `id_utilisateur` | la personne retirée, sur **tous** ses onglets ; dernier message avant la fermeture 4403 | après son retrait (§ 3.20) |
 | `participant_retire` | `id_utilisateur` | les autres | après un retrait (§ 3.20) |
 
@@ -1683,60 +1673,6 @@ inscrit au journal, et **jamais exécuté** par l'application.
 
 ---
 
-### 3.25 `POST /api/projets/{id_projet}/versions/{id_version}/soumission` (CU 3.4)
-
-Soumet une version nommée à l'approbation d'un relecteur : elle passe de `BROUILLON` à `EN_ATTENTE` (RG-19). Le schéma
-n'est pas modifié : aucune opération n'est numérotée, et une prise de main n'empêche pas de soumettre.
-
-**Droits** : **concepteur** du projet.
-
-**Entrée** : `id_projet` et `id_version` (chemin, UUID), `Authorization` (en-tête). Pas de corps.
-
-**Réponse 200** : la version, avec les champs de la liste (§ 3.10).
-
-```json
-{
-  "id_version": "9c4f7a21-28f8-479f-bc55-d7e5cf1053b3",
-  "id_projet": "732d4d02-1f98-4b94-9e6c-1e2da86db8f8",
-  "nature": "NOMMEE",
-  "numero": 1,
-  "nom": "V1 avant revue",
-  "description": "Schéma initial avec la table client",
-  "statut": "EN_ATTENTE",
-  "numero_sequence": 0,
-  "date_creation": "2026-12-31T11:20:35.871868Z",
-  "id_auteur": "d853d375-3b20-4538-baef-b7b55badfd21",
-  "date_soumission": "2026-12-31T11:20:35.885723Z",
-  "id_soumetteur": "d853d375-3b20-4538-baef-b7b55badfd21",
-  "soumetteur": "camille_fa13"
-}
-```
-
-**Erreurs** (rien n'est écrit ; dans cet ordre)
-
-| Code | Cas |
-|---|---|
-| 401 | Utilisateur non identifié |
-| 404 | `"Projet introuvable."` |
-| 403 | N'est pas concepteur du projet |
-| 422 | `id_projet` ou `id_version` n'est pas un UUID (`detail` en liste) |
-| 404 | Version inexistante ou d'un autre projet : `"Version introuvable."` |
-| 409 | `STATUT_INVALIDE` : version automatique, ou déjà soumise, approuvée ou refusée |
-| 409 | `AUCUN_RELECTEUR` : aucun participant n'a le rôle de relecteur |
-
-```json
-{"detail": {"code": "STATUT_INVALIDE", "message": "Seule une version nommée au statut brouillon peut être soumise."}}
-```
-
-**Écrit en base** (une seule transaction, projet verrouillé) : `statut`, `date_soumission` et `id_soumetteur` de la
-version, et un événement `SOUMISSION` au journal (`details` = `id_version`, `numero`, `nom`). De deux soumissions
-simultanées, une seule passe.
-
-**Diffusé à la séance** : `{"type": "version", "version": …}`, avec la même version que la réponse (§ 3.16). C'est ainsi
-que les relecteurs connectés sont prévenus ; les autres la trouvent `EN_ATTENTE` dans la liste.
-
----
-
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -1758,7 +1694,6 @@ que les relecteurs connectés sont prévenus ; les autres la trouvent `EN_ATTENT
 | `POST …/versions` | 401 → 404 → 403 (participant) → 403 (responsable) → 422 (corps) → 422 (nom pris) → écriture |
 | `GET …/versions` | 401 → 404 → 403 → lecture |
 | `GET …/versions/{id_version}` | 401 → 404 (projet) → 403 → 404 (version) → lecture et événement `CONSULTATION` |
-| `POST …/versions/{id_version}/soumission` | 401 → 404 (projet) → 403 → 422 (identifiant) → 404 (version) → 409 (`STATUT_INVALIDE`) → 409 (`AUCUN_RELECTEUR`) → écriture |
 | `POST …/participants` | 401 → 404 → 403 → 422 (corps) → 422 (`AUCUN_ROLE`) → 422 (caractère NUL) → 422 (compte inconnu) → 409 → écriture |
 | `PATCH …/participants/{id_utilisateur}` | 401 → 404 (projet) → 403 → 422 (corps, identifiant) → 422 (`AUCUN_ROLE`) → 404 (participant) → écriture |
 | `PUT …/responsable` | 401 → 404 → 403 → 422 (corps) → 422 (`DEJA_RESPONSABLE`) → 422 (`NON_PARTICIPANT`) → 409 → écriture |
@@ -1822,7 +1757,6 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Longueurs d'une version | Nom 100 caractères, description 500 : longueurs de `db/01_schema.sql`, le dossier ne les précise pas (§ 4.9.12, à valider) |
 | Unicité du nom d'une version (RG-18) | Comparaison **exacte**, casse comprise (contrainte `uq_version_nom`), à la différence des noms de tables (RG-10) |
 | Droit de créer une version | Responsable du projet seulement (CU 3.1) ; tout participant peut lister et consulter (CU 3.2) |
-| Soumission d'une version (CU 3.4) | Le dossier ne donne que la matrice des droits et RG-19 : route, codes d'erreur, événement `SOUMISSION` et message `version` sont à valider et à ajouter aux chapitres 4 et 5. Aucun retour au brouillon n'est prévu |
 | Invitation (CU 1.2) | Le dossier ne donne ni cas détaillé ni contrat (seulement la matrice des droits, RG-06 et l'événement `INVITATION`) : routes, réponses et codes d'erreur sont à valider et à ajouter aux chapitres 4 et 5 |
 | Liste des participants | Non prévue par le dossier : ouverte à tout participant |
 | Personne non participante à la transmission (CU 1.3) | 422 `NON_PARTICIPANT` (document V2.1). Le dossier V1.6, § 4.6.7, donne 404 `PARTICIPANT_INTROUVABLE` : à corriger dans le dossier |
@@ -1869,8 +1803,6 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
   état. Réservé au responsable (403 sinon) ; un nom déjà pris donne un 422 avec un `detail` en texte.
 - **Historique** : `GET …/versions` pour la liste (sans diagramme), puis `GET …/versions/{id_version}` pour afficher un
   diagramme figé, en lecture seule. Un 404 `"Version introuvable."` veut dire inexistante ou d'un autre projet.
-- **Soumettre une version** : `POST …/versions/{id_version}/soumission`, sans corps, proposé aux concepteurs pour une version
-  au `BROUILLON`. À la réception du message `version`, remplacer la version de même `id_version` dans la liste.
 - **Changer les rôles** : `PATCH …/participants/{id_utilisateur}` avec **les deux** rôles. Ne pas envoyer deux rôles à
   `false` : pour cela, il faut retirer le participant (CU 1.4).
 - **Retirer un participant** : demander confirmation, puis `DELETE …/participants/{id_utilisateur}`, sans corps. À la

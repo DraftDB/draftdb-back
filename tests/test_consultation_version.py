@@ -29,9 +29,6 @@ CHAMPS_LISTE = {
     "numero_sequence",
     "date_creation",
     "id_auteur",
-    "date_soumission",
-    "id_soumetteur",
-    "soumetteur",
 }
 
 
@@ -182,7 +179,7 @@ async def test_consultation_version_nommee(client_db, monde, db_session):
     assert set(corps) == CHAMPS_LISTE | {"diagramme"}
     assert corps["diagramme"] == stocke
     assert [t["id"] for t in corps["diagramme"]["tables"]] == [i("t_a")]  # état figé, sans la table ajoutée après
-    assert {k: corps[k] for k in nommee} == {**nommee, "date_creation": corps["date_creation"]}
+    assert {k: corps[k] for k in CHAMPS_LISTE} == {**nommee, "date_creation": corps["date_creation"]}
 
 
 @integration

@@ -155,7 +155,6 @@ uv run pytest tests/test_x.py -v           # un fichier
   `GET /api/projets/{id}/coherence` (CU 2.5, participant ; ne modifie jamais le schéma, inscrit `VERIFICATION` au journal : `services/coherence.py`),
   `POST /api/projets/{id}/scripts/creation` (CU 3.7, responsable : `services/scripts.py`, texte produit par `generateur_sql/`),
   `POST /api/projets/{id}/versions` (responsable), `GET /api/projets/{id}/versions` et `GET …/versions/{id_version}` (participant),
-  `POST …/versions/{id_version}/soumission` (CU 3.4, concepteur ; message `version` à la séance, la main ne bloque pas),
   `POST /api/projets/{id}/participants` (responsable), `GET /api/projets/{id}/participants` (participant),
   `PATCH /api/projets/{id}/participants/{id_utilisateur}` et `PUT /api/projets/{id}/responsable` (CU 1.3, responsable),
   `DELETE /api/projets/{id}/participants/{id_utilisateur}` (CU 1.4, responsable ; jamais le responsable lui-même),

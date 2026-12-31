@@ -1,17 +1,14 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends
+from fastapi import APIRouter, Depends
 
-from app.diffusion import SeancesRequete
 from app.repositories import DepotsRequete
-from app.routers.tables import GetProjetConcepteur
 from app.schemas.projets import ProjetOuvertComplet
-from app.schemas.temps_reel import VersionModifiee
 from app.schemas.versions import VersionConsultee, VersionCreation, VersionCreee, VersionResume
 from app.security import CurrentUser
 from app.services.acces import charger_projet, exiger_participant, exiger_responsable
-from app.services.versions import consulter_version, creer_version, lister_versions, soumettre_version
+from app.services.versions import consulter_version, creer_version, lister_versions
 
 router = APIRouter(tags=["Versions"])
 
@@ -120,32 +117,3 @@ async def consulter(
     journal des opérations ne sont jamais modifiés.
     """
     return await consulter_version(depots, projet.id_projet, id_version, id_utilisateur)
-
-
-@router.post(
-    "/projets/{id_projet}/versions/{id_version}/soumission",  # ruff: ignore[fast-api-unused-path-parameter]
-    summary="Soumettre une version à approbation (CU 3.4)",
-    responses={
-        401: {"description": "Utilisateur non identifié"},
-        403: {"description": "N'est pas concepteur du projet"},
-        404: {"description": "Projet introuvable ; version introuvable, ou appartenant à un autre projet"},
-        409: {
-            "description": "N'est pas une version nommée au statut brouillon (STATUT_INVALIDE) ; "
-            "le projet n'a aucun relecteur (AUCUN_RELECTEUR)",
-        },
-        422: {"description": "Identifiant de projet ou de version invalide (pas un UUID)"},
-    },
-)
-async def soumettre(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    id_version: UUID,
-    depots: DepotsRequete,
-    id_utilisateur: CurrentUser,
-    projet: GetProjetConcepteur,
-    seances: SeancesRequete,
-    taches: BackgroundTasks,
-) -> VersionResume:
-    """Passe la version en attente et prévient la séance. Le schéma n'est pas modifié : la main ne bloque pas."""
-    version = await soumettre_version(depots, projet.id_projet, id_version, id_utilisateur)
-    # La tâche part après la validation de la transaction : rien n'est annoncé si elle échoue.
-    taches.add_task(seances.notifier, projet.id_projet, VersionModifiee(version=version))
-    return version

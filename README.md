@@ -65,7 +65,6 @@ Les cas d'utilisation suivants sont réalisés côté serveur.
 | CU 3.1 Créer une version nommée | `POST /api/projets/{id_projet}/versions` | responsable du projet |
 | CU 3.7 Exporter le schéma en SQL | `POST /api/projets/{id_projet}/scripts/creation` | responsable du projet |
 | CU 3.2 Lister les versions, consulter une version antérieure | `GET /api/projets/{id_projet}/versions` et `…/versions/{id_version}` | participant du projet |
-| CU 3.4 Soumettre une version à approbation | `POST /api/projets/{id_projet}/versions/{id_version}/soumission` | concepteur du projet |
 
 Les comptes (création, connexion, mot de passe : CU 0.1 à 0.3) sont sous `/api/auth` ; `GET /api/projets` liste mes projets.
 Le détail des routes est dans [`docs/CONTRAT_API.md`](docs/CONTRAT_API.md), la liste de ce qui reste à faire dans

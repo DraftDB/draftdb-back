@@ -2,7 +2,6 @@
 
 CU 3.1 (créer une version nommée) : VersionCreation, VersionCreee.
 CU 3.2 (consulter une version antérieure) : VersionResume (liste), VersionConsultee (consultation).
-CU 3.4 (soumettre une version à approbation) : VersionResume.
 """
 
 from datetime import datetime
@@ -68,9 +67,6 @@ class VersionResume(BaseModel):
     numero_sequence: int  # dernière opération incluse dans la version (RG-16, RG-17)
     date_creation: datetime
     id_auteur: UUID | None
-    date_soumission: datetime | None = None  # nul tant que la version n'a pas été soumise (CU 3.4)
-    id_soumetteur: UUID | None = None
-    soumetteur: str | None = None  # son login, même s'il a quitté le projet (RG-07)
 
 
 class VersionConsultee(VersionResume):

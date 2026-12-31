@@ -4,13 +4,10 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, update
-from sqlalchemy.orm import aliased
+from sqlalchemy import func, select
 
-from app.modeles import Utilisateur, Version
+from app.modeles import Version
 from app.repositories.base import Repository
-
-_Soumetteur = aliased(Utilisateur)
 
 # Colonnes de la liste : jamais l'instantané, environ 1 Mo par version (§ 4.10.10). La consultation lit en plus
 # l'instantané. Les noms des attributs sont ceux des champs de VersionResume.
@@ -25,9 +22,6 @@ _COLONNES_RESUME = (
     Version.numero_sequence,
     Version.date_creation,
     Version.id_auteur,
-    Version.date_soumission,
-    Version.id_soumetteur,
-    _Soumetteur.login.label("soumetteur"),
 )
 
 
@@ -113,7 +107,6 @@ class VersionRepository(Repository):
             (
                 await self._db.execute(
                     select(*_COLONNES_RESUME)
-                    .outerjoin(_Soumetteur, _Soumetteur.id_utilisateur == Version.id_soumetteur)
                     .where(Version.id_projet == id_projet)
                     .order_by(Version.numero_sequence.desc(), Version.date_creation.desc()),
                 )
@@ -123,35 +116,18 @@ class VersionRepository(Repository):
         )
         return [dict(ligne) for ligne in lignes]
 
-    async def lire(
-        self,
-        id_projet: UUID,
-        id_version: UUID,
-        *,
-        avec_instantane: bool = True,
-    ) -> dict[str, Any] | None:
-        """Version cherchée par identifiant ET projet ; None si elle n'existe pas dans ce projet.
-
-        Sans son instantané (environ 1 Mo) quand l'appelant n'en a pas besoin.
-        """
-        colonnes = (*_COLONNES_RESUME, Version.instantane) if avec_instantane else _COLONNES_RESUME
+    async def lire(self, id_projet: UUID, id_version: UUID) -> dict[str, Any] | None:
+        """Version et son instantané, cherchés par identifiant ET projet ; None si elle n'existe pas dans ce projet."""
         ligne = (
             (
                 await self._db.execute(
-                    select(*colonnes)
-                    .outerjoin(_Soumetteur, _Soumetteur.id_utilisateur == Version.id_soumetteur)
-                    .where(Version.id_version == id_version, Version.id_projet == id_projet),
+                    select(*_COLONNES_RESUME, Version.instantane).where(
+                        Version.id_version == id_version,
+                        Version.id_projet == id_projet,
+                    ),
                 )
             )
             .mappings()
             .first()
         )
         return None if ligne is None else dict(ligne)
-
-    async def soumettre(self, id_version: UUID, id_soumetteur: UUID) -> None:
-        """Passe la version en attente et note qui l'a soumise et quand (RG-19). L'appelant a vérifié le statut."""
-        await self._db.execute(
-            update(Version)
-            .where(Version.id_version == id_version)
-            .values(statut="EN_ATTENTE", date_soumission=func.now(), id_soumetteur=id_soumetteur),
-        )
