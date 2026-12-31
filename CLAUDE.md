@@ -151,7 +151,7 @@ uv run pytest tests/test_x.py -v           # un fichier
   `POST /api/projets/{id}/relations` (source = colonne qui porte la clé étrangère, cible = colonne référencée),
   `PUT /api/projets/{id}/relations/{id_relation}` (nom et cardinalités seulement, DRAFTDB-84),
   `DELETE /api/projets/{id}/relations/{id_relation}` (retire la ligne, l'état avant reste dans l'opération),
-  `GET /api/projets/{id}/coherence` (CU 2.5, participant, lecture seule : `services/coherence.py`, fonctions pures),
+  `GET /api/projets/{id}/coherence` (CU 2.5, participant ; ne modifie jamais le schéma, inscrit `VERIFICATION` au journal : `services/coherence.py`),
   `POST /api/projets/{id}/versions` (responsable), `GET /api/projets/{id}/versions` et `GET …/versions/{id_version}` (participant),
   `POST /api/projets/{id}/participants` (responsable), `GET /api/projets/{id}/participants` (participant),
   `PATCH /api/projets/{id}/participants/{id_utilisateur}` et `PUT /api/projets/{id}/responsable` (CU 1.3, responsable),

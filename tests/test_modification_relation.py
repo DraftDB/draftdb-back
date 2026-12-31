@@ -277,3 +277,14 @@ async def test_422_valeur_refusee_par_la_base(client_db, schema):
 async def test_swagger_expose_la_route(client_db):
     chemins = (await client_db.get("/api/openapi.json")).json()["paths"]
     assert "put" in chemins["/api/projets/{id_projet}/relations/{id_relation}"]
+
+
+@pytest.mark.parametrize("importee", [False, True])
+async def test_relation_inchangee(client_db, monde, db_session, importee):
+    """Mêmes valeurs qu'avant : 200, rien n'est écrit et le numéro de séquence n'avance pas (dossier V1.6, § 4.14.7)."""
+    enregistree = _a_l_envers(_relation()) if importee else _relation()
+    await _importer(client_db, monde, enregistree)
+    r = await _modifier(client_db, monde, _relation())
+    assert _codes(r) == []
+    assert (r.json()["relation"], r.json()["numero_sequence"]) == (_relation(), 1)
+    await _rien_ecrit(client_db, db_session, monde, enregistree)

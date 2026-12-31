@@ -230,8 +230,8 @@ def _avertissements_cle_etrangere(avant: dict, apres: dict) -> list[Avertissemen
     return [Avertissement(code=code, id_element=apres["id"], message=message)]
 
 
-def _apres_modification(avant: dict, demande: RelationModification) -> tuple[dict, bool]:
-    """Relation à enregistrer, et si le contrôle de la cible (RG-13) s'impose.
+def _apres_modification(avant: dict, demande: RelationModification) -> tuple[dict, bool, bool]:
+    """Relation à enregistrer, si elle change vraiment, et si le contrôle de la cible (RG-13) s'impose.
 
     Refuse (422) un autre identifiant, une autre table ou colonne, ou une clé étrangère passée de l'autre côté.
     La cible n'est contrôlée que si les cardinalités changent et donnent une clé étrangère : une relation importée,
@@ -247,7 +247,8 @@ def _apres_modification(avant: dict, demande: RelationModification) -> tuple[dic
             "côté : supprimer la relation, puis en créer une autre.",
         )
     cardinalites_changees = any(reference[c] != apres[c] for c in ("sourceCardinality", "targetCardinality"))
-    return apres, cardinalites_changees and a_une_cle_etrangere(apres)
+    changee = cardinalites_changees or reference["name"] != apres["name"]
+    return apres, changee, cardinalites_changees and a_une_cle_etrangere(apres)
 
 
 async def _controler_modification(
@@ -277,18 +278,20 @@ async def modifier_relation(
     `projet` est la ligne du projet, chargée avec verrou et dont le rôle de concepteur de l'utilisateur a déjà été
     contrôlé (routers/relations.py, dépendance projet_modifiable). Cette fonction n'appelle pas commit().
 
-    Choix à valider (le dossier ne décrit pas ce cas) : les colonnes reliées ne changent pas. En relier d'autres, c'est
-    une autre relation : supprimer puis créer.
+    Les colonnes reliées ne changent pas (dossier V1.6, § 4.14.10) : en relier d'autres, c'est supprimer puis créer.
     """
-    id_projet = projet.id_projet
-
-    avant = await _relation_visible(depots, id_projet, id_relation)
+    avant = await _relation_visible(depots, projet.id_projet, id_relation)
     if avant is None:
         raise HTTPException(status_code=404, detail=RELATION_INTROUVABLE)
-    apres, controler_cible = _apres_modification(avant, demande)
+    apres, changee, controler_cible = _apres_modification(avant, demande)
+    if not changee:  # mêmes valeurs : rien à écrire, le numéro de séquence n'avance pas (§ 4.14.7)
+        return RelationModifiee(relation=apres, numero_sequence=projet.numero_sequence, avertissements=[])
 
     relation = RelationModification.model_validate(apres)
-    ligne = construire_lignes(Diagramme.model_construct(tables=[], relationships=[relation]), id_projet).relations[0]
+    ligne = construire_lignes(
+        Diagramme.model_construct(tables=[], relationships=[relation]),
+        projet.id_projet,
+    ).relations[0]
     numero_sequence = projet.numero_sequence + 1  # le projet est verrouillé : personne d'autre ne le prend (RG-16)
     operation = {
         "cible": "relation",
@@ -300,9 +303,14 @@ async def modifier_relation(
 
     try:
         # Les contrôles lisent la base : une valeur qu'elle refuse (NUL) les fait échouer comme une écriture.
-        avertissements = await _controler_modification(depots, id_projet, relation, controler_cible=controler_cible)
+        avertissements = await _controler_modification(
+            depots,
+            projet.id_projet,
+            relation,
+            controler_cible=controler_cible,
+        )
         await depots.relations.modifier(ligne)  # part tout de suite
-        await depots.historique.inscrire_operation(id_projet, id_utilisateur, numero_sequence, operation)
+        await depots.historique.inscrire_operation(projet.id_projet, id_utilisateur, numero_sequence, operation)
     except (ContrainteViolee, ValeurRefusee) as erreur:
         await refuser_ecriture(depots, erreur, "Relation refusée")
 
@@ -325,7 +333,7 @@ async def supprimer_relation(
     contrôlé (routers/relations.py, dépendance projet_modifiable). Un seul appel, sans confirmation : une relation n'a
     rien qui dépende d'elle.
 
-    Choix à valider (le dossier ne décrit pas ce cas) : la ligne `relation` est **retirée** de la table, car `relation`
+    Dossier V1.6, § 4.15 : la ligne `relation` est **retirée** de la table, car `relation`
     n'a pas de date de suppression (P4 ne vise que les tables et les colonnes). L'état avant est gardé dans l'opération
     (`donnees_avant`, P4 : l'historique est conservé). Le nom redevient libre (RG-10) et l'identifiant aussi : annuler
     la suppression dans l'éditeur renvoie la même relation par POST …/relations.

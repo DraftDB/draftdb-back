@@ -10,7 +10,7 @@ from fastapi import HTTPException
 
 from app.config import get_settings
 from app.repositories import ContrainteViolee, Depots, LignesSchema, ValeurRefusee
-from app.schemas.avertissements import Avertissement, avertissements_noms
+from app.schemas.avertissements import Avertissement, avertissement_type_inconnu, avertissements_noms
 from app.schemas.chartdb import DBField, Diagramme
 from app.schemas.imports import ImportRequest, ImportResponse
 from app.schemas.types_colonnes import noms_types_personnalises, types_admis, types_inconnus
@@ -31,11 +31,11 @@ def avertissements_import(diagramme: Diagramme, dialecte: str) -> list[Avertisse
     for table in diagramme.tables:
         avertissements += avertissements_noms(table)
         avertissements += [
-            Avertissement(
-                code="TYPE_INCONNU",
-                id_element=champ.id,
-                message=f"Le type {champ.type.id!r} de la colonne {table.name}.{champ.name} n'est pas un type "
-                f"{dialecte} reconnu par DraftDB : à corriger dans l'éditeur (RG-11).",
+            avertissement_type_inconnu(
+                champ.id,
+                champ.type.id,
+                nom=f"{table.name}.{champ.name}",
+                dialecte=dialecte,
             )
             for champ in types_inconnus(table.fields, admis)
         ]
