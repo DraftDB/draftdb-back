@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import AfterValidator, BaseModel, StringConstraints
 
 from app.schemas.chartdb import IdChartDB
 
@@ -12,6 +12,12 @@ LONGUEUR_MAX_MESSAGE = 2000  # le dossier n'en fixe pas : point à valider
 
 # RG-26 : un message n'est pas vide, une fois ses bords épurés.
 Contenu = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=LONGUEUR_MAX_MESSAGE)]
+
+# Texte qui accompagne une clôture ou une réouverture : laissé vide, il vaut null.
+ContenuFacultatif = Annotated[
+    Annotated[str, StringConstraints(strip_whitespace=True, max_length=LONGUEUR_MAX_MESSAGE)] | None,
+    AfterValidator(lambda texte: texte or None),
+]
 
 
 class DiscussionOuverture(BaseModel):
@@ -25,6 +31,12 @@ class Reponse(BaseModel):
     """Corps d'une réponse dans un fil ouvert (CU 2.9)."""
 
     contenu: Contenu
+
+
+class Cloture(BaseModel):
+    """Corps d'une clôture (CU 2.10) : la décision prise, facultative mais recommandée."""
+
+    decision: ContenuFacultatif = None
 
 
 class ElementDiscute(BaseModel):

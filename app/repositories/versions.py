@@ -147,6 +147,12 @@ class VersionRepository(Repository):
         )
         return [_version(ligne) for ligne in lignes]
 
+    async def lire_date(self, id_projet: UUID, id_version: UUID) -> datetime | None:
+        """Date de création de la version, sans charger son instantané ; None si elle n'est pas dans ce projet."""
+        return await self._db.scalar(
+            select(Version.date_creation).where(Version.id_version == id_version, Version.id_projet == id_projet),
+        )
+
     async def lire(
         self,
         id_projet: UUID,

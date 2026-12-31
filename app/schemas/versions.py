@@ -108,7 +108,8 @@ class VersionConsultee(VersionResume):
     """Réponse 200 de la consultation (CU 3.2) : les informations de la version et son diagramme figé.
 
     diagramme est l'instantané enregistré, au format ChartDB (P1), lu tel quel sans rejouer le journal des
-    opérations (RG-17). Les discussions de l'époque (EX-13) ne sont pas encore jointes (CU 2.8 à 2.11).
+    opérations (RG-17). Les discussions de l'époque (EX-13) se lisent à part :
+    GET …/discussions?id_version=….
     """
 
     diagramme: dict  # objet Diagram de ChartDB (P1)
