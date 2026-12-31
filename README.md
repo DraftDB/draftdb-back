@@ -51,7 +51,6 @@ Les cas d'utilisation suivants sont réalisés côté serveur.
 | CU 2.6 Demander la main, annuler sa demande | `POST /api/projets/{id_projet}/main/demandes`, `DELETE …/main/demandes/moi` | concepteur du projet |
 | CU 2.6 Accepter ou refuser une demande | `POST /api/projets/{id_projet}/main/demandes/{id_prise}/acceptation` ou `/refus` | responsable du projet |
 | CU 2.7 Rendre la main (ou la retirer) | `DELETE /api/projets/{id_projet}/main` | celui qui a la main, ou le responsable |
-| CU 2.8 Ouvrir une discussion, lister les discussions | `POST` et `GET /api/projets/{id_projet}/discussions` | participant du projet |
 | CU 1.2 Canal temps réel de la séance | WebSocket `/api/projets/{id_projet}/temps-reel` | participant du projet |
 | CU 1.2 Position, largeur et couleur des tables | `PATCH /api/projets/{id_projet}/disposition` | concepteur du projet |
 | CU 1.6 Ouvrir un projet | `GET /api/projets/{id_projet}` | participant du projet |
@@ -431,8 +430,8 @@ app/
   config.py        configuration lue dans .env
   database.py      connexion PostgreSQL asynchrone (asyncpg), une session par requête, validée à la fin de la route ; engine créé au démarrage (dépendance de portée « lifespan »)
   security.py      identification de l'utilisateur (JWT d'accès)
-  routers/         une route par sujet : auth, coherence, discussions, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, scripts, tables, temps_reel, versions
-  services/        logique métier (aucune requête SQL) : acces, auth, coherence, discussions, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, scripts, tables, temps_reel, versions
+  routers/         une route par sujet : auth, coherence, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, scripts, tables, temps_reel, versions
+  services/        logique métier (aucune requête SQL) : acces, auth, coherence, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, scripts, tables, temps_reel, versions
   generateur_sql/  texte des scripts SQL (CU 3.6 et 3.7), avec sqlglot pour les valeurs par défaut
   repositories/    persistance : les requêtes SQL, un dépôt par domaine (projets, schéma, colonnes, relations, historique, versions…)
   schemas/         objets Pydantic : format ChartDB, requêtes et réponses

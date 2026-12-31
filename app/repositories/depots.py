@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.database import AsyncDBSession, DBEngine, transaction_de_requete
 from app.repositories.colonnes import ColonneRepository
-from app.repositories.discussions import DiscussionRepository
 from app.repositories.historique import HistoriqueRepository
 from app.repositories.imports import ImportRepository
 from app.repositories.prises_de_main import PriseDeMainRepository
@@ -45,7 +44,6 @@ class Depots:
         self.scripts = ScriptRepository(session)
         self.imports = ImportRepository(session)
         self.prises_de_main = PriseDeMainRepository(session)
-        self.discussions = DiscussionRepository(session)
 
     async def rollback(self) -> None:
         """Annule la transaction en cours (un service qui refuse une valeur annule tout avant de répondre 422).

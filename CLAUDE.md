@@ -72,8 +72,8 @@ app/
   database.py        DBEngine (engine asynchrone, asyncpg, dépendance de portée « lifespan ») + get_session_async : une session par requête, validée à la fin de la route (annulée sur erreur)
   security.py        get_current_user : identification par le JWT d'accès (en-tête Authorization: Bearer)
   diffusion.py       accès des routes aux séances temps réel
-  routers/           une route par sujet (auth, coherence, discussions, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, scripts, tables, temps_reel, versions)
-  services/          logique métier (acces, auth, coherence, discussions, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, scripts, tables, temps_reel, versions) : AUCUNE requête SQL
+  routers/           une route par sujet (auth, coherence, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, scripts, tables, temps_reel, versions)
+  services/          logique métier (acces, auth, coherence, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, scripts, tables, temps_reel, versions) : AUCUNE requête SQL
   generateur_sql/    texte des scripts SQL (CU 3.6 et 3.7) : fonctions pures, diagramme en entrée, sans base
   repositories/      persistance : seule couche qui écrit du SQL (un dépôt par domaine) ; `Depots` les regroupe, injecté par `DepotsRequete`
   schemas/           DTO Pydantic : objets ChartDB (chartdb.py), requêtes et réponses
@@ -162,7 +162,6 @@ uv run pytest tests/test_x.py -v           # un fichier
   `DELETE /api/projets/{id}/participants/{id_utilisateur}` (CU 1.4, responsable ; jamais le responsable lui-même),
   `POST /api/projets/{id}/main/demandes` (concepteur), `DELETE …/main/demandes/moi`, `POST …/main/demandes/{id_prise}/acceptation`
   et `/refus` (responsable), `DELETE /api/projets/{id}/main` (détenteur ou responsable) (CU 2.6 et 2.7),
-  `POST` et `GET /api/projets/{id}/discussions` (CU 2.8, participant ; aucune opération numérotée, possible pendant une prise de main),
   WebSocket `/api/projets/{id}/temps-reel` (participant), `PATCH /api/projets/{id}/disposition` (concepteur).
 
 ## Base de données

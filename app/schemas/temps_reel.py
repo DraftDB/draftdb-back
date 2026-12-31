@@ -6,7 +6,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, TypeAdapter
 
 from app.schemas.chartdb import Coordonnee, IdChartDB
-from app.schemas.discussions import Discussion
 from app.schemas.participants import Participant
 from app.schemas.prise_de_main import EtatMain
 from app.schemas.versions import VersionResume
@@ -110,17 +109,6 @@ class VersionModifiee(BaseModel):
 
     type: Literal["version"] = "version"
     version: VersionResume
-
-
-class DiscussionModifiee(BaseModel):
-    """Un fil vient de changer (CU 2.8 à 2.11) : son état complet, à toute la séance, auteur compris.
-
-    Deux annonces proches peuvent arriver dans le désordre. Un fil ne fait que s'allonger : le client garde celle qui
-    a le plus de messages.
-    """
-
-    type: Literal["discussion"] = "discussion"
-    discussion: Discussion
 
 
 class OperationAppliquee(BaseModel):
