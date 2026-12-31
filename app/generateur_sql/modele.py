@@ -91,4 +91,3 @@ class Schema:
 class Script:
     contenu: str
     avertissements: list[Avertissement] = field(default_factory=list)
-    pertes: list[Avertissement] = field(default_factory=list)  # opérations destructrices (migration)

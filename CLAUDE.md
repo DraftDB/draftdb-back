@@ -74,7 +74,7 @@ app/
   diffusion.py       accès des routes aux séances temps réel
   routers/           une route par sujet (auth, coherence, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, scripts, tables, temps_reel, versions)
   services/          logique métier (acces, auth, coherence, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, scripts, tables, temps_reel, versions) : AUCUNE requête SQL
-  generateur_sql/    texte des scripts SQL (CU 3.6 et 3.7) : fonctions pures, diagramme en entrée, sans base
+  generateur_sql/    texte des scripts SQL (CU 3.7) : fonctions pures, diagramme en entrée, sans base
   repositories/      persistance : seule couche qui écrit du SQL (un dépôt par domaine) ; `Depots` les regroupe, injecté par `DepotsRequete`
   schemas/           DTO Pydantic : objets ChartDB (chartdb.py), requêtes et réponses
   modeles/           modèles ORM des 19 tables (un fichier par domaine), décrivent db/01_schema.sql sans le créer
@@ -153,7 +153,7 @@ uv run pytest tests/test_x.py -v           # un fichier
   `PUT /api/projets/{id}/relations/{id_relation}` (nom et cardinalités seulement, DRAFTDB-84),
   `DELETE /api/projets/{id}/relations/{id_relation}` (retire la ligne, l'état avant reste dans l'opération),
   `GET /api/projets/{id}/coherence` (CU 2.5, participant ; ne modifie jamais le schéma, inscrit `VERIFICATION` au journal : `services/coherence.py`),
-  `POST /api/projets/{id}/scripts/creation` et `…/migration` (CU 3.7 et 3.6, responsable : `services/scripts.py`, texte produit par `generateur_sql/`),
+  `POST /api/projets/{id}/scripts/creation` (CU 3.7, responsable : `services/scripts.py`, texte produit par `generateur_sql/`),
   `POST /api/projets/{id}/versions` (responsable), `GET /api/projets/{id}/versions` et `GET …/versions/{id_version}` (participant),
   `POST …/versions/{id_version}/soumission` (CU 3.4, concepteur ; message `version` à la séance, la main ne bloque pas),
   `POST …/versions/{id_version}/decision` (CU 3.5, relecteur ; motif obligatoire pour un refus, une seule décision par version, même message),

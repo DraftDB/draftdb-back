@@ -484,20 +484,6 @@ cahier : tous les cas sont `extra`, et les attendus viennent du cahier des charg
 
 Non couvert : la comparaison avec la dernière version approuvée (CU 3.3), faite dans l'éditeur.
 
-## CU 3.6 · Générer le script de migration
-
-Fichier : `e2e/test_cu_3_6_script_migration.py` · Route : `POST …/scripts/migration` (contrat, § 3.27) · Pas de cahier :
-les attendus viennent du cahier des charges (§ 3.4.6).
-
-| Test API | Ce qu'il vérifie | Règles |
-|---|---|---|
-| `test_extra_seulement_vers_une_version_approuvee` | 409 vers une version en attente, rien n'est écrit | EX-15, RG-21 |
-| `test_extra_pertes_signalees_puis_confirmees` (2 SGBD) | 409 avec la liste, puis 201 une fois confirmées | EX-04, RG-22, RG-23 |
-| `test_extra_reserve_au_responsable` | 403 pour un relecteur et un étranger | RG-21 |
-
-`tests/test_generation_migration.py` exécute les scripts dans PostgreSQL : créer A puis migrer vers B doit donner la
-même base que créer B, y compris pour des changements tirés au hasard. Dans MySQL, cela se vérifie à la main.
-
 ## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
 
 Fichier : `e2e/test_cu_0_0_sante_base_arretee.py` · Routes : `GET /api/health` et `GET /api/projets/{id_projet}` ·

@@ -22,7 +22,7 @@ _LECTURE = {"mysql": "mysql", "postgresql": "postgres", "generic": "postgres"}
 _ENTIER = re.compile(r"[+-]?[0-9]+", re.ASCII)
 _NOMBRE = re.compile(r"[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?", re.ASCII)
 _NUMERIQUES = ("entier", "decimal", "flottant")
-BORNES = {
+_BORNES = {
     "tinyint": (-(2**7), 2**7 - 1),
     "smallint": (-(2**15), 2**15 - 1),
     "mediumint": (-(2**23), 2**23 - 1),
@@ -123,21 +123,16 @@ def _heure(valeur: str) -> None:
     _admis(valeur, condition=":" in valeur)
 
 
-def precision_decimale(type_: TypeSql) -> tuple[int, int] | None:
-    """(précision, échelle) de « decimal(10,2) » ; None si le type n'en porte pas."""
-    trouve = _PRECISION.search(type_.texte)
-    return (int(trouve[1]), int(trouve[2])) if trouve else None
-
-
 def _nombre(valeur: str, type_: TypeSql) -> None:
     """Un entier dans les bornes de son type ; un décimal qui tient dans sa précision."""
     if type_.famille == "entier":
-        mini, maxi = BORNES[type_.base]
+        mini, maxi = _BORNES[type_.base]
         _admis(valeur, condition=_ENTIER.fullmatch(valeur) is not None and mini <= int(valeur) <= maxi)
         return
     _admis(valeur, condition=_NOMBRE.fullmatch(valeur) is not None)
     if type_.famille == "decimal":
-        precision, echelle = precision_decimale(type_) or _PRECISION_PAR_DEFAUT
+        bornes = _PRECISION.search(type_.texte)
+        precision, echelle = map(int, bornes.groups()) if bornes else _PRECISION_PAR_DEFAUT
         _admis(valeur, condition=abs(Decimal(valeur)) < Decimal(10) ** (precision - echelle))
 
 

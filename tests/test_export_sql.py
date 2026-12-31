@@ -182,4 +182,4 @@ async def test_nom_de_projet_quelconque(client_db, schema, db_session):
     await db_session.execute(text("UPDATE projet SET nom = :n WHERE id_projet = :p"), {"n": nom, "p": schema["projet"]})
     corps = (await _exporter(client_db, schema)).json()
     assert corps["nom_fichier"].startswith("e-cole-drop-table-x_etat-1_")
-    assert corps["contenu"].splitlines()[0] == "-- ../É cole DROP TABLE x;, version automatique, état n° 1"
+    assert corps["contenu"].splitlines()[0] == "-- ../É cole DROP TABLE x;, état n° 1"

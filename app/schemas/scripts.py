@@ -1,4 +1,4 @@
-"""Scripts SQL : requêtes et réponses des routes /api/projets/{id_projet}/scripts (CU 3.6 et 3.7)."""
+"""Scripts SQL : requêtes et réponses des routes /api/projets/{id_projet}/scripts (CU 3.7)."""
 
 from datetime import datetime
 from typing import Literal
@@ -18,15 +18,6 @@ class ExportDemande(BaseModel):
     id_version: UUID | None = None
 
 
-class MigrationDemande(BaseModel):
-    """Corps de la migration : la version de départ, celle d'arrivée (approuvée), et l'accord sur les pertes (EX-04)."""
-
-    dialecte: Dialecte
-    id_version_depart: UUID
-    id_version_arrivee: UUID
-    pertes_confirmees: bool = False
-
-
 class ScriptGenere(BaseModel):
     """Le script tel qu'il est conservé (RG-21, RG-22), à télécharger sous `nom_fichier`."""
 
@@ -38,5 +29,5 @@ class ScriptGenere(BaseModel):
     date_generation: datetime
     id_version_depart: UUID | None
     id_version_arrivee: UUID
-    pertes: list[Avertissement]  # opérations destructrices d'une migration ; vide pour une création
+    pertes: list[Avertissement]
     avertissements: list[Avertissement]  # ce qui diffère du schéma dessiné, faute d'équivalent dans le SGBD
