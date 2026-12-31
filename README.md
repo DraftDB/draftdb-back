@@ -63,7 +63,6 @@ Les cas d'utilisation suivants sont réalisés côté serveur.
 | Suite du CU 2.4 : supprimer une relation | `DELETE /api/projets/{id_projet}/relations/{id_relation}` | concepteur du projet |
 | CU 2.5 Vérifier la cohérence du schéma | `GET /api/projets/{id_projet}/coherence` | participant du projet |
 | CU 3.1 Créer une version nommée | `POST /api/projets/{id_projet}/versions` | responsable du projet |
-| CU 3.7 Exporter le schéma en SQL | `POST /api/projets/{id_projet}/scripts/creation` | responsable du projet |
 | CU 3.2 Lister les versions, consulter une version antérieure | `GET /api/projets/{id_projet}/versions` et `…/versions/{id_version}` | participant du projet |
 
 Les comptes (création, connexion, mot de passe : CU 0.1 à 0.3) sont sous `/api/auth` ; `GET /api/projets` liste mes projets.
@@ -427,9 +426,8 @@ app/
   config.py        configuration lue dans .env
   database.py      connexion PostgreSQL asynchrone (asyncpg), une session par requête, validée à la fin de la route ; engine créé au démarrage (dépendance de portée « lifespan »)
   security.py      identification de l'utilisateur (JWT d'accès)
-  routers/         une route par sujet : auth, coherence, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, scripts, tables, temps_reel, versions
-  services/        logique métier (aucune requête SQL) : acces, auth, coherence, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, scripts, tables, temps_reel, versions
-  generateur_sql/  texte des scripts SQL (CU 3.7), avec sqlglot pour les valeurs par défaut
+  routers/         une route par sujet : auth, coherence, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, tables, temps_reel, versions
+  services/        logique métier (aucune requête SQL) : acces, auth, coherence, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, tables, temps_reel, versions
   repositories/    persistance : les requêtes SQL, un dépôt par domaine (projets, schéma, colonnes, relations, historique, versions…)
   schemas/         objets Pydantic : format ChartDB, requêtes et réponses
   modeles/         modèles ORM des 19 tables, qui décrivent db/01_schema.sql sans le créer

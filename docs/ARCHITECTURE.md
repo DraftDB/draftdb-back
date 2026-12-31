@@ -51,7 +51,6 @@ app/
     relations.py         POST /api/projets/{id_projet}/relations (réutilise projet_modifiable de tables.py)
                          PUT et DELETE /api/projets/{id_projet}/relations/{id_relation}
     coherence.py         GET  /api/projets/{id_projet}/coherence
-    scripts.py           POST /api/projets/{id_projet}/scripts/creation (CU 3.7)
     versions.py          POST et GET /api/projets/{id_projet}/versions, GET …/versions/{id_version}
                          + les dépendances projet_versionnable (responsable) et projet_consultable (participant)
     participants.py      POST, GET, PATCH et DELETE /api/projets/{id_projet}/participants, PUT …/responsable
@@ -75,7 +74,6 @@ app/
     relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles), modifier_relation (+ sens_du_serveur), supprimer_relation (+ _relation_visible)
     coherence.py         verifier_schema (CU 2.5) : règles pures sur le diagramme ; verifier_coherence : l'inscrit au journal
     versions.py          creer_version (CU 3.1), lister_versions et consulter_version (CU 3.2)
-    scripts.py           exporter_schema (CU 3.7) : choisit la version, conserve le script, inscrit au journal
     participants.py      inviter_participant, lister_participants (CU 1.2), modifier_roles et transmettre_responsable
                          (CU 1.3), retirer_participant (CU 1.4)
     disposition.py       modifier_disposition : position, largeur et couleur des tables
@@ -84,11 +82,6 @@ app/
     gardien_main.py      GardienMain : annonce l'état de la main, la libère après 30 s d'absence (RG-28)
     temps_reel.py        GestionnaireSeances et Connexion (séances en mémoire), lire_acces
 
-  generateur_sql/        texte des scripts SQL (CU 3.7) : fonctions pures, sans base ni requête
-    types.py             type ChartDB -> type PostgreSQL ou MySQL, et remplacements signalés
-    valeurs.py           noms, textes et valeurs par défaut (analysées par sqlglot, jamais recopiées)
-    construction.py      diagramme -> schéma d'un SGBD (modele.py) : clés, index, accords de types
-    creation.py          écriture du script de création
   repositories/          couche 3 : persistance. Seule couche qui écrit du SQL (SQLAlchemy, modèles ORM)
     depots.py            Depots (tous les dépôts d'une requête, sur la même session ; rollback())
                          et get_depots / DepotsRequete (l'injection FastAPI)
@@ -105,7 +98,6 @@ app/
     relations.py         RelationRepository : relations visibles (RG-15), contrôles de RG-13, ajout, modification, suppression
     versions.py          VersionRepository : versions du schéma
     imports.py           ImportRepository : imports de dump (RG-24)
-    scripts.py           ScriptRepository : scripts SQL générés (RG-22)
 
   modeles/               modèles ORM SQLAlchemy des 19 tables : ils décrivent db/01_schema.sql, sans le créer
     base.py              Base (DeclarativeBase) : dates en TIMESTAMPTZ, dictionnaires en JSONB
@@ -123,7 +115,6 @@ app/
     modification_table.py  ModificationTable (union discriminée sur `nature`), TableModifiee
     relations.py         RelationAjout, RelationAjoutee, RelationModification, RelationModifiee, RelationSupprimee
     coherence.py         RapportCoherence, Coherence
-    scripts.py           ExportDemande, ScriptGenere
     versions.py          VersionCreation, VersionCreee, VersionResume, VersionConsultee
     participants.py      Invitation, Participant, ListeParticipants, ModificationRoles, ParticipantModifie,
                          ParticipantRetrait, Transmission, TransmissionFaite
@@ -653,8 +644,7 @@ Corps d'erreur : `{"detail": …}`.
 | Cible d'une relation | Colonne `unique` ou clé primaire simple ; une clé primaire composite ou un index unique mono-colonne ne comptent pas. |
 | Relations et index à la suppression d'une table | Non traités : ils disparaissent du schéma avec leur table (à confirmer avec CU 2.4 et 2.5). |
 | Index d'une colonne supprimée (CU 2.2) | Masqué dans la réponse et l'historique de `PATCH`, mais `GET /api/projets/{id}` et le 409 de CU 2.3 le montrent encore (leurs fonctions n'ont pas été modifiées). |
-| Versions | Création d'une version nommée (CU 3.1), liste et consultation (CU 3.2) réalisées. Comparaison : dans le navigateur (CU 3.3). |
-| Scripts SQL (CU 3.7) | En MySQL, une clé composite de textes très longs peut encore dépasser 3072 octets une fois additionnée aux autres types ; un type composite PostgreSQL qui en contient un autre suppose l'ordre alphabétique. La CI n'exécute les scripts que dans PostgreSQL. |
+| Versions | Création d'une version nommée (CU 3.1), liste et consultation (CU 3.2) réalisées. Comparaison, soumission, approbation, scripts de migration et export : non réalisés (CU 3.3 à 3.7). |
 | Modèles ORM | Tous les services utilisent les modèles (DRAFTDB-130). Aucune relation (`relationship()`) n'est encore déclarée : elles s'ajoutent quand un service en a besoin. Les tests préparent encore leurs données en SQL direct (`text()`), ce qui est voulu : ils vérifient la base indépendamment du code testé. |
 | Doublons | `importer.py` et `tables.py` traduisent chacun les lignes de `construire_lignes` (clés `id`, `projet`, `x`, `y`…) vers les attributs des modèles ; les clés ChartDB d'une relation sont écrites dans `lecture._relations` et `tables._liens_de_la_table` (d'où le `pylint: disable=duplicate-code` de `tables.py`). À factoriser dans un commit `[REFACTOR]`. |
 | Coût de l'état avant | `supprimer_table` relit tout le diagramme du projet pour en extraire une table : simple, mais à optimiser si les schémas grossissent. |

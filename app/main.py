@@ -18,7 +18,6 @@ from app.routers import (
     prise_de_main,
     projets,
     relations,
-    scripts,
     tables,
     temps_reel,
     versions,
@@ -69,7 +68,6 @@ def create_app() -> FastAPI:
     api.include_router(prise_de_main.router)
     api.include_router(projets.router)
     api.include_router(relations.router)
-    api.include_router(scripts.router)
     api.include_router(tables.router)
     api.include_router(temps_reel.router, dependencies=[Depends(garder_la_main, scope="lifespan")])
     api.include_router(versions.router)
