@@ -39,12 +39,6 @@ class Cloture(BaseModel):
     decision: ContenuFacultatif = None
 
 
-class Reouverture(BaseModel):
-    """Corps d'une réouverture (CU 2.11) : sa raison, facultative."""
-
-    raison: ContenuFacultatif = None
-
-
 class ElementDiscute(BaseModel):
     """La table ou la colonne du fil, sous son nom actuel, ou son dernier nom si elle est supprimée (RG-25)."""
 

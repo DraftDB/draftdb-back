@@ -543,20 +543,6 @@ Fichier : `e2e/test_cu_2_10_cloturer_discussion.py` · Routes : `POST …/discus
 | `test_extra_version_introuvable` | 404 | EX-13 |
 | `test_extra_droits` | Tous les rôles acceptés ; 403 et 401 sinon | EX-08 |
 
-## CU 2.11 · Rouvrir une discussion
-
-Fichier : `e2e/test_cu_2_11_rouvrir_discussion.py` · Route : `POST …/discussions/{id_discussion}/reouverture` (contrat,
-§ 3.31) · Pas de cahier non plus.
-
-| Test API | Ce qu'il vérifie | Règles |
-|---|---|---|
-| `test_extra_reouverture_vue_en_direct` (2 variantes) | Statut, auteur et raison facultative reçus par toute la séance ; la décision reste | RG-26 |
-| `test_extra_repondre_apres_la_reouverture` | On répond de nouveau | RG-27 |
-| `test_extra_seule_une_discussion_reglee` | 409 sur une discussion ouverte | CU 2.11 |
-| `test_extra_reouvertures_simultanees` | Une seule réouverture sur quatre envois | P2 |
-| `test_extra_version_d_avant_la_reouverture` | Le fil reste réglé dans la version prise entre-temps | EX-13 |
-| `test_extra_droits` | Tous les rôles acceptés ; 403 et 401 sinon | EX-08 |
-
 ## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
 
 Fichier : `e2e/test_cu_0_0_sante_base_arretee.py` · Routes : `GET /api/health` et `GET /api/projets/{id_projet}` ·

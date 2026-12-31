@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import text
 
-from app.schemas.discussions import Cloture, DiscussionOuverture, Reouverture, Reponse
+from app.schemas.discussions import Cloture, DiscussionOuverture, Reponse
 from app.services.temps_reel import GestionnaireSeances
 from tests.conftest import EN_TETES_REFUSES, corps_import, diagramme_autre, en_tete, i
 from tests.test_consultation_version import _version_auto
@@ -92,14 +92,13 @@ def test_contenu_epure_et_borne():
             Reponse(contenu=contenu)
 
 
-@pytest.mark.parametrize(("modele", "champ"), [(Cloture, "decision"), (Reouverture, "raison")])
-def test_decision_et_raison_facultatives(modele, champ):
-    for vide in ({}, {champ: None}, {champ: ""}, {champ: " \n "}):
-        assert getattr(modele(**vide), champ) is None
-    assert getattr(modele(**{champ: " On garde. "}), champ) == "On garde."
-    for texte in ("x" * 2001, 3):
+def test_decision_facultative():
+    for vide in ({}, {"decision": None}, {"decision": ""}, {"decision": " \n "}):
+        assert Cloture(**vide).decision is None
+    assert Cloture(decision=" On garde. ").decision == "On garde."
+    for decision in ("x" * 2001, 3):
         with pytest.raises(ValidationError):
-            modele(**{champ: texte})
+            Cloture(decision=decision)
 
 
 # --- Ouvrir et lister (CU 2.8) ---------------------------------------------------------------------
@@ -358,55 +357,6 @@ async def test_cloturer_sur_un_element_supprime(client_db, atelier):
     assert (await _agir(client_db, atelier, ouverte, "cloture", {})).status_code == 200
 
 
-# --- Rouvrir (CU 2.11) -----------------------------------------------------------------------------
-
-
-@integration
-@pytest.mark.parametrize(("corps", "raison"), [({"raison": " Nouveau besoin "}, "Nouveau besoin"), ({}, None)])
-async def test_rouvrir(client_db, atelier, annonces, corps, raison):
-    ouverte = await _ouvrir(client_db, atelier)
-    reglee = (await _agir(client_db, atelier, ouverte, "cloture", {"decision": "On garde."})).json()
-    annonces.clear()
-    r = await _agir(client_db, atelier, ouverte, "reouverture", corps, "relecteur")
-    assert r.status_code == 200, r.text
-    fil = r.json()
-    *avant, reouverture = fil["messages"]
-    assert {**fil, "statut": "REGLEE", "messages": avant} == reglee  # la décision reste dans le fil
-    assert fil["statut"] == "OUVERTE"
-    assert (reouverture["nature"], reouverture["contenu"]) == ("REOUVERTURE", raison)
-    assert reouverture["id_auteur"] == str(atelier["relecteur"])
-    assert annonces == [{"type": "discussion", "discussion": fil}]
-    assert (await _agir(client_db, atelier, ouverte, "messages", {"contenu": "Je reprends"})).status_code == 201
-    assert (await _agir(client_db, atelier, ouverte, "cloture", {})).status_code == 200
-
-
-@integration
-async def test_rouvrir_une_discussion_ouverte(client_db, atelier, annonces):
-    ouverte = await _ouvrir(client_db, atelier)
-    annonces.clear()
-    r = await _agir(client_db, atelier, ouverte, "reouverture", {"raison": "x"})
-    assert _refus(r) == (409, "DISCUSSION_OUVERTE")
-    assert await _lister(client_db, atelier) == [ouverte]
-    assert annonces == []
-
-
-@integration
-@pytest.mark.parametrize("raison", ["x" * 2001, "a\0b", 3])
-async def test_rouvrir_raison_invalide(client_db, atelier, raison):
-    ouverte = await _ouvrir(client_db, atelier)
-    reglee = (await _agir(client_db, atelier, ouverte, "cloture", {})).json()
-    assert (await _agir(client_db, atelier, ouverte, "reouverture", {"raison": raison})).status_code == 422
-    assert await _lister(client_db, atelier) == [reglee]
-
-
-@integration
-async def test_rouvrir_sur_un_element_supprime(client_db, atelier):
-    ouverte = await _ouvrir(client_db, atelier)
-    await _agir(client_db, atelier, ouverte, "cloture", {})
-    await _importer(client_db, atelier, diagramme_autre(), confirme_remplacement=True)
-    assert (await _agir(client_db, atelier, ouverte, "reouverture", {})).status_code == 200
-
-
 # --- Discussions d'une version antérieure (EX-13) --------------------------------------------------
 
 
@@ -423,18 +373,16 @@ async def test_discussions_d_une_version(client_db, atelier, db_session):
     """Chaque version montre le fil tel qu'il était : messages antérieurs à sa date, et statut d'alors."""
     ouverte = await _ouvrir(client_db, atelier)
     await _agir(client_db, atelier, ouverte, "messages", {"contenu": "Réponse"})
-    await _agir(client_db, atelier, ouverte, "cloture", {"decision": "Fini"})
-    actuel = (await _agir(client_db, atelier, ouverte, "reouverture", {})).json()
+    actuel = (await _agir(client_db, atelier, ouverte, "cloture", {"decision": "Fini"})).json()
     un_rien = {"microseconds": -1}
-    ouverture, reponse, cloture, reouverture = actuel["messages"]
+    ouverture, reponse, cloture = actuel["messages"]
 
     assert await _a_la_date(client_db, db_session, atelier, _date(ouverture, **un_rien)) == []
     for date, nb, statut in (
         (_date(ouverture), 1, "OUVERTE"),
         (_date(reponse, **un_rien), 1, "OUVERTE"),
         (_date(cloture, **un_rien), 2, "OUVERTE"),
-        (_date(reouverture, **un_rien), 3, "REGLEE"),
-        (_date(reouverture), 4, "OUVERTE"),
+        (_date(cloture), 3, "REGLEE"),
     ):
         attendu = {**actuel, "statut": statut, "messages": actuel["messages"][:nb]}
         assert await _a_la_date(client_db, db_session, atelier, date) == [attendu]
@@ -452,7 +400,7 @@ async def test_discussions_d_une_version_introuvable(client_db, atelier, db_sess
 
 # --- Agir sur un fil introuvable -------------------------------------------------------------------
 
-ACTIONS = ["messages", "cloture", "reouverture"]
+ACTIONS = ["messages", "cloture"]
 
 
 @integration
