@@ -28,6 +28,7 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`GET /api/projets/{id_projet}/coherence`](#323-get-apiprojetsid_projetcoherence-cu-25) | CU 2.5 | participant |
 | [`POST /api/projets/{id_projet}/versions`](#39-post-apiprojetsid_projetversions-cu-31) | CU 3.1 | responsable |
 | [`POST /api/projets/{id_projet}/scripts/creation`](#324-post-apiprojetsid_projetscriptscreation-cu-37) | CU 3.7 | responsable |
+| [`POST /api/projets/{id_projet}/scripts/migration`](#327-post-apiprojetsid_projetscriptsmigration-cu-36) | CU 3.6 | responsable |
 | [`GET /api/projets/{id_projet}/versions`](#310-get-apiprojetsid_projetversions-cu-32) | CU 3.2 | participant |
 | [`GET /api/projets/{id_projet}/versions/{id_version}`](#311-get-apiprojetsid_projetversionsid_version-cu-32) | CU 3.2 | participant |
 | [`POST /api/projets/{id_projet}/versions/{id_version}/soumission`](#325-post-apiprojetsid_projetversionsid_versionsoumission-cu-34) | CU 3.4 | concepteur |
@@ -1814,6 +1815,71 @@ la première passe, la seconde reçoit 409 ; la contrainte `uq_decision_version`
 
 ---
 
+### 3.27 `POST /api/projets/{id_projet}/scripts/migration` (CU 3.6)
+
+Produit le script qui fait passer une base d'une version à une autre (DRAFTDB-30) : il renomme, crée, modifie et
+supprime ce qu'il faut. Il est conservé, inscrit au journal, et **jamais exécuté** par l'application.
+
+**Droits** : **responsable** du projet (RG-21).
+
+**Entrée** : `id_projet` (chemin), `Authorization` (en-tête), et le corps :
+
+| Champ | Type | |
+|---|---|---|
+| `dialecte` | `"mysql"` ou `"postgresql"` | obligatoire |
+| `id_version_depart` | UUID | l'état de la base à migrer, quel que soit le statut de la version |
+| `id_version_arrivee` | UUID | une version **approuvée** (EX-15) |
+| `pertes_confirmees` | booléen | `false` par défaut |
+
+**Réponse 201** : le même objet qu'à l'export (§ 3.24), avec `nature` = `"MIGRATION"`, les deux versions et les `pertes`
+confirmées.
+
+**Deux temps** (EX-04, RG-23). Si le script détruit ou réduit des données, le premier appel répond 409 et n'écrit rien.
+L'éditeur affiche la liste, puis renvoie la même demande avec `pertes_confirmees: true`.
+
+```json
+{"detail": {
+  "code": "PERTES_A_CONFIRMER",
+  "message": "Ce script supprime ou réduit des données : confirmer pour le produire.",
+  "pertes": [{"code": "COLONNE_SUPPRIMEE", "id_element": "col_tel",
+              "message": "La colonne client.tel et ses données sont supprimées."}]
+}}
+```
+
+| `code` d'une perte | Cas |
+|---|---|
+| `TABLE_SUPPRIMEE`, `COLONNE_SUPPRIMEE` | l'élément n'est plus dans la version d'arrivée |
+| `TAILLE_REDUITE` | type plus petit (`varchar(50)` vers `varchar(20)`, `bigint` vers `int`) |
+| `TYPE_MODIFIE` | changement de famille de type : des valeurs peuvent ne pas être converties |
+| `VALEUR_RETIREE` | valeur retirée d'une énumération |
+
+**Avertissements** propres à la migration, en plus de ceux de l'export : `VALEUR_OBLIGATOIRE` (colonne devenue
+obligatoire), `UNICITE_AJOUTEE` et `SEQUENCE_A_RECALER`. Le script peut échouer selon les données ; il ne les lit pas.
+
+**Erreurs** (dans cet ordre)
+
+| Code | Cas |
+|---|---|
+| 401, 404, 403 | non identifié ; projet introuvable ; non-participant ou non-responsable |
+| 422 | corps invalide (`detail` en liste) ; `VERSIONS_IDENTIQUES` |
+| 404 | une des versions est introuvable, ou d'un autre projet |
+| 409 | `VERSION_NON_APPROUVEE` : la version d'arrivée |
+| 422 | `SCHEMA_INCOHERENT` : une des versions ; `detail.erreurs` les liste (§ 3.23) |
+| 409 | `PERTES_A_CONFIRMER` |
+
+**Écrit en base** : une ligne `script_sql` (avec `pertes_signalees`) et un événement `EXPORT`. Rien n'est diffusé.
+
+**Comportement**
+
+- Un élément est reconnu par son **identifiant** : renommé, il est renommé dans la base et garde ses données. Un
+  réimport du dump donne de nouveaux identifiants : tout serait alors supprimé puis recréé, et annoncé comme tel.
+- En **PostgreSQL**, le script est une transaction : s'il échoue, rien ne change. **MySQL** valide chaque instruction :
+  faire une sauvegarde avant.
+- Une valeur trop grande est **refusée**, jamais coupée (MySQL : en mode strict, celui par défaut).
+- Sans différence de structure, le script ne contient que des commentaires.
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -1832,6 +1898,7 @@ la première passe, la seconde reçoit 409 ; la contrainte `uq_decision_version`
 | `PUT …/relations/{id_relation}` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (corps) → 404 (relation) → 422 (identifiant, tables et colonnes inchangés, cible unique, nom libre) → avertissements → écriture |
 | `GET …/coherence` | 401 → 404 → 403 → lecture |
 | `POST …/scripts/creation` | 401 → 404 → 403 → 422 (corps) → 404 (version) → 422 (`SCHEMA_VIDE`, `SCHEMA_INCOHERENT`) → écriture |
+| `POST …/scripts/migration` | 401 → 404 → 403 → 422 (corps, `VERSIONS_IDENTIQUES`) → 404 (versions) → 409 (`VERSION_NON_APPROUVEE`) → 422 (`SCHEMA_INCOHERENT`) → 409 (`PERTES_A_CONFIRMER`) → écriture |
 | `POST …/versions` | 401 → 404 → 403 (participant) → 403 (responsable) → 422 (corps) → 422 (nom pris) → écriture |
 | `GET …/versions` | 401 → 404 → 403 → lecture |
 | `GET …/versions/{id_version}` | 401 → 404 (projet) → 403 → 404 (version) → lecture et événement `CONSULTATION` |
@@ -1889,6 +1956,7 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Droit de vérifier (CU 2.5) | Tout participant (dossier V1.6, § 4.16) |
 | Alertes de la vérification (CU 2.5) | Codes du dossier V1.6 (§ 4.16.4), plus `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE` et `NOM_EN_DOUBLE` pour les relations, déjà signalés à l'ajout d'une relation |
 | Export SQL (CU 3.7) | Le dossier V1.6 ne le détaille pas (cahier des charges, § 3.4.7). Choix à valider : noms de route et de codes ; schéma incohérent refusé ; toute version exportable, quel que soit son statut ; type sans équivalent remplacé et signalé ; table d'association non créée pour une relation plusieurs à plusieurs ; sqlglot sert à analyser les valeurs par défaut, les types suivent une table écrite à la main |
+| Migration (CU 3.6) | Le dossier V1.6 ne détaille pas la route (cahier des charges, § 3.4.6). Choix à valider : confirmation des pertes en deux appels ; la version de départ peut avoir n'importe quel statut ; événement `EXPORT` au journal, comme l'export ; ce qui peut échouer selon les données est un avertissement, pas une perte |
 | Relations et index à la suppression d'une table | Non traités, ils disparaissent du schéma avec leur table (dossier, § 4.5.11) |
 | Forme du PATCH (CU 2.2) | Un changement par requête, nature dans `nature`, propriétés d'une colonne dans `champs`, clé primaire dans `ids_colonnes` : **format du front** (`table-changes.ts`), aligné sur lui ; l'alternative (envoyer la table entière et calculer la différence) n'est pas retenue |
 | 404 pour la colonne (CU 2.2) | Comme le 404 de la table en CU 2.3 : une autre personne a pu la supprimer entre-temps. À confirmer |
@@ -1932,6 +2000,7 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **Supprimer une relation** : `DELETE …/relations/{id_relation}`, sans corps ni confirmation. Un 404 avec `detail` = `"Relation introuvable dans ce projet."` veut dire qu'elle n'existe déjà plus côté serveur : la retirer de l'éditeur sans message. Pour annuler, renvoyer la même relation par `POST …/relations`.
 - **Vérifier la cohérence** : `GET …/coherence`, à la demande. Afficher `erreurs` puis `avertissements` ; `id_element` désigne une table, une colonne ou une relation. Le résultat est périmé dès que le schéma change.
 - **Exporter en SQL** : `POST …/scripts/creation`. Afficher `contenu` et `avertissements`, télécharger sous `nom_fichier`.
+- **Générer une migration** : `POST …/scripts/migration`. Sur 409 `PERTES_A_CONFIRMER`, afficher `detail.pertes`, demander l'accord, puis renvoyer avec `pertes_confirmees: true`.
 - **Relier deux tables** : envoyer la relation **dans le sens du serveur** (source = colonne qui porte la clé étrangère, cible = colonne référencée) ; retourner côté éditeur si besoin. Transmettre `name` (obligatoire, défaut ChartDB `<table>_<colonne>_fk`). Afficher `avertissements` et le motif d'un 422 (`detail`). La relation n'apparaît qu'après le 201.
 - **Un 422 de validation** a un `detail` en **liste** (champ par champ) ; un 422 métier a un `detail` en **texte**.
 - **Le front génère les identifiants ChartDB** : un identifiant déjà utilisé donne un 422, sauf pour restaurer une table supprimée du même projet.
