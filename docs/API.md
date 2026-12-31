@@ -117,6 +117,7 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `DELETE /api/projets/{id_projet}/relations/{id_relation}` | Suite du CU 2.4 : supprimer une relation (un seul appel) | concepteur | 200 `{id_relation, numero_sequence}` |
 | `GET /api/projets/{id_projet}/coherence` | CU 2.5 Vérifier la cohérence du schéma (inscrit au journal) | participant | 200 `{numero_sequence, erreurs, avertissements}` |
 | `POST /api/projets/{id_projet}/versions` | CU 3.1 Créer une version nommée | responsable | 201 la version, sans son instantané |
+| `POST /api/projets/{id_projet}/scripts/creation` | CU 3.7 Exporter le schéma en SQL | responsable | 201 le script, son nom de fichier et ses avertissements |
 | `GET /api/projets/{id_projet}/versions` | CU 3.2 Lister les versions | participant | 200 la liste, sans instantané |
 | `GET /api/projets/{id_projet}/versions/{id_version}` | CU 3.2 Consulter une version antérieure | participant | 200 la version et son diagramme figé |
 | `POST /api/projets/{id_projet}/participants` | CU 1.2 Inviter un participant | responsable | 201 le participant |
@@ -148,6 +149,7 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `PUT /api/projets/{id}/relations/{id_relation}` | 401 | 403 | 403 | **oui** | oui si concepteur |
 | `DELETE /api/projets/{id}/relations/{id_relation}` | 401 | 403 | 403 | **oui** | oui si concepteur |
 | `GET /api/projets/{id}/coherence` | 401 | 403 | oui | oui | oui |
+| `POST /api/projets/{id}/scripts/creation` | 401 | 403 | 403 | 403 | oui |
 | `POST /api/projets/{id}/versions` | 401 | 403 | 403 | 403 | **oui** |
 | `GET /api/projets/{id}/versions` et `…/versions/{id_version}` | 401 | 403 | oui | oui | oui |
 | `POST /api/projets/{id}/participants` | 401 | 403 | 403 | 403 | **oui** |
@@ -183,7 +185,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 | EX-04 | Voir avant migration ce qui sera supprimé ou perdu | Must | CU 3.6 | ⬜ | |
 | EX-06 | Modifications visibles chez les autres sans attente | Must | CU 2.1, 2.2 | 🟡 | Modifications du schéma et des positions diffusées par le canal ; reprise après coupure côté front |
 | EX-08 | Seules les personnes invitées accèdent au projet | Must | CU 0.1 à 0.3, 1.1 à 1.4, 1.6 | ✅ | Contrôle d'accès par projet (403) ; comptes, connexion et mot de passe (CU 0.1 à 0.3) ; invitation d'un compte existant (CU 1.2) ; changement de rôles et transmission (CU 1.3) ; retrait d'un participant (CU 1.4) |
-| EX-09 | Exporter le schéma pour le réutiliser | Must | CU 3.7 | ⬜ | |
+| EX-09 | Exporter le schéma pour le réutiliser | Must | CU 3.7 | ✅ | Script de création MySQL ou PostgreSQL d'une version ou de l'état courant (`POST …/scripts/creation`) |
 | EX-14 | Démarrer un projet depuis le dump d'une base existante | Must | CU 1.5 | ✅ | `POST …/import` |
 | EX-15 | Migration produite uniquement depuis une version approuvée | Must | CU 3.4 à 3.6 | ⬜ | |
 | EX-02 | Voir qui travaille et sur quelle partie | Should | CU 2.1, 2.2 | 🟡 | Connectés, élément sélectionné et curseurs relayés par le canal ; affichage côté front |
@@ -207,7 +209,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 | **P0** Accéder à l'application | 0.1 Créer un compte · 0.2 S'authentifier · 0.3 Modifier son mot de passe | ⬜ |
 | **P1** Mettre en place un projet | **1.1 Créer un projet** ✅ · **1.2 Inviter un participant** ✅ · **1.3 Modifier les rôles** ✅ · **1.4 Retirer un participant** ✅ · **1.5 Importer le dump** ✅ · **1.6 Ouvrir un projet** ✅ | 6 sur 6 |
 | **P2** Concevoir le schéma en atelier | **2.1 Ajouter une table** ✅ · **2.2 Modifier une table et ses colonnes** ✅ · **2.3 Supprimer une table** ✅ · **2.4 Relier deux tables** ✅ (création, modification et suppression) · **2.5 Vérifier la cohérence** ✅ · **2.6 Demander la main** ✅ · **2.7 Rendre la main** ✅ (côté serveur) · 2.8 à 2.11 Discussions ⬜ | 7 sur 11 |
-| **P3** Valider et livrer une évolution | **3.1 Créer une version nommée** ✅ · **3.2 Consulter une version antérieure** ✅ · 3.3 Comparer ⬜ · 3.4 Soumettre ⬜ · 3.5 Approuver ou refuser ⬜ · 3.6 Générer le script de migration ⬜ · 3.7 Exporter en SQL ⬜ | 2 sur 7 |
+| **P3** Valider et livrer une évolution | **3.1 Créer une version nommée** ✅ · **3.2 Consulter une version antérieure** ✅ · 3.3 Comparer ⬜ · 3.4 Soumettre ⬜ · 3.5 Approuver ou refuser ⬜ · 3.6 Générer le script de migration ⬜ · **3.7 Exporter en SQL** ✅ | 3 sur 7 |
 
 ---
 

@@ -22,6 +22,7 @@ from app.repositories.prises_de_main import PriseDeMainRepository
 from app.repositories.projets import ProjetRepository
 from app.repositories.relations import RelationRepository
 from app.repositories.schema import SchemaRepository
+from app.repositories.scripts import ScriptRepository
 from app.repositories.sessions import SessionRepository
 from app.repositories.utilisateurs import UtilisateurRepository
 from app.repositories.versions import VersionRepository
@@ -40,6 +41,7 @@ class Depots:
         self.relations = RelationRepository(session)
         self.historique = HistoriqueRepository(session)
         self.versions = VersionRepository(session)
+        self.scripts = ScriptRepository(session)
         self.imports = ImportRepository(session)
         self.prises_de_main = PriseDeMainRepository(session)
 

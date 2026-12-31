@@ -101,6 +101,26 @@ async def creer_version(
     )
 
 
+async def version_automatique(depots: Depots, projet: ProjetOuvertComplet, id_utilisateur: UUID) -> dict:
+    """Fige l'état courant dans une version automatique (RG-22) et la renvoie avec son instantané.
+
+    Le projet doit avoir été chargé avec verrouiller=True (RG-16). Le même état n'est figé qu'une fois : la version
+    automatique qui porte déjà ce numéro de séquence est reprise.
+    """
+    id_version = await depots.versions.automatique_a_l_etat(projet.id_projet, projet.numero_sequence)
+    if id_version is None:
+        id_version = await depots.versions.creer_automatique(
+            id_projet=projet.id_projet,
+            id_auteur=id_utilisateur,
+            numero_sequence=projet.numero_sequence,
+            instantane=projet.diagramme,
+        )
+    version = await depots.versions.lire(projet.id_projet, id_version)
+    if version is None:
+        raise RuntimeError("Version automatique introuvable juste après sa création.")
+    return version
+
+
 async def lister_versions(depots: Depots, id_projet: UUID) -> list[VersionResume]:
     """Liste toutes les versions du projet, nommées et automatiques, sans leur instantané (CU 3.2).
 
