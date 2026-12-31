@@ -1,16 +1,17 @@
-"""Dépôt des versions du schéma (table `version`)."""
+"""Dépôt des versions du schéma (table `version`) et de leur décision (table `decision`)."""
 
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, update
-from sqlalchemy.orm import aliased
+from sqlalchemy import RowMapping, Select, func, insert, select, update
+from sqlalchemy.orm import InstrumentedAttribute, aliased
 
-from app.modeles import Utilisateur, Version
+from app.modeles import Decision, Utilisateur, Version
 from app.repositories.base import Repository
 
 _Soumetteur = aliased(Utilisateur)
+_Relecteur = aliased(Utilisateur)
 
 # Colonnes de la liste : jamais l'instantané, environ 1 Mo par version (§ 4.10.10). La consultation lit en plus
 # l'instantané. Les noms des attributs sont ceux des champs de VersionResume.
@@ -29,6 +30,30 @@ _COLONNES_RESUME = (
     Version.id_soumetteur,
     _Soumetteur.login.label("soumetteur"),
 )
+_COLONNES_DECISION = (
+    Decision.verdict,
+    Decision.motif,
+    Decision.date_decision,
+    Decision.id_relecteur,
+    _Relecteur.login.label("relecteur"),
+)
+
+
+def _selection(*en_plus: InstrumentedAttribute) -> Select:
+    """Versions avec le login de leur soumetteur et leur décision, s'il y en a (une seule par version, RG-20)."""
+    return (
+        select(*_COLONNES_RESUME, *_COLONNES_DECISION, *en_plus)
+        .outerjoin(_Soumetteur, _Soumetteur.id_utilisateur == Version.id_soumetteur)
+        .outerjoin(Decision, Decision.id_version == Version.id_version)
+        .outerjoin(_Relecteur, _Relecteur.id_utilisateur == Decision.id_relecteur)
+    )
+
+
+def _version(ligne: RowMapping) -> dict[str, Any]:
+    """Regroupe les colonnes de la décision sous la clé `decision`, nulle si la version n'est pas décidée."""
+    version = dict(ligne)
+    decision = {colonne.key: version.pop(colonne.key) for colonne in _COLONNES_DECISION}
+    return {**version, "decision": None if decision["verdict"] is None else decision}
 
 
 class VersionRepository(Repository):
@@ -112,8 +137,7 @@ class VersionRepository(Repository):
         lignes = (
             (
                 await self._db.execute(
-                    select(*_COLONNES_RESUME)
-                    .outerjoin(_Soumetteur, _Soumetteur.id_utilisateur == Version.id_soumetteur)
+                    _selection()
                     .where(Version.id_projet == id_projet)
                     .order_by(Version.numero_sequence.desc(), Version.date_creation.desc()),
                 )
@@ -121,7 +145,7 @@ class VersionRepository(Repository):
             .mappings()
             .all()
         )
-        return [dict(ligne) for ligne in lignes]
+        return [_version(ligne) for ligne in lignes]
 
     async def lire(
         self,
@@ -134,19 +158,17 @@ class VersionRepository(Repository):
 
         Sans son instantané (environ 1 Mo) quand l'appelant n'en a pas besoin.
         """
-        colonnes = (*_COLONNES_RESUME, Version.instantane) if avec_instantane else _COLONNES_RESUME
+        selection = _selection(Version.instantane) if avec_instantane else _selection()
         ligne = (
             (
                 await self._db.execute(
-                    select(*colonnes)
-                    .outerjoin(_Soumetteur, _Soumetteur.id_utilisateur == Version.id_soumetteur)
-                    .where(Version.id_version == id_version, Version.id_projet == id_projet),
+                    selection.where(Version.id_version == id_version, Version.id_projet == id_projet),
                 )
             )
             .mappings()
             .first()
         )
-        return None if ligne is None else dict(ligne)
+        return None if ligne is None else _version(ligne)
 
     async def soumettre(self, id_version: UUID, id_soumetteur: UUID) -> None:
         """Passe la version en attente et note qui l'a soumise et quand (RG-19). L'appelant a vérifié le statut."""
@@ -155,3 +177,13 @@ class VersionRepository(Repository):
             .where(Version.id_version == id_version)
             .values(statut="EN_ATTENTE", date_soumission=func.now(), id_soumetteur=id_soumetteur),
         )
+
+    async def decider(self, id_version: UUID, id_relecteur: UUID, verdict: str, motif: str | None) -> None:
+        """Inscrit la décision et donne son verdict pour statut à la version (RG-20). L'appelant a vérifié le statut.
+
+        La base refuse une seconde décision sur la même version (uq_decision_version).
+        """
+        await self._db.execute(
+            insert(Decision).values(id_version=id_version, id_relecteur=id_relecteur, verdict=verdict, motif=motif),
+        )
+        await self._db.execute(update(Version).where(Version.id_version == id_version).values(statut=verdict))
