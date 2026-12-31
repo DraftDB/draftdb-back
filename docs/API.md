@@ -4,8 +4,7 @@ Ce document répond à trois questions : **comment on utilise l'API**, **quelles
 du client elles répondent**. Le détail de chaque route (entrées, sorties, erreurs, exemples) est dans
 [`CONTRAT_API.md`](CONTRAT_API.md) ; la construction du code est dans [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
-État au 31/12/2026 (sprint 3) : **26 cas d'utilisation sur 27** sont réalisés côté serveur ; le 27e, comparer deux
-versions (CU 3.3), se fait dans l'éditeur.
+État au 29/12/2026 (sprint 3) : **12 cas d'utilisation sur 27** sont réalisés côté serveur.
 
 ---
 
@@ -138,7 +137,6 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `GET /api/projets/{id_projet}/discussions` | CU 2.8 Lister les discussions | participant | 200 tous les fils, avec leurs messages |
 | `POST /api/projets/{id_projet}/discussions/{id_discussion}/messages` | CU 2.9 Répondre dans une discussion ouverte | participant | 201 le fil entier |
 | `POST /api/projets/{id_projet}/discussions/{id_discussion}/cloture` | CU 2.10 Clôturer une discussion, avec sa décision | participant | 200 le fil entier |
-| `POST /api/projets/{id_projet}/discussions/{id_discussion}/reouverture` | CU 2.11 Rouvrir une discussion réglée | participant | 200 le fil entier |
 | `GET /api/projets/{id_projet}/discussions?id_version=…` | CU 3.2 Discussions telles qu'elles étaient à la date d'une version | participant | 200 les fils d'alors |
 | WebSocket `/api/projets/{id_projet}/temps-reel` | CU 1.2 Canal de la séance : modifications du schéma, présents, invitations | participant | `auth_ok` puis les messages |
 
@@ -209,7 +207,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 | EX-10 | Commenter une table ou une colonne | Should | CU 2.8, 2.9 | 🟡 | Côté serveur : ouvrir et lister les discussions, y répondre, diffusées en direct ; affichage à faire côté front |
 | EX-16 | Prendre la main | Should | CU 2.6, 2.7 | 🟡 | Côté serveur : demander, accepter, refuser, rendre, retirer ; écritures des autres refusées ; affichage à faire côté front |
 | EX-17 | La séance n'est pas bloquée si celui qui a la main part | Should | CU 2.6 | ✅ | Main libérée après 30 s sans connexion |
-| EX-11 | Répondre à un commentaire et clôturer une discussion | Could | CU 2.9 à 2.11 | 🟡 | Côté serveur : répondre, clôturer, rouvrir ; affichage à faire côté front |
+| EX-11 | Répondre à un commentaire et clôturer une discussion | Could | CU 2.9 à 2.11 | 🟡 | Côté serveur : répondre, clôturer |
 | EX-12 | Discussion conservée si l'élément est renommé ou supprimé | Could | CU 2.8 | ✅ | Fil rattaché à l'identifiant ; il reste après une suppression ou un import qui remplace le schéma |
 | EX-13 | Retrouver les commentaires d'une version antérieure | Could | CU 3.2 | 🟡 | Côté serveur : `GET …/discussions?id_version=…` ; affichage à faire côté front |
 
@@ -221,10 +219,10 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 
 | Processus | Cas d'utilisation | État |
 |---|---|---|
-| **P0** Accéder à l'application | **0.1 Créer un compte** ✅ · **0.2 S'authentifier** ✅ · **0.3 Modifier son mot de passe** ✅ | 3 sur 3 |
+| **P0** Accéder à l'application | 0.1 Créer un compte · 0.2 S'authentifier · 0.3 Modifier son mot de passe | ⬜ |
 | **P1** Mettre en place un projet | **1.1 Créer un projet** ✅ · **1.2 Inviter un participant** ✅ · **1.3 Modifier les rôles** ✅ · **1.4 Retirer un participant** ✅ · **1.5 Importer le dump** ✅ · **1.6 Ouvrir un projet** ✅ | 6 sur 6 |
-| **P2** Concevoir le schéma en atelier | **2.1 Ajouter une table** ✅ · **2.2 Modifier une table et ses colonnes** ✅ · **2.3 Supprimer une table** ✅ · **2.4 Relier deux tables** ✅ (création, modification et suppression) · **2.5 Vérifier la cohérence** ✅ · **2.6 Demander la main** ✅ · **2.7 Rendre la main** ✅ (côté serveur) · **2.8 Ouvrir une discussion** ✅ · **2.9 Répondre** ✅ · **2.10 Clôturer** ✅ · **2.11 Rouvrir** ✅ (côté serveur) | 11 sur 11 |
-| **P3** Valider et livrer une évolution | **3.1 Créer une version nommée** ✅ · **3.2 Consulter une version antérieure** ✅ · 3.3 Comparer (dans l'éditeur) · **3.4 Soumettre** ✅ · **3.5 Approuver ou refuser** ✅ · **3.6 Générer le script de migration** ✅ · **3.7 Exporter en SQL** ✅ | 6 sur 7 |
+| **P2** Concevoir le schéma en atelier | **2.1 Ajouter une table** ✅ · **2.2 Modifier une table et ses colonnes** ✅ · **2.3 Supprimer une table** ✅ · **2.4 Relier deux tables** ✅ (création, modification et suppression) · **2.5 Vérifier la cohérence** ✅ · **2.6 Demander la main** ✅ · **2.7 Rendre la main** ✅ (côté serveur) · **2.8 Ouvrir une discussion** ✅ · **2.9 Répondre** ✅ · **2.10 Clôturer** ✅ (côté serveur) · 2.11 Rouvrir ⬜ | 10 sur 11 |
+| **P3** Valider et livrer une évolution | **3.1 Créer une version nommée** ✅ · **3.2 Consulter une version antérieure** ✅ · 3.3 Comparer ⬜ · **3.4 Soumettre** ✅ · **3.5 Approuver ou refuser** ✅ · **3.6 Générer le script de migration** ✅ · **3.7 Exporter en SQL** ✅ | 6 sur 7 |
 
 ---
 
@@ -248,5 +246,4 @@ tourner en **une seule instance**. Le canal est décrit dans [`CONTRAT_API.md`](
 
 ## 6. Ce qui reste à faire côté API
 
-Aucun cas d'utilisation. La comparaison des versions (CU 3.3) se fait dans l'éditeur, avec les deux versions que l'API
-lui donne (CU 3.2).
+Réouverture d'une discussion (CU 2.11). La comparaison des versions (CU 3.3) se fait dans l'éditeur.

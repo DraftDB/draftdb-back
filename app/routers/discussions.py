@@ -6,7 +6,7 @@ from fastapi import APIRouter, BackgroundTasks
 from app.diffusion import SeancesRequete
 from app.repositories import DepotsRequete
 from app.routers.versions import GetProjetConsultable
-from app.schemas.discussions import Cloture, Discussion, DiscussionOuverture, Reouverture, Reponse
+from app.schemas.discussions import Cloture, Discussion, DiscussionOuverture, Reponse
 from app.schemas.temps_reel import DiscussionModifiee
 from app.security import CurrentUser
 from app.services.discussions import (
@@ -15,7 +15,6 @@ from app.services.discussions import (
     lister_discussions_de_la_version,
     ouvrir_discussion,
     repondre,
-    rouvrir,
 )
 
 router = APIRouter(tags=["Discussions"])
@@ -124,30 +123,5 @@ async def marquer_reglee(  # ruff: ignore[too-many-arguments, too-many-positiona
 ) -> Discussion:
     """Marque la discussion comme réglée, avec la décision prise si elle est donnée. Rien n'est effacé."""
     discussion = await cloturer(depots, projet.id_projet, id_discussion, id_utilisateur, cloture)
-    taches.add_task(seances.notifier, projet.id_projet, DiscussionModifiee(discussion=discussion))
-    return discussion
-
-
-@router.post(
-    "/projets/{id_projet}/discussions/{id_discussion}/reouverture",  # ruff: ignore[fast-api-unused-path-parameter]
-    summary="Rouvrir une discussion (CU 2.11)",
-    responses=_REFUS
-    | {
-        404: {"description": "Projet introuvable, ou discussion introuvable (DISCUSSION_INTROUVABLE)"},
-        409: {"description": "Discussion déjà ouverte (DISCUSSION_OUVERTE)"},
-        422: {"description": "Identifiant ou raison invalide ; valeur refusée par la base"},
-    },
-)
-async def marquer_ouverte(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    id_discussion: UUID,
-    reouverture: Reouverture,
-    depots: DepotsRequete,
-    id_utilisateur: CurrentUser,
-    projet: GetProjetConsultable,
-    seances: SeancesRequete,
-    taches: BackgroundTasks,
-) -> Discussion:
-    """Rend le fil de nouveau ouvert aux réponses. La décision notée à la clôture y reste."""
-    discussion = await rouvrir(depots, projet.id_projet, id_discussion, id_utilisateur, reouverture)
     taches.add_task(seances.notifier, projet.id_projet, DiscussionModifiee(discussion=discussion))
     return discussion
