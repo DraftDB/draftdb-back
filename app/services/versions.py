@@ -1,5 +1,4 @@
-"""Versions du schéma : création d'une version nommée (CU 3.1), liste et consultation (CU 3.2), soumission (CU 3.4)
-et décision (CU 3.5).
+"""Versions du schéma : création d'une version nommée (CU 3.1), liste et consultation (CU 3.2), soumission (CU 3.4).
 
 Les lectures et écritures passent par les dépôts (app/repositories) : ce module ne contient aucune requête.
 """
@@ -12,7 +11,7 @@ from fastapi import HTTPException
 
 from app.repositories import ContrainteViolee, Depots, ErreurBase, ValeurRefusee
 from app.schemas.projets import ProjetOuvertComplet
-from app.schemas.versions import DecisionVersion, VersionConsultee, VersionCreation, VersionCreee, VersionResume
+from app.schemas.versions import VersionConsultee, VersionCreation, VersionCreee, VersionResume
 from app.services.ecritures import refuser_valeur_rejetee
 
 
@@ -168,44 +167,6 @@ async def soumettre_version(
         id_utilisateur,
         id_projet,
     )
-    return VersionResume(**await _lire_resume(depots, id_projet, id_version))
-
-
-def _pas_en_attente() -> HTTPException:
-    return _conflit("STATUT_INVALIDE", "Cette version n'attend pas de décision : non soumise, ou déjà décidée.")
-
-
-async def decider_version(
-    depots: Depots,
-    id_projet: UUID,
-    id_version: UUID,
-    id_utilisateur: UUID,
-    requete: DecisionVersion,
-) -> VersionResume:
-    """Approuve ou refuse une version en attente, et l'inscrit au journal (CU 3.5, RG-20). La décision est définitive.
-
-    Le projet doit avoir été chargé avec verrou : de deux décisions simultanées, la seconde attend la première, lit le
-    nouveau statut et est refusée. La contrainte uq_decision_version de la base reste en secours.
-    """
-    version = await _lire_resume(depots, id_projet, id_version)
-    if version["statut"] != "EN_ATTENTE":
-        raise _pas_en_attente()
-    try:
-        await depots.versions.decider(id_version, id_utilisateur, requete.verdict, requete.motif)
-        await depots.historique.inscrire_evenement(
-            "DECISION",
-            {
-                "id_version": str(id_version),
-                "numero": version["numero"],
-                "nom": version["nom"],
-                "verdict": requete.verdict,
-            },
-            id_utilisateur,
-            id_projet,
-        )
-    except (ContrainteViolee, ValeurRefusee) as erreur:
-        await refuser_valeur_rejetee(depots, erreur, "Décision refusée")  # caractère NUL dans le motif
-        raise _pas_en_attente() from erreur
     return VersionResume(**await _lire_resume(depots, id_projet, id_version))
 
 

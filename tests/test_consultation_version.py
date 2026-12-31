@@ -32,7 +32,6 @@ CHAMPS_LISTE = {
     "date_soumission",
     "id_soumetteur",
     "soumetteur",
-    "decision",
 }
 
 

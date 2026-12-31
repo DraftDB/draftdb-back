@@ -469,21 +469,6 @@ Pas de cahier : tous les cas sont `extra`, et les attendus viennent du cahier de
 
 Non couvert : l'affichage de la demande chez les relecteurs, dans l'éditeur.
 
-## CU 3.5 · Approuver ou refuser une version
-
-Fichier : `e2e/test_cu_3_5_decider_version.py` · Route : `POST …/versions/{id_version}/decision` (contrat, § 3.26) · Pas de
-cahier : tous les cas sont `extra`, et les attendus viennent du cahier des charges (§ 3.4.5) et de RG-20.
-
-| Test API | Ce qu'il vérifie | Règles |
-|---|---|---|
-| `test_extra_decision_tracee_et_annoncee` (2 variantes) | Relecteur, date et motif gardés, séance prévenue, événement au journal | RG-20, RG-30 |
-| `test_extra_un_refus_exige_un_motif` | 422 sans motif ou avec des espaces, version toujours en attente | RG-20 |
-| `test_extra_une_decision_ne_se_modifie_pas` | 409 pour décider ou soumettre de nouveau, et pour un brouillon | RG-19, RG-20 |
-| `test_extra_droits` | 403 pour le responsable, un concepteur et un étranger, 401, 404 | EX-15 |
-| `test_extra_decisions_simultanees` | Deux relecteurs en même temps : une seule décision (10 essais) | RG-20, P2 |
-
-Non couvert : la comparaison avec la dernière version approuvée (CU 3.3), faite dans l'éditeur.
-
 ## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
 
 Fichier : `e2e/test_cu_0_0_sante_base_arretee.py` · Routes : `GET /api/health` et `GET /api/projets/{id_projet}` ·

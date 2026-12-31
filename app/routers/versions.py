@@ -8,16 +8,10 @@ from app.repositories import DepotsRequete
 from app.routers.tables import GetProjetConcepteur
 from app.schemas.projets import ProjetOuvertComplet
 from app.schemas.temps_reel import VersionModifiee
-from app.schemas.versions import DecisionVersion, VersionConsultee, VersionCreation, VersionCreee, VersionResume
+from app.schemas.versions import VersionConsultee, VersionCreation, VersionCreee, VersionResume
 from app.security import CurrentUser
-from app.services.acces import charger_projet, exiger_participant, exiger_relecteur, exiger_responsable
-from app.services.versions import (
-    consulter_version,
-    creer_version,
-    decider_version,
-    lister_versions,
-    soumettre_version,
-)
+from app.services.acces import charger_projet, exiger_participant, exiger_responsable
+from app.services.versions import consulter_version, creer_version, lister_versions, soumettre_version
 
 router = APIRouter(tags=["Versions"])
 
@@ -57,20 +51,6 @@ async def projet_consultable(
 
 
 GetProjetConsultable = Annotated[ProjetOuvertComplet, Depends(projet_consultable)]
-
-
-async def projet_a_relire(
-    id_projet: UUID,
-    depots: DepotsRequete,
-    id_utilisateur: CurrentUser,
-) -> ProjetOuvertComplet:
-    """Charge le projet en le verrouillant (une seule décision par version, RG-20), puis exige le rôle de relecteur."""
-    projet = await charger_projet(depots, id_projet, verrouiller=True)
-    await exiger_relecteur(depots, projet, id_utilisateur)
-    return projet
-
-
-GetProjetARelire = Annotated[ProjetOuvertComplet, Depends(projet_a_relire)]
 
 
 @router.post(
@@ -167,35 +147,5 @@ async def soumettre(  # ruff: ignore[too-many-arguments, too-many-positional-arg
     """Passe la version en attente et prévient la séance. Le schéma n'est pas modifié : la main ne bloque pas."""
     version = await soumettre_version(depots, projet.id_projet, id_version, id_utilisateur)
     # La tâche part après la validation de la transaction : rien n'est annoncé si elle échoue.
-    taches.add_task(seances.notifier, projet.id_projet, VersionModifiee(version=version))
-    return version
-
-
-@router.post(
-    "/projets/{id_projet}/versions/{id_version}/decision",  # ruff: ignore[fast-api-unused-path-parameter]
-    status_code=201,
-    summary="Approuver ou refuser une version (CU 3.5)",
-    responses={
-        401: {"description": "Utilisateur non identifié"},
-        403: {"description": "N'est pas relecteur du projet"},
-        404: {"description": "Projet introuvable ; version introuvable, ou appartenant à un autre projet"},
-        409: {"description": "La version n'est pas en attente : non soumise, ou déjà décidée (STATUT_INVALIDE)"},
-        422: {
-            "description": "Verdict absent ou inconnu ; refus sans motif (RG-20) ; motif de plus de 1000 caractères ; "
-            "valeur refusée par la base",
-        },
-    },
-)
-async def decider(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    id_version: UUID,
-    requete: DecisionVersion,
-    depots: DepotsRequete,
-    id_utilisateur: CurrentUser,
-    projet: GetProjetARelire,
-    seances: SeancesRequete,
-    taches: BackgroundTasks,
-) -> VersionResume:
-    """Enregistre la décision, définitive, et prévient la séance. Seule une version approuvée pourra être migrée."""
-    version = await decider_version(depots, projet.id_projet, id_version, id_utilisateur, requete)
     taches.add_task(seances.notifier, projet.id_projet, VersionModifiee(version=version))
     return version

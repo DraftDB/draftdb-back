@@ -3,18 +3,15 @@
 CU 3.1 (créer une version nommée) : VersionCreation, VersionCreee.
 CU 3.2 (consulter une version antérieure) : VersionResume (liste), VersionConsultee (consultation).
 CU 3.4 (soumettre une version à approbation) : VersionResume.
-CU 3.5 (approuver ou refuser une version) : DecisionVersion, DecisionRendue.
 """
 
 from datetime import datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, StringConstraints, model_validator
+from pydantic import BaseModel, StringConstraints
 
 __all__ = [
-    "DecisionRendue",
-    "DecisionVersion",
     "DescriptionVersion",
     "NomVersion",
     "VersionConsultee",
@@ -54,33 +51,6 @@ class VersionCreee(BaseModel):
     id_auteur: UUID
 
 
-Verdict = Literal["APPROUVEE", "REFUSEE"]
-
-
-class DecisionVersion(BaseModel):
-    """Corps de la requête : le verdict du relecteur et son motif, obligatoire pour un refus (CU 3.5, RG-20)."""
-
-    verdict: Verdict
-    motif: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
-
-    @model_validator(mode="after")
-    def _motif_du_refus(self) -> Self:
-        self.motif = self.motif or None  # un motif vide est un motif absent
-        if self.verdict == "REFUSEE" and self.motif is None:
-            raise ValueError("Un refus exige un motif (RG-20).")
-        return self
-
-
-class DecisionRendue(BaseModel):
-    """Décision d'un relecteur sur une version : une seule par version, jamais modifiée (RG-20)."""
-
-    verdict: Verdict
-    motif: str | None
-    date_decision: datetime
-    id_relecteur: UUID
-    relecteur: str  # son login, même s'il a quitté le projet (RG-07)
-
-
 class VersionResume(BaseModel):
     """Élément de la liste des versions (CU 3.2, § 4.10.4 « Liste légère ») : jamais l'instantané.
 
@@ -101,7 +71,6 @@ class VersionResume(BaseModel):
     date_soumission: datetime | None = None  # nul tant que la version n'a pas été soumise (CU 3.4)
     id_soumetteur: UUID | None = None
     soumetteur: str | None = None  # son login, même s'il a quitté le projet (RG-07)
-    decision: DecisionRendue | None = None  # nulle tant qu'aucun relecteur n'a décidé (CU 3.5)
 
 
 class VersionConsultee(VersionResume):

@@ -105,7 +105,7 @@ class MainRefusee(BaseModel):
 
 
 class VersionModifiee(BaseModel):
-    """Le statut d'une version a changé (CU 3.4 et 3.5) : son état complet, sans l'instantané."""
+    """Le statut d'une version a changé (CU 3.4) : son état complet, sans l'instantané."""
 
     type: Literal["version"] = "version"
     version: VersionResume

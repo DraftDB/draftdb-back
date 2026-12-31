@@ -54,9 +54,7 @@ app/
     scripts.py           POST /api/projets/{id_projet}/scripts/creation (CU 3.7)
     versions.py          POST et GET /api/projets/{id_projet}/versions, GET …/versions/{id_version},
                          POST …/versions/{id_version}/soumission (réutilise projet_concepteur de tables.py)
-                         et …/decision
-                         + les dépendances projet_versionnable (responsable), projet_consultable (participant)
-                         et projet_a_relire (relecteur)
+                         + les dépendances projet_versionnable (responsable) et projet_consultable (participant)
     participants.py      POST, GET, PATCH et DELETE /api/projets/{id_projet}/participants, PUT …/responsable
                          + la dépendance projet_administrable (responsable)
     prise_de_main.py     POST /api/projets/{id_projet}/main/demandes, DELETE …/demandes/moi,
@@ -66,7 +64,7 @@ app/
     disposition.py       PATCH /api/projets/{id_projet}/disposition
 
   services/              couche 2 : logique métier. Aucune requête, aucune session : ils appellent les dépôts
-    acces.py             charger_projet, exiger_participant, exiger_responsable, exiger_concepteur, exiger_relecteur
+    acces.py             charger_projet, exiger_participant, exiger_responsable, exiger_concepteur
     auth.py              creer_compte, connecter, rafraichir, deconnecter, changer_mot_de_passe (CU 0.1 à 0.3)
     projets.py           creer_projet, lister_projets
     ecritures.py         refuser_ecriture et refuser_valeur_rejetee (422 + rollback)
@@ -79,7 +77,7 @@ app/
     coherence.py         verifier_schema (CU 2.5) : règles pures sur le diagramme ; verifier_coherence : l'inscrit au journal
     versions.py          creer_version (CU 3.1), lister_versions et consulter_version (CU 3.2),
     scripts.py           exporter_schema (CU 3.7) : choisit la version, conserve le script, inscrit au journal
-                         soumettre_version (CU 3.4), decider_version (CU 3.5)
+                         soumettre_version (CU 3.4)
     participants.py      inviter_participant, lister_participants (CU 1.2), modifier_roles et transmettre_responsable
                          (CU 1.3), retirer_participant (CU 1.4)
     disposition.py       modifier_disposition : position, largeur et couleur des tables
@@ -107,7 +105,7 @@ app/
                          suppression logique), et LignesSchema
     colonnes.py          ColonneRepository : colonnes d'une table (CU 2.2)
     relations.py         RelationRepository : relations visibles (RG-15), contrôles de RG-13, ajout, modification, suppression
-    versions.py          VersionRepository : versions du schéma et leur décision
+    versions.py          VersionRepository : versions du schéma
     imports.py           ImportRepository : imports de dump (RG-24)
     scripts.py           ScriptRepository : scripts SQL générés (RG-22)
 
@@ -128,7 +126,7 @@ app/
     relations.py         RelationAjout, RelationAjoutee, RelationModification, RelationModifiee, RelationSupprimee
     coherence.py         RapportCoherence, Coherence
     scripts.py           ExportDemande, ScriptGenere
-    versions.py          VersionCreation, VersionCreee, VersionResume, VersionConsultee, DecisionVersion, DecisionRendue
+    versions.py          VersionCreation, VersionCreee, VersionResume, VersionConsultee
     participants.py      Invitation, Participant, ListeParticipants, ModificationRoles, ParticipantModifie,
                          ParticipantRetrait, Transmission, TransmissionFaite
     disposition.py       DispositionModification, DispositionModifiee
@@ -372,7 +370,6 @@ déclenche une vérification factice, pour que le temps de réponse n'apprenne p
 | `exiger_participant` | l'utilisateur ne participe pas au projet (le responsable est toujours accepté) | ouverture, import, versions, liste des participants, cohérence |
 | `exiger_responsable` | l'utilisateur n'est pas le responsable du projet | import, création d'une version, invitation, changement de rôles, transmission, retrait |
 | `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) ; un non-participant est refusé de la même façon | ajout, modification et suppression de table et de relation, soumission d'une version |
-| `exiger_relecteur` | l'utilisateur n'a pas le rôle de relecteur (`participation.est_relecteur`), responsable compris | décision sur une version |
 
 Le responsable n'est concepteur que s'il a ce rôle : il le reçoit à la création du projet (CU 1.1) et peut l'ajuster (CU 1.3).
 
@@ -658,7 +655,7 @@ Corps d'erreur : `{"detail": …}`.
 | Cible d'une relation | Colonne `unique` ou clé primaire simple ; une clé primaire composite ou un index unique mono-colonne ne comptent pas. |
 | Relations et index à la suppression d'une table | Non traités : ils disparaissent du schéma avec leur table (à confirmer avec CU 2.4 et 2.5). |
 | Index d'une colonne supprimée (CU 2.2) | Masqué dans la réponse et l'historique de `PATCH`, mais `GET /api/projets/{id}` et le 409 de CU 2.3 le montrent encore (leurs fonctions n'ont pas été modifiées). |
-| Versions | Création d'une version nommée (CU 3.1), liste et consultation (CU 3.2), soumission (CU 3.4), décision (CU 3.5) réalisées. Comparaison : dans le navigateur (CU 3.3). Si le dernier relecteur perd son rôle, une version en attente le reste jusqu'à ce que le responsable en nomme un autre. Une soumission n'est signalée qu'aux relecteurs connectés à la séance ; les autres la voient dans la liste. |
+| Versions | Création d'une version nommée (CU 3.1), liste et consultation (CU 3.2), soumission (CU 3.4) réalisées. Comparaison : dans le navigateur (CU 3.3). Une soumission n'est signalée qu'aux relecteurs connectés à la séance ; les autres la voient dans la liste. |
 | Scripts SQL (CU 3.7) | En MySQL, une clé composite de textes très longs peut encore dépasser 3072 octets une fois additionnée aux autres types ; un type composite PostgreSQL qui en contient un autre suppose l'ordre alphabétique. La CI n'exécute les scripts que dans PostgreSQL. |
 | Modèles ORM | Tous les services utilisent les modèles (DRAFTDB-130). Aucune relation (`relationship()`) n'est encore déclarée : elles s'ajoutent quand un service en a besoin. Les tests préparent encore leurs données en SQL direct (`text()`), ce qui est voulu : ils vérifient la base indépendamment du code testé. |
 | Doublons | `importer.py` et `tables.py` traduisent chacun les lignes de `construire_lignes` (clés `id`, `projet`, `x`, `y`…) vers les attributs des modèles ; les clés ChartDB d'une relation sont écrites dans `lecture._relations` et `tables._liens_de_la_table` (d'où le `pylint: disable=duplicate-code` de `tables.py`). À factoriser dans un commit `[REFACTOR]`. |
