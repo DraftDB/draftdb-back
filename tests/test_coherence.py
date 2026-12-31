@@ -39,16 +39,10 @@ def _relation(id_, source, cible, nom=None, cardinalites=("many", "one")):
     }
 
 
-def _rapport(tables, relations=(), **diagramme):
-    """(erreurs, avertissements), chacun en couples (code, élément)."""
-    rapport = verifier_schema({"tables": list(tables), "relationships": list(relations), **diagramme})
-    return tuple([(a.code, a.id_element) for a in liste] for liste in (rapport.erreurs, rapport.avertissements))
-
-
 def _verifier(tables, relations=()):
-    """Comme `_rapport`, sans les colonnes orphelines : une colonne ordinaire en est une, elles ont leurs tests."""
-    erreurs, avertissements = _rapport(tables, relations)
-    return erreurs, [a for a in avertissements if a[0] != "COLONNE_ORPHELINE"]
+    """(erreurs, avertissements), chacun en couples (code, élément)."""
+    rapport = verifier_schema({"tables": list(tables), "relationships": list(relations)})
+    return tuple([(a.code, a.id_element) for a in liste] for liste in (rapport.erreurs, rapport.avertissements))
 
 
 CLIENT = _table("cl", "facture_client", _cle("cl_id"), _colonne("cl_nom", "nom", "varchar"))
@@ -77,10 +71,10 @@ def test_noms_en_double_sans_tenir_compte_de_la_casse():
     assert _verifier([CLIENT, ACHAT], relations)[0] == [("NOM_EN_DOUBLE", "r2")]
 
 
-def test_table_ou_vue_sans_cle_primaire():
-    """RG-12 : un avertissement, pour une vue comme pour une table (dossier V1.6, § 4.16.10)."""
+def test_table_sans_cle_primaire_sauf_une_vue():
+    """RG-12 : un avertissement. Une vue ne peut pas avoir de clé primaire : elle n'est pas signalée."""
     tables = [_table("t1", "journal", _colonne("a", "texte")), _table("v1", "resume", _colonne("b", "ca"), isView=True)]
-    assert _verifier(tables) == ([], [("TABLE_SANS_CLE_PRIMAIRE", "t1"), ("TABLE_SANS_CLE_PRIMAIRE", "v1")])
+    assert _verifier(tables) == ([], [("TABLE_SANS_CLE_PRIMAIRE", "t1")])
 
 
 def test_mots_reserves_et_noms_a_proteger():
@@ -132,38 +126,28 @@ def test_relation_en_double_mais_pas_reflexive():
     assert _verifier([CLIENT, achat], [FK, inverse, hierarchie]) == ([], [("RELATION_EN_DOUBLE", "r2")])
 
 
-def test_colonne_orpheline():
-    """Colonne isolée : ni clé primaire, ni clé étrangère, ni référencée, ni couverte par un index (§ 4.16.4)."""
-    table = _table(
-        "t",
-        "achat",
-        _cle("pk"),
-        _colonne("fk", "acheteur"),
-        _colonne("indexee", "date_achat"),
-        _colonne("unique", "numero", unique=True),
-        _colonne("isolee", "remarque"),
-        indexes=[{"id": "ix", "name": "ix_date", "fieldIds": ["indexee"], "unique": False}],
-    )
-    relation = _relation("r1", ("t", "fk"), ("cl", "cl_id"))
-    client = _table("cl", "facture_client", _cle("cl_id"))
-    assert _rapport([client, table], [relation]) == ([], [("COLONNE_ORPHELINE", "isolee")])
-    assert _rapport([client, table])[1] == [("COLONNE_ORPHELINE", "fk"), ("COLONNE_ORPHELINE", "isolee")]
-
-
 @pytest.mark.parametrize(
-    "dialecte, type_, attendu",
+    "table, cle, colonne",
     [
-        ("postgresql", "geometry", ["TYPE_INCONNU"]),
-        ("mysql", "jsonb", ["TYPE_INCONNU"]),
-        ("postgresql", "jsonb", []),
-        ("generic", "statut", []),  # type personnalisé du projet
+        ("clients", "id", "client_id"),
+        ("client", "id", "client_id"),
+        ("Clients", "id", "ID_Client"),
+        ("clients", "id_client", "id_client"),
+        ("clients", "code", "client_code"),
     ],
 )
-def test_type_inconnu_pour_le_dialecte(dialecte, type_, attendu):
-    """RG-11 : type absent de la liste admise pour le dialecte du projet."""
-    table = _table("t", "achat", _cle("pk", type_=type_))
-    diagramme = {"databaseType": dialecte, "customTypes": [{"id": "ct", "name": "statut", "kind": "enum"}]}
-    assert _rapport([table], **diagramme) == ([], [(code, "pk") for code in attendu])
+def test_colonne_orpheline(table, cle, colonne):
+    """La colonne porte le nom de la clé d'une autre table, mais aucune relation ne la relie."""
+    tables = [_table("cl", table, _cle("cl_id", cle)), _table("ac", "achat", _cle("ac_id"), _colonne("ac_cl", colonne))]
+    assert _verifier(tables) == ([], [("COLONNE_ORPHELINE", "ac_cl")])
+    assert _verifier(tables, [FK]) == ([], [])
+
+
+@pytest.mark.parametrize("colonne", ["id", "nom", "stripe_id", "client", "achat_id"])
+def test_colonne_ordinaire_pas_orpheline(colonne):
+    """Pas de fausse alerte : clé de sa propre table, identifiant externe, nom sans rapport."""
+    achat = _table("ac", "achat", _cle("ac_id", "numero"), _colonne("ac_x", colonne))
+    assert _verifier([_table("cl", "clients", _cle("cl_id")), achat]) == ([], [])
 
 
 # --------------------------------------------------------------------------------------------------
@@ -214,10 +198,7 @@ async def test_route_nominale_et_lecture_seule(client_db, monde, db_session, uti
     corps = r.json()
     assert corps["numero_sequence"] == 1
     assert [(a["code"], a["id_element"]) for a in corps["erreurs"]] == [("TYPE_INCOMPATIBLE", i("r1"))]
-    assert [(a["code"], a["id_element"]) for a in corps["avertissements"]] == [
-        ("NOM_RESERVE", i("ac_o")),
-        ("COLONNE_ORPHELINE", i("ac_o")),
-    ]
+    assert [(a["code"], a["id_element"]) for a in corps["avertissements"]] == [("NOM_RESERVE", i("ac_o"))]
     assert all(a["message"] for a in corps["erreurs"] + corps["avertissements"])
     requete = text("SELECT count(*), max(numero_sequence) FROM operation WHERE id_projet = :p")
     assert (await db_session.execute(requete, {"p": monde["projet"]})).one() == (1, 1)
@@ -235,8 +216,7 @@ async def test_route_elements_supprimes_ignores(client_db, monde):
     url = f"/api/projets/{monde['projet']}/tables/{i('cl')}?confirme_suppression=true"
     assert (await client_db.delete(url, headers=en_tete(monde["responsable"]))).status_code == 200
     corps = (await _demander(client_db, monde)).json()
-    assert corps["erreurs"] == []
-    assert {a["id_element"] for a in corps["avertissements"]} == {i("ac_o"), i("ac_cl")}
+    assert corps["erreurs"] == [] and [a["code"] for a in corps["avertissements"]] == ["NOM_RESERVE"]
 
 
 @integration
@@ -245,13 +225,3 @@ async def test_route_401_403_404(client_db, monde):
         assert (await _demander(client_db, monde, en_tetes=en_tetes)).status_code == 401
     assert (await _demander(client_db, monde, "etranger")).status_code == 403
     assert (await _demander(client_db, monde, projet=uuid4())).status_code == 404
-
-
-@integration
-async def test_route_inscrit_la_verification_au_journal(client_db, monde, db_session):
-    """Qui, quand, sur quel projet (§ 4.16.9) ; un refus n'inscrit rien."""
-    await _demander(client_db, monde, "etranger")
-    assert (await _demander(client_db, monde, "relecteur")).status_code == 200
-    requete = text("SELECT id_utilisateur, details FROM evenement_journal WHERE nature = 'VERIFICATION' AND id_projet = :p")
-    (evenement,) = (await db_session.execute(requete, {"p": monde["projet"]})).all()
-    assert evenement == (monde["relecteur"], {"numero_sequence": 0, "nb_erreurs": 0, "nb_avertissements": 0})

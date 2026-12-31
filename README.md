@@ -51,11 +51,6 @@ Les cas d'utilisation suivants sont réalisés côté serveur.
 | CU 2.6 Demander la main, annuler sa demande | `POST /api/projets/{id_projet}/main/demandes`, `DELETE …/main/demandes/moi` | concepteur du projet |
 | CU 2.6 Accepter ou refuser une demande | `POST /api/projets/{id_projet}/main/demandes/{id_prise}/acceptation` ou `/refus` | responsable du projet |
 | CU 2.7 Rendre la main (ou la retirer) | `DELETE /api/projets/{id_projet}/main` | celui qui a la main, ou le responsable |
-| CU 2.8 Ouvrir une discussion, lister les discussions | `POST` et `GET /api/projets/{id_projet}/discussions` | participant du projet |
-| CU 2.9 Répondre dans une discussion | `POST /api/projets/{id_projet}/discussions/{id_discussion}/messages` | participant du projet |
-| CU 2.10 Clôturer une discussion | `POST /api/projets/{id_projet}/discussions/{id_discussion}/cloture` | participant du projet |
-| CU 2.11 Rouvrir une discussion | `POST /api/projets/{id_projet}/discussions/{id_discussion}/reouverture` | participant du projet |
-| CU 3.2 Discussions d'une version antérieure | `GET /api/projets/{id_projet}/discussions?id_version=…` | participant du projet |
 | CU 1.2 Canal temps réel de la séance | WebSocket `/api/projets/{id_projet}/temps-reel` | participant du projet |
 | CU 1.2 Position, largeur et couleur des tables | `PATCH /api/projets/{id_projet}/disposition` | concepteur du projet |
 | CU 1.6 Ouvrir un projet | `GET /api/projets/{id_projet}` | participant du projet |
@@ -68,11 +63,7 @@ Les cas d'utilisation suivants sont réalisés côté serveur.
 | Suite du CU 2.4 : supprimer une relation | `DELETE /api/projets/{id_projet}/relations/{id_relation}` | concepteur du projet |
 | CU 2.5 Vérifier la cohérence du schéma | `GET /api/projets/{id_projet}/coherence` | participant du projet |
 | CU 3.1 Créer une version nommée | `POST /api/projets/{id_projet}/versions` | responsable du projet |
-| CU 3.7 Exporter le schéma en SQL | `POST /api/projets/{id_projet}/scripts/creation` | responsable du projet |
-| CU 3.6 Générer le script de migration | `POST /api/projets/{id_projet}/scripts/migration` | responsable du projet |
 | CU 3.2 Lister les versions, consulter une version antérieure | `GET /api/projets/{id_projet}/versions` et `…/versions/{id_version}` | participant du projet |
-| CU 3.4 Soumettre une version à approbation | `POST /api/projets/{id_projet}/versions/{id_version}/soumission` | concepteur du projet |
-| CU 3.5 Approuver ou refuser une version | `POST /api/projets/{id_projet}/versions/{id_version}/decision` | relecteur du projet |
 
 Les comptes (création, connexion, mot de passe : CU 0.1 à 0.3) sont sous `/api/auth` ; `GET /api/projets` liste mes projets.
 Le détail des routes est dans [`docs/CONTRAT_API.md`](docs/CONTRAT_API.md), la liste de ce qui reste à faire dans
@@ -435,9 +426,8 @@ app/
   config.py        configuration lue dans .env
   database.py      connexion PostgreSQL asynchrone (asyncpg), une session par requête, validée à la fin de la route ; engine créé au démarrage (dépendance de portée « lifespan »)
   security.py      identification de l'utilisateur (JWT d'accès)
-  routers/         une route par sujet : auth, coherence, discussions, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, scripts, tables, temps_reel, versions
-  services/        logique métier (aucune requête SQL) : acces, auth, coherence, discussions, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, scripts, tables, temps_reel, versions
-  generateur_sql/  texte des scripts SQL (CU 3.6 et 3.7), avec sqlglot pour les valeurs par défaut
+  routers/         une route par sujet : auth, coherence, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, tables, temps_reel, versions
+  services/        logique métier (aucune requête SQL) : acces, auth, coherence, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, tables, temps_reel, versions
   repositories/    persistance : les requêtes SQL, un dépôt par domaine (projets, schéma, colonnes, relations, historique, versions…)
   schemas/         objets Pydantic : format ChartDB, requêtes et réponses
   modeles/         modèles ORM des 19 tables, qui décrivent db/01_schema.sql sans le créer

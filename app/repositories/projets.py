@@ -191,26 +191,6 @@ class ProjetRepository(Repository):
             ),
         )
 
-    async def est_relecteur(self, id_utilisateur: UUID, id_projet: UUID) -> bool:
-        """L'utilisateur a-t-il le rôle de relecteur ? Faux s'il ne participe pas au projet."""
-        return bool(
-            await self._db.scalar(
-                select(Participation.est_relecteur).where(
-                    Participation.id_utilisateur == id_utilisateur,
-                    Participation.id_projet == id_projet,
-                ),
-            ),
-        )
-
-    async def a_un_relecteur(self, id_projet: UUID) -> bool:
-        """Le projet compte-t-il au moins un relecteur (RG-19) ?"""
-        relecteur = await self._db.scalar(
-            select(Participation.id_utilisateur)
-            .where(Participation.id_projet == id_projet, Participation.est_relecteur)
-            .limit(1),
-        )
-        return relecteur is not None
-
     async def remplacer_apres_import(
         self,
         id_projet: UUID,

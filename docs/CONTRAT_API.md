@@ -2,7 +2,7 @@
 
 Contrat entre le **front** (éditeur ChartDB adapté) et le **back** (ce dépôt) : pour chaque route, ce que le front
 envoie, ce que le serveur renvoie, et dans quels cas il refuse. **Les exemples sont de vraies réponses du serveur**
-(sprint 1 au 22/11/2026 ; routes des versions au 15/12/2026 ; routes des CU 1.3 et 1.4 au 29/12/2026 ; prise de main, modification d'une relation et cohérence au 30/12/2026 ; soumission et décision d'une version au 31/12/2026).
+(sprint 1 au 22/11/2026 ; routes des versions au 15/12/2026 ; routes des CU 1.3 et 1.4 au 29/12/2026 ; prise de main, modification d'une relation et cohérence au 30/12/2026).
 
 Source : dossier de conception V1.2, chapitre 5.1, complété par ce qui a été réalisé ; pour le CU 1.3, les documents
 « CU 1.3 V2.1 » (§ 4.3) et « CU 1.2 à 1.4, ajouts au chapitre 05 » (§ 5.1.10 et 5.1.11) ; pour le CU 1.4, le § 4.4 et le § 5.1.12. Les écarts avec le dossier sont
@@ -27,21 +27,12 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`PUT /api/projets/{id_projet}/relations/{id_relation}`](#322-put-apiprojetsid_projetrelationsid_relation-suite-du-cu-24) | suite du CU 2.4 | concepteur |
 | [`GET /api/projets/{id_projet}/coherence`](#323-get-apiprojetsid_projetcoherence-cu-25) | CU 2.5 | participant |
 | [`POST /api/projets/{id_projet}/versions`](#39-post-apiprojetsid_projetversions-cu-31) | CU 3.1 | responsable |
-| [`POST /api/projets/{id_projet}/scripts/creation`](#324-post-apiprojetsid_projetscriptscreation-cu-37) | CU 3.7 | responsable |
-| [`POST /api/projets/{id_projet}/scripts/migration`](#327-post-apiprojetsid_projetscriptsmigration-cu-36) | CU 3.6 | responsable |
 | [`GET /api/projets/{id_projet}/versions`](#310-get-apiprojetsid_projetversions-cu-32) | CU 3.2 | participant |
 | [`GET /api/projets/{id_projet}/versions/{id_version}`](#311-get-apiprojetsid_projetversionsid_version-cu-32) | CU 3.2 | participant |
-| [`POST /api/projets/{id_projet}/versions/{id_version}/soumission`](#325-post-apiprojetsid_projetversionsid_versionsoumission-cu-34) | CU 3.4 | concepteur |
-| [`POST /api/projets/{id_projet}/versions/{id_version}/decision`](#326-post-apiprojetsid_projetversionsid_versiondecision-cu-35) | CU 3.5 | relecteur |
 | [`PATCH /api/projets/{id_projet}/participants/{id_utilisateur}`](#318-patch-apiprojetsid_projetparticipantsid_utilisateur-cu-13) | CU 1.3 | responsable |
 | [`PUT /api/projets/{id_projet}/responsable`](#319-put-apiprojetsid_projetresponsable-cu-13) | CU 1.3 | responsable |
 | [`DELETE /api/projets/{id_projet}/participants/{id_utilisateur}`](#320-delete-apiprojetsid_projetparticipantsid_utilisateur-cu-14) | CU 1.4 | responsable |
 | [`/api/projets/{id_projet}/main…`](#321-prise-de-main-cu-26-et-27) (5 routes) | CU 2.6 et 2.7 | voir § 3.21 |
-| [`GET` et `POST /api/projets/{id_projet}/discussions`](#328-ouvrir-et-lister-les-discussions-cu-28) | CU 2.8 | participant |
-| [`POST /api/projets/{id_projet}/discussions/{id_discussion}/messages`](#329-répondre-dans-une-discussion-cu-29) | CU 2.9 | participant |
-| [`POST /api/projets/{id_projet}/discussions/{id_discussion}/cloture`](#330-clôturer-une-discussion-cu-210) | CU 2.10 | participant |
-| [`GET /api/projets/{id_projet}/discussions?id_version=…`](#330-clôturer-une-discussion-cu-210) | CU 3.2 (EX-13) | participant |
-| [`POST /api/projets/{id_projet}/discussions/{id_discussion}/reouverture`](#331-rouvrir-une-discussion-cu-211) | CU 2.11 | participant |
 
 ---
 
@@ -768,7 +759,7 @@ Exemple de 422 : `{ "detail": "La colonne cible 'nom' n'est ni clé primaire ni 
 ### 3.8 `DELETE /api/projets/{id_projet}/relations/{id_relation}` (suite du CU 2.4)
 
 Retire une relation (clé étrangère) du schéma du projet. **Un seul appel, sans confirmation** : rien ne dépend d'une
-relation. Dossier V1.6 : § 4.15 et § 5.1.14.
+relation. Le dossier ne décrit pas ce cas : les choix ci-dessous sont **à valider** (voir le [§ 5](#5-écarts-et-choix-par-rapport-au-dossier)).
 
 **Droits** : **concepteur** du projet.
 
@@ -897,22 +888,13 @@ puis date). Liste légère : **jamais l'instantané**. Lecture seule : rien n'es
     "statut": "BROUILLON",
     "numero_sequence": 1,
     "date_creation": "2026-12-15T16:28:12.477826Z",
-    "id_auteur": "00000000-0000-0000-0000-000000000001",
-    "date_soumission": null,
-    "id_soumetteur": null,
-    "soumetteur": null,
-    "decision": null
+    "id_auteur": "00000000-0000-0000-0000-000000000001"
   }
 ]
 ```
 
 - Une version **automatique** a `numero`, `nom`, `description` et `statut` à `null`, et peut ne pas avoir d'auteur.
-- `statut` : `BROUILLON`, `EN_ATTENTE`, `APPROUVEE` ou `REFUSEE` (RG-19) ; `BROUILLON` à la création, `EN_ATTENTE` après la soumission (§ 3.25), puis le verdict
-  du relecteur (§ 3.26).
-- `date_soumission`, `id_soumetteur` et `soumetteur` (son login, même s'il a quitté le projet) : `null` tant que la
-  version n'a pas été soumise.
-- `decision` : `null` tant qu'aucun relecteur n'a décidé, sinon `verdict`, `motif`, `date_decision`, `id_relecteur` et
-  `relecteur` (son login, même s'il a quitté le projet), voir § 3.26.
+- `statut` : `BROUILLON`, `EN_ATTENTE`, `APPROUVEE` ou `REFUSEE` (RG-19) ; seul `BROUILLON` est produit aujourd'hui.
 
 **Erreurs** : 401 (non identifié), 404 (`"Projet introuvable."`), 403 (`"Vous ne participez pas à ce projet."`),
 422 (`id_projet` n'est pas un UUID).
@@ -942,10 +924,6 @@ versions et le journal des opérations ne sont pas modifiés.
   "numero_sequence": 1,
   "date_creation": "2026-12-15T16:28:12.477826Z",
   "id_auteur": "00000000-0000-0000-0000-000000000001",
-  "date_soumission": null,
-  "id_soumetteur": null,
-  "soumetteur": null,
-  "decision": null,
   "diagramme": {
     "id": "ca7e2c79-54a2-4253-a2ec-3e8703b54889",
     "name": "Gestion des commandes",
@@ -981,7 +959,7 @@ l'inscription échoue, rien ne reste).
 | 404 | Version inexistante **ou d'un autre projet** : `{"detail": "Version introuvable."}` (son existence n'est pas révélée) |
 | 422 | `id_projet` ou `id_version` n'est pas un UUID (`detail` en liste) |
 
-Les discussions de l'époque (EX-13) ne sont pas jointes : elles se lisent par `GET …/discussions?id_version=…` (§ 3.30).
+Les discussions de l'époque (EX-13) ne sont pas encore jointes : elles viendront avec les CU 2.8 à 2.11.
 
 ---
 
@@ -1147,10 +1125,8 @@ Trames texte JSON seulement ; `ws://` en développement, `wss://` derrière HTTP
 | `main_liberee` | `id_utilisateur`, `motif` (`RENDUE` ; `RETIREE` : par le responsable, ou rôle perdu ; `DECONNEXION` : 30 s d'absence ; `RETRAIT` : personne retirée) | toute la séance, sauf une personne retirée | une prise de main en cours a pris fin |
 | `main_modifiee` | `main` : l'état complet, comme dans `auth_ok` | toute la séance | le détenteur ou la liste des demandes a changé (§ 3.21) |
 | `main_refusee` | `id_utilisateur` : le demandeur | toute la séance | le responsable a refusé sa demande |
-| `version` | `version` : l'état complet, comme dans la liste (§ 3.10) | toute la séance, auteur compris | une version a été soumise (§ 3.25), approuvée ou refusée (§ 3.26) |
 | `acces_retire` | `id_projet`, `id_utilisateur` | la personne retirée, sur **tous** ses onglets ; dernier message avant la fermeture 4403 | après son retrait (§ 3.20) |
 | `participant_retire` | `id_utilisateur` | les autres | après un retrait (§ 3.20) |
-| `discussion` | `discussion` : le fil entier (§ 3.28) | toute la séance, **auteur compris** | un fil vient d'être ouvert ou de changer |
 
 Le client traite `connexion_ouverte` et `connexion_fermee` par `id_connexion`, sans erreur si l'entrée est déjà connue
 ou absente (une arrivée simultanée à la sienne peut figurer dans `auth_ok` **et** être annoncée).
@@ -1522,7 +1498,8 @@ sans ouvrir le canal, compte comme absent.
 
 ### 3.22 `PUT /api/projets/{id_projet}/relations/{id_relation}` (suite du CU 2.4)
 
-Change le **nom** ou les **cardinalités** d'une relation (DRAFTDB-84). Dossier V1.6 : § 4.14 et § 5.1.13.
+Change le **nom** ou les **cardinalités** d'une relation (DRAFTDB-84). Le dossier ne décrit pas ce cas : les choix
+ci-dessous sont **à valider** (voir le [§ 5](#5-écarts-et-choix-par-rapport-au-dossier)).
 
 **Droits** : **concepteur** du projet.
 
@@ -1568,17 +1545,17 @@ changement, au même format que l'ajout ([§ 3.7](#37-post-apiprojetsid_projetre
 - **Relation importée.** L'import de l'éditeur enregistre une relation depuis la colonne référencée (`one → many`), sans
   contrôle de la cible. Pour la comparer, le serveur la lit dans son propre sens (clé étrangère en source) : la renommer
   n'est donc pas un changement de tables. Elle est ensuite enregistrée dans ce sens. Un corps `one → many` est lu de la même façon.
-- **Mêmes valeurs qu'avant** : 200, `avertissements` vide, `numero_sequence` inchangé. Rien n'est écrit ni diffusé.
 - Une relation importée dont la cible n'est pas unique peut toujours être renommée, ou passer en `many → many`.
 
 ---
 
 ### 3.23 `GET /api/projets/{id_projet}/coherence` (CU 2.5)
 
-Parcourt **tout** le schéma actuel et liste ses problèmes (dossier V1.6, § 4.16). Le schéma n'est **jamais modifié** :
-aucune opération n'est numérotée, rien n'est diffusé, et une prise de main n'empêche pas de vérifier.
+Parcourt **tout** le schéma actuel et liste ses problèmes. **Lecture seule** : rien n'est écrit, aucune opération n'est
+numérotée, rien n'est diffusé. Une prise de main n'empêche pas de vérifier.
 
-**Droits** : tout **participant** du projet, relecteur compris.
+**Droits** : tout **participant** du projet, relecteur compris (**à valider**, voir le
+[§ 5](#5-écarts-et-choix-par-rapport-au-dossier)).
 
 **Entrée** : `id_projet` (chemin), `Authorization` (en-tête). Ni corps ni paramètre.
 
@@ -1610,14 +1587,11 @@ aucune opération n'est numérotée, rien n'est diffusé, et une prise de main n
 
 | `code` | Cas | `id_element` |
 |---|---|---|
-| `TABLE_SANS_CLE_PRIMAIRE` | table ou vue sans clé primaire (RG-12) | la table |
+| `TABLE_SANS_CLE_PRIMAIRE` | table sans clé primaire (RG-12) ; une vue n'est pas signalée | la table |
 | `NOM_RESERVE`, `NOM_A_PROTEGER` | mot réservé de MySQL ou de PostgreSQL, nom à mettre entre guillemets (§ 2) | la table ou la colonne |
 | `TYPE_DIFFERENT` | types différents mais compatibles (RG-13) | la relation |
 | `RELATION_EN_DOUBLE` | deux relations entre les mêmes colonnes | la seconde relation |
-| `TYPE_INCONNU` | type absent de la liste admise pour le dialecte du projet (RG-11) ; possible après un import | la colonne |
-| `COLONNE_ORPHELINE` | colonne isolée : ni clé primaire, ni unique, ni reliée par une relation, ni couverte par un index | la colonne |
-
-**Écrit en base** : une ligne `VERIFICATION` dans `evenement_journal` (`numero_sequence`, `nb_erreurs`, `nb_avertissements`).
+| `COLONNE_ORPHELINE` | colonne nommée comme une référence à une autre table (`client_id`, `id_client`), sans relation qui la relie | la colonne |
 
 **Refus** : 401 (non identifié), 404 (projet introuvable), 403 (non-participant).
 
@@ -1627,373 +1601,6 @@ aucune opération n'est numérotée, rien n'est diffusé, et une prise de main n
 - Une relation importée (`one → many`) est lue dans le sens du serveur, comme au § 3.22.
 - Une relation `many → many` n'a pas de clé étrangère : ni sa cible ni ses types ne sont contrôlés.
 - Une relation réflexive (hiérarchie) n'est pas signalée ici : c'est un choix normal, déjà annoncé à sa création.
-
----
-
-### 3.24 `POST /api/projets/{id_projet}/scripts/creation` (CU 3.7)
-
-Exporte le schéma en SQL (DRAFTDB-31) : un script qui recrée tout le schéma sur une base **vide**. Il est conservé,
-inscrit au journal, et **jamais exécuté** par l'application.
-
-**Droits** : **responsable** du projet (RG-21).
-
-**Entrée** : `id_projet` (chemin), `Authorization` (en-tête), et le corps :
-
-| Champ | Type | |
-|---|---|---|
-| `dialecte` | `"mysql"` ou `"postgresql"` | obligatoire |
-| `id_version` | UUID ou `null` | la version à exporter ; absent ou `null` : l'état courant |
-
-**Réponse 201**
-
-```json
-{
-  "id_script": "…", "nature": "CREATION", "dialecte": "postgresql",
-  "nom_fichier": "boutique_v3_postgresql_20261231-101500.sql",
-  "contenu": "-- Boutique, version 3 (Livraison)\n…",
-  "date_generation": "2026-12-31T10:15:00Z",
-  "id_version_depart": null, "id_version_arrivee": "…",
-  "pertes": [],
-  "avertissements": [
-    { "code": "TYPE_REMPLACE", "id_element": "col_ip",
-      "message": "Le type 'inet' de poste.ip est remplacé par varchar(43)." }
-  ]
-}
-```
-
-**Avertissements** : ce qui diffère du schéma dessiné. Le script reste exécutable.
-
-| `code` | Cas |
-|---|---|
-| `TYPE_REMPLACE` | type sans équivalent dans le SGBD choisi |
-| `TYPE_ADAPTE` | type accordé à la colonne référencée, ou raccourci pour tenir dans une clé (MySQL) |
-| `DEFAUT_IGNORE` | valeur par défaut que le SGBD refuserait, ou expression non reconnue |
-| `AUTO_INCREMENT_IGNORE` | colonne non entière ; en MySQL, seconde colonne ou colonne hors d'une clé |
-| `INDEX_IGNORE`, `INDEX_ADAPTE` | type non indexable ; méthode d'index qui ne convient pas |
-| `CLE_ETRANGERE_IGNOREE` | la cible n'a plus de clé dans le SGBD choisi |
-| `RELATION_SANS_CLE_ETRANGERE` | relation plusieurs à plusieurs : il faut une table d'association |
-| `VUE_IGNOREE` | vue : ChartDB n'en connaît pas la requête |
-| `TABLE_RENOMMEE`, `TABLE_SANS_COLONNE` | MySQL : homonymes de deux schémas ; table vide |
-
-**Erreurs** (dans cet ordre)
-
-| Code | Cas |
-|---|---|
-| 401, 404, 403 | non identifié ; projet introuvable ; non-participant ou non-responsable |
-| 422 | corps invalide (`detail` en liste) |
-| 404 | version introuvable, ou d'un autre projet |
-| 422 | `SCHEMA_VIDE` : aucune table |
-| 422 | `SCHEMA_INCOHERENT` : le script échouerait. `detail.erreurs` liste les erreurs de la vérification (§ 3.23) |
-
-**Écrit en base** : une ligne `script_sql`, un événement `EXPORT`, et pour l'état courant une version `AUTOMATIQUE`
-(RG-22), reprise si elle fige déjà ce numéro de séquence. Aucune opération, rien n'est diffusé.
-
-**Comportement**
-
-- **Déterministe** : même schéma et même SGBD, même `contenu`. Seul `nom_fichier` porte la date.
-- Noms toujours protégés. Clés étrangères en fin de script : l'ordre des tables est libre, les cycles passent.
-- Une valeur par défaut n'est jamais recopiée : elle est analysée, contrôlée, puis réécrite (RG-23).
-
----
-
-### 3.25 `POST /api/projets/{id_projet}/versions/{id_version}/soumission` (CU 3.4)
-
-Soumet une version nommée à l'approbation d'un relecteur : elle passe de `BROUILLON` à `EN_ATTENTE` (RG-19). Le schéma
-n'est pas modifié : aucune opération n'est numérotée, et une prise de main n'empêche pas de soumettre.
-
-**Droits** : **concepteur** du projet.
-
-**Entrée** : `id_projet` et `id_version` (chemin, UUID), `Authorization` (en-tête). Pas de corps.
-
-**Réponse 200** : la version, avec les champs de la liste (§ 3.10).
-
-```json
-{
-  "id_version": "9c4f7a21-28f8-479f-bc55-d7e5cf1053b3",
-  "id_projet": "732d4d02-1f98-4b94-9e6c-1e2da86db8f8",
-  "nature": "NOMMEE",
-  "numero": 1,
-  "nom": "V1 avant revue",
-  "description": "Schéma initial avec la table client",
-  "statut": "EN_ATTENTE",
-  "numero_sequence": 0,
-  "date_creation": "2026-12-31T11:20:35.871868Z",
-  "id_auteur": "d853d375-3b20-4538-baef-b7b55badfd21",
-  "date_soumission": "2026-12-31T11:20:35.885723Z",
-  "id_soumetteur": "d853d375-3b20-4538-baef-b7b55badfd21",
-  "soumetteur": "camille_fa13",
-  "decision": null
-}
-```
-
-**Erreurs** (rien n'est écrit ; dans cet ordre)
-
-| Code | Cas |
-|---|---|
-| 401 | Utilisateur non identifié |
-| 404 | `"Projet introuvable."` |
-| 403 | N'est pas concepteur du projet |
-| 422 | `id_projet` ou `id_version` n'est pas un UUID (`detail` en liste) |
-| 404 | Version inexistante ou d'un autre projet : `"Version introuvable."` |
-| 409 | `STATUT_INVALIDE` : version automatique, ou déjà soumise, approuvée ou refusée |
-| 409 | `AUCUN_RELECTEUR` : aucun participant n'a le rôle de relecteur |
-
-```json
-{"detail": {"code": "STATUT_INVALIDE", "message": "Seule une version nommée au statut brouillon peut être soumise."}}
-```
-
-**Écrit en base** (une seule transaction, projet verrouillé) : `statut`, `date_soumission` et `id_soumetteur` de la
-version, et un événement `SOUMISSION` au journal (`details` = `id_version`, `numero`, `nom`). De deux soumissions
-simultanées, une seule passe.
-
-**Diffusé à la séance** : `{"type": "version", "version": …}`, avec la même version que la réponse (§ 3.16). C'est ainsi
-que les relecteurs connectés sont prévenus ; les autres la trouvent `EN_ATTENTE` dans la liste.
-
----
-
-### 3.26 `POST /api/projets/{id_projet}/versions/{id_version}/decision` (CU 3.5)
-
-Un relecteur approuve ou refuse une version `EN_ATTENTE`. La décision est **définitive** : une seule par version, jamais
-modifiée (RG-20). Seule une version approuvée pourra servir d'arrivée à une migration (EX-15). Le schéma n'est pas
-modifié : aucune opération n'est numérotée, et une prise de main n'empêche pas de décider.
-
-**Droits** : **relecteur** du projet. Le responsable ne décide que s'il a ce rôle.
-
-**Entrée** : `id_projet` et `id_version` (chemin, UUID), `Authorization` (en-tête), et le corps :
-
-| Champ | Type | Obligatoire | Règle |
-|---|---|---|---|
-| `verdict` | `"APPROUVEE"` ou `"REFUSEE"` | oui | |
-| `motif` | texte ou `null` | pour un refus (RG-20) | bords épurés, 1000 caractères au plus ; vide = absent |
-
-```json
-{"verdict": "REFUSEE", "motif": "La table client n'a pas de clé primaire."}
-```
-
-**Réponse 201** : la version, avec les champs de la liste (§ 3.10). `statut` prend la valeur du verdict.
-
-```json
-{
-  "id_version": "5110e05d-0059-44f1-aef2-8acb0dc4e9f5",
-  "id_projet": "5a7b744a-55cd-431b-9bdf-b5881866e8f3",
-  "nature": "NOMMEE",
-  "numero": 1,
-  "nom": "V1 avant revue",
-  "description": "Schéma initial avec la table client",
-  "statut": "REFUSEE",
-  "numero_sequence": 0,
-  "date_creation": "2026-12-31T11:26:25.808700Z",
-  "id_auteur": "89722f66-7635-4ec6-b49c-f7ac0a61cd3c",
-  "date_soumission": "2026-12-31T11:26:25.824234Z",
-  "id_soumetteur": "89722f66-7635-4ec6-b49c-f7ac0a61cd3c",
-  "soumetteur": "camille_6039",
-  "decision": {
-    "verdict": "REFUSEE",
-    "motif": "La table client n'a pas de clé primaire.",
-    "date_decision": "2026-12-31T11:26:25.862766Z",
-    "id_relecteur": "d5f3878e-2f68-4600-bac8-6530e94c8453",
-    "relecteur": "sasha_6039"
-  }
-}
-```
-
-**Erreurs** (rien n'est écrit ; dans cet ordre)
-
-| Code | Cas |
-|---|---|
-| 401 | Utilisateur non identifié |
-| 404 | `"Projet introuvable."` |
-| 403 | N'est pas relecteur du projet |
-| 422 | Identifiant qui n'est pas un UUID, `verdict` absent ou inconnu, refus sans motif, motif trop long (`detail` en liste) |
-| 404 | Version inexistante ou d'un autre projet : `"Version introuvable."` |
-| 409 | `STATUT_INVALIDE` : version pas en attente (brouillon, automatique, ou **déjà décidée**, par un autre relecteur par exemple) |
-| 422 | Motif refusé par la base (caractère NUL ; `detail` en texte) |
-
-```json
-{"detail": {"code": "STATUT_INVALIDE", "message": "Cette version n'attend pas de décision : non soumise, ou déjà décidée."}}
-```
-
-**Écrit en base** (une seule transaction, projet verrouillé) : une ligne `decision`, le `statut` de la version, et un
-événement `DECISION` au journal (`details` = `id_version`, `numero`, `nom`, `verdict`). De deux décisions simultanées,
-la première passe, la seconde reçoit 409 ; la contrainte `uq_decision_version` le garantit aussi en base.
-
-**Diffusé à la séance** : `{"type": "version", "version": …}`, avec la même version que la réponse (§ 3.16).
-
----
-
-### 3.27 `POST /api/projets/{id_projet}/scripts/migration` (CU 3.6)
-
-Produit le script qui fait passer une base d'une version à une autre (DRAFTDB-30) : il renomme, crée, modifie et
-supprime ce qu'il faut. Il est conservé, inscrit au journal, et **jamais exécuté** par l'application.
-
-**Droits** : **responsable** du projet (RG-21).
-
-**Entrée** : `id_projet` (chemin), `Authorization` (en-tête), et le corps :
-
-| Champ | Type | |
-|---|---|---|
-| `dialecte` | `"mysql"` ou `"postgresql"` | obligatoire |
-| `id_version_depart` | UUID | l'état de la base à migrer, quel que soit le statut de la version |
-| `id_version_arrivee` | UUID | une version **approuvée** (EX-15) |
-| `pertes_confirmees` | booléen | `false` par défaut |
-
-**Réponse 201** : le même objet qu'à l'export (§ 3.24), avec `nature` = `"MIGRATION"`, les deux versions et les `pertes`
-confirmées.
-
-**Deux temps** (EX-04, RG-23). Si le script détruit ou réduit des données, le premier appel répond 409 et n'écrit rien.
-L'éditeur affiche la liste, puis renvoie la même demande avec `pertes_confirmees: true`.
-
-```json
-{"detail": {
-  "code": "PERTES_A_CONFIRMER",
-  "message": "Ce script supprime ou réduit des données : confirmer pour le produire.",
-  "pertes": [{"code": "COLONNE_SUPPRIMEE", "id_element": "col_tel",
-              "message": "La colonne client.tel et ses données sont supprimées."}]
-}}
-```
-
-| `code` d'une perte | Cas |
-|---|---|
-| `TABLE_SUPPRIMEE`, `COLONNE_SUPPRIMEE` | l'élément n'est plus dans la version d'arrivée |
-| `TAILLE_REDUITE` | type plus petit (`varchar(50)` vers `varchar(20)`, `bigint` vers `int`) |
-| `TYPE_MODIFIE` | changement de famille de type : des valeurs peuvent ne pas être converties |
-| `VALEUR_RETIREE` | valeur retirée d'une énumération |
-
-**Avertissements** propres à la migration, en plus de ceux de l'export : `VALEUR_OBLIGATOIRE` (colonne devenue
-obligatoire), `UNICITE_AJOUTEE` et `SEQUENCE_A_RECALER`. Le script peut échouer selon les données ; il ne les lit pas.
-
-**Erreurs** (dans cet ordre)
-
-| Code | Cas |
-|---|---|
-| 401, 404, 403 | non identifié ; projet introuvable ; non-participant ou non-responsable |
-| 422 | corps invalide (`detail` en liste) ; `VERSIONS_IDENTIQUES` |
-| 404 | une des versions est introuvable, ou d'un autre projet |
-| 409 | `VERSION_NON_APPROUVEE` : la version d'arrivée |
-| 422 | `SCHEMA_INCOHERENT` : une des versions ; `detail.erreurs` les liste (§ 3.23) |
-| 409 | `PERTES_A_CONFIRMER` |
-
-**Écrit en base** : une ligne `script_sql` (avec `pertes_signalees`) et un événement `EXPORT`. Rien n'est diffusé.
-
-**Comportement**
-
-- Un élément est reconnu par son **identifiant** : renommé, il est renommé dans la base et garde ses données. Un
-  réimport du dump donne de nouveaux identifiants : tout serait alors supprimé puis recréé, et annoncé comme tel.
-- En **PostgreSQL**, le script est une transaction : s'il échoue, rien ne change. **MySQL** valide chaque instruction :
-  faire une sauvegarde avant.
-- Une valeur trop grande est **refusée**, jamais coupée (MySQL : en mode strict, celui par défaut).
-- Sans différence de structure, le script ne contient que des commentaires.
-
----
-
-### 3.28 Ouvrir et lister les discussions (CU 2.8)
-
-Une discussion est un fil de messages rattaché à **une table ou une colonne**, par son identifiant (RG-25) : elle suit
-l'élément renommé et reste quand il est supprimé (EX-12). Un élément peut porter plusieurs fils. Tout participant peut
-lire et écrire, quel que soit son rôle, **même pendant une prise de main** (RG-29).
-
-| Route | Corps | Succès |
-|---|---|---|
-| `POST /api/projets/{id_projet}/discussions` | `id_element` (1 à 25), `contenu` (1 à 2000 caractères, bords épurés) | 201, le fil |
-| `GET /api/projets/{id_projet}/discussions` | aucun | 200, la liste de **tous** les fils du projet, du plus ancien au plus récent ; `[]` s'il n'y en a pas |
-
-```json
-{"id_discussion": "f6942442-cde8-4f92-a3d1-fd326d82bb3e", "id_projet": "82ee196f-0d0b-4082-b0e7-3cfc6a8e6c61",
- "id_element": "c_cli_nom_5956de7d51d64b3",
- "element": {"nature": "COLONNE", "nom": "nom", "nom_table": "client", "supprime": false},
- "statut": "OUVERTE", "date_ouverture": "2026-12-31T11:20:11.306072Z",
- "messages": [{"id_message": "a4aeb949-133b-4a87-bc83-f27de921125d", "nature": "MESSAGE",
-               "contenu": "Nom complet ou nom de famille ?", "date_envoi": "2026-12-31T11:20:11.306072Z",
-               "id_auteur": "27a09b21-7c9e-41fb-9775-2a6bb60c4a24", "auteur": "e2e-relecteur-deaef900a2ce"}]}
-```
-
-- `element` : `nature` (`TABLE` ou `COLONNE`), nom **actuel** (le dernier connu si `supprime` est vrai) et `nom_table`,
-  la table d'une colonne (`null` pour une table).
-- `statut` : `OUVERTE` ou `REGLEE`. `messages` : dans l'ordre d'envoi, `nature` valant `MESSAGE`, `CLOTURE` ou
-  `REOUVERTURE` ; `auteur` est le login, donné même si la personne a quitté le projet. L'auteur du fil est celui du
-  premier message.
-
-**Erreurs** (rien n'est écrit), en plus de 401, 404 `"Projet introuvable."` et 403
-
-| Code | `detail` | Cas |
-|---|---|---|
-| 422 | liste | `id_element` ou `contenu` absent, vide ou trop long |
-| 404 | `ELEMENT_INTROUVABLE` (`detail.code`) | élément inconnu, supprimé, ou d'un autre projet (son existence n'est pas révélée) |
-| 422 | texte | valeur refusée par la base (caractère NUL) |
-
-**Écrit en base** : une ligne `discussion` et une ligne `message`. Ni opération, ni `numero_sequence`, ni événement au
-journal : le fil garde lui-même qui a écrit et quand.
-
-**Diffusé à la séance**, auteur compris : `{"type": "discussion", "discussion": {…}}`, le fil entier, comme la réponse. Le
-client remplace le fil qui porte cet `id_discussion`, ou l'ajoute. Deux annonces proches peuvent arriver **dans le
-désordre** : un fil ne fait que s'allonger, garder donc la version qui a le plus de `messages`.
-
----
-
-### 3.29 Répondre dans une discussion (CU 2.9)
-
-`POST /api/projets/{id_projet}/discussions/{id_discussion}/messages`, corps `{"contenu": "…"}` (1 à 2000 caractères, bords
-épurés). Ouvert à tout participant, même pendant une prise de main, et même si l'élément a été supprimé (RG-25).
-
-**Succès : 201**, le fil entier (§ 3.28), la réponse en dernier dans `messages`. Il est diffusé à la séance (`discussion`).
-
-**Erreurs** (rien n'est écrit), en plus de 401, 404 `"Projet introuvable."` et 403
-
-| Code | `detail` | Cas |
-|---|---|---|
-| 422 | liste | `contenu` absent, vide ou trop long ; `id_discussion` n'est pas un UUID |
-| 404 | `DISCUSSION_INTROUVABLE` (`detail.code`) | discussion inconnue, ou d'un autre projet |
-| 409 | `DISCUSSION_REGLEE` (`detail.code`) | discussion réglée : il faut d'abord la rouvrir (RG-27) |
-| 422 | texte | valeur refusée par la base (caractère NUL) |
-
-**Écrit en base** : une ligne `message` (`MESSAGE`), datée de son écriture.
-
----
-
-### 3.30 Clôturer une discussion (CU 2.10)
-
-`POST /api/projets/{id_projet}/discussions/{id_discussion}/cloture`, corps `{"decision": "…"}`. `decision` est facultative
-(2000 caractères au plus, bords épurés ; absente, vide ou `null` : pas de décision), mais le corps est requis : envoyer
-`{}`. Ouvert à tout participant, même pendant une prise de main, et même si l'élément a été supprimé.
-
-**Succès : 200**, le fil entier (§ 3.28) au statut `REGLEE`, avec un dernier message de nature `CLOTURE` : son `contenu` est
-la décision ou `null`, son auteur et sa date disent qui a clôturé et quand. Il est diffusé à la séance (`discussion`). Rien
-n'est effacé : le fil reste dans la liste.
-
-**Erreurs** (rien n'est écrit), en plus de 401, 404 `"Projet introuvable."` et 403
-
-| Code | `detail` | Cas |
-|---|---|---|
-| 422 | liste | `decision` trop longue ou qui n'est pas un texte ; `id_discussion` n'est pas un UUID |
-| 404 | `DISCUSSION_INTROUVABLE` (`detail.code`) | discussion inconnue, ou d'un autre projet |
-| 409 | `DISCUSSION_REGLEE` (`detail.code`) | discussion déjà réglée (double clic, ou quelqu'un vient de la clôturer) |
-| 422 | texte | valeur refusée par la base (caractère NUL) |
-
-**Écrit en base** : une ligne `message` (`CLOTURE`), et `discussion.statut`. Répondre et clôturer en même temps passent l'un
-après l'autre : aucune réponse ne peut suivre la clôture.
-
-**Discussions d'une version (EX-13).** `GET /api/projets/{id_projet}/discussions?id_version=<uuid>` renvoie les fils **tels
-qu'ils étaient à la date de la version**, nommée ou automatique : ceux ouverts avant elle, avec leurs seuls messages
-d'alors et le statut d'alors. Même forme que la liste du § 3.28. `element` donne le nom et `supprime` **d'aujourd'hui** :
-ceux de l'époque sont dans le diagramme de la version, à retrouver par `id_element`. 404 `VERSION_INTROUVABLE`
-(`detail.code`) pour une version inconnue ou d'un autre projet ; 422 si `id_version` n'est pas un UUID. Rien n'est écrit,
-pas même au journal : la consultation y est déjà inscrite par le § 3.11.
-
----
-
-### 3.31 Rouvrir une discussion (CU 2.11)
-
-`POST /api/projets/{id_projet}/discussions/{id_discussion}/reouverture`, corps `{"raison": "…"}`. `raison` est facultative,
-avec les mêmes règles que `decision` (§ 3.30) ; envoyer `{}` sans raison. Ouvert à tout participant, même pendant une prise
-de main, et même si l'élément a été supprimé.
-
-**Succès : 200**, le fil entier (§ 3.28) au statut `OUVERTE`, avec un dernier message de nature `REOUVERTURE` (`contenu` : la
-raison ou `null`). La clôture et sa décision restent dans le fil. Il est diffusé à la séance (`discussion`).
-
-**Erreurs** (rien n'est écrit) : celles du § 3.30, sauf le 409 : `DISCUSSION_OUVERTE`, seule une discussion réglée peut être
-rouverte.
-
-**Écrit en base** : une ligne `message` (`REOUVERTURE`), et `discussion.statut`.
 
 ---
 
@@ -2014,13 +1621,9 @@ rouverte.
 | `DELETE …/relations/{id_relation}` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (paramètre) → 404 (relation) → écriture |
 | `PUT …/relations/{id_relation}` | 401 → 404 → 403 → 409 (`MAIN_DETENUE`) → 422 (corps) → 404 (relation) → 422 (identifiant, tables et colonnes inchangés, cible unique, nom libre) → avertissements → écriture |
 | `GET …/coherence` | 401 → 404 → 403 → lecture |
-| `POST …/scripts/creation` | 401 → 404 → 403 → 422 (corps) → 404 (version) → 422 (`SCHEMA_VIDE`, `SCHEMA_INCOHERENT`) → écriture |
-| `POST …/scripts/migration` | 401 → 404 → 403 → 422 (corps, `VERSIONS_IDENTIQUES`) → 404 (versions) → 409 (`VERSION_NON_APPROUVEE`) → 422 (`SCHEMA_INCOHERENT`) → 409 (`PERTES_A_CONFIRMER`) → écriture |
 | `POST …/versions` | 401 → 404 → 403 (participant) → 403 (responsable) → 422 (corps) → 422 (nom pris) → écriture |
 | `GET …/versions` | 401 → 404 → 403 → lecture |
 | `GET …/versions/{id_version}` | 401 → 404 (projet) → 403 → 404 (version) → lecture et événement `CONSULTATION` |
-| `POST …/versions/{id_version}/soumission` | 401 → 404 (projet) → 403 → 422 (identifiant) → 404 (version) → 409 (`STATUT_INVALIDE`) → 409 (`AUCUN_RELECTEUR`) → écriture |
-| `POST …/versions/{id_version}/decision` | 401 → 404 (projet) → 403 → 422 (identifiant, corps) → 404 (version) → 409 (`STATUT_INVALIDE`) → écriture (422 si la base refuse) |
 | `POST …/participants` | 401 → 404 → 403 → 422 (corps) → 422 (`AUCUN_ROLE`) → 422 (caractère NUL) → 422 (compte inconnu) → 409 → écriture |
 | `PATCH …/participants/{id_utilisateur}` | 401 → 404 (projet) → 403 → 422 (corps, identifiant) → 422 (`AUCUN_ROLE`) → 404 (participant) → écriture |
 | `PUT …/responsable` | 401 → 404 → 403 → 422 (corps) → 422 (`DEJA_RESPONSABLE`) → 422 (`NON_PARTICIPANT`) → 409 → écriture |
@@ -2031,9 +1634,6 @@ rouverte.
 | `DELETE …/main/demandes/moi` | 401 → 404 (projet) → 403 → 404 (demande) → écriture |
 | `POST …/main/demandes/{id_prise}/acceptation` et `…/refus` | 401 → 404 (projet) → 403 → 422 (identifiant) → 404 (demande) → 409 → écriture |
 | `DELETE …/main` | 401 → 404 → 403 (participant) → 409 → 403 (détenteur ou responsable) → écriture |
-| `GET …/discussions` | 401 → 404 (projet) → 403 → 422 (`id_version`) → 404 (version) → lecture |
-| `POST …/discussions` | 401 → 404 (projet) → 403 → 422 (corps) → 404 (élément) → écriture |
-| `POST …/discussions/{id_discussion}/messages`, `…/cloture` et `…/reouverture` | 401 → 404 (projet) → 403 → 422 (corps, identifiant) → 404 (discussion) → 409 → écriture |
 | WebSocket `…/temps-reel` | 4401 → 4404 → 4403 → `auth_ok` |
 
 ---
@@ -2070,13 +1670,11 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Identifiant de relation (P3) | La fiche dit « déjà utilisé dans le projet » ; la clé primaire de `relation` est globale, le refus l'est donc aussi. Pas de restauration |
 | Nom d'une relation (RG-10) | Unique par projet sans tenir compte de la casse ; une relation masquée par la suppression de sa table réserve son nom |
 | Cible d'une relation | `unique` de la colonne ou clé primaire simple ; une clé primaire composite et un index unique mono-colonne ne comptent pas |
-| Modification d'une relation | Le dossier V1.6 (§ 4.14) fait foi. Ajout : une relation importée en `one → many` est lue, puis enregistrée, dans le sens du serveur |
-| Suppression d'une relation | Décrite par le dossier V1.6 (§ 4.15) : un seul appel sans confirmation ; la ligne `relation` est **retirée** (la table `relation` n'a pas de date de suppression et P4 ne vise que les tables et les colonnes), l'état avant reste dans l'opération ; nom et identifiant redeviennent libres (annuler = renvoyer la relation par `POST`) ; 404 pour une relation masquée par la suppression de sa table |
-| Colonnes orphelines (CU 2.5) | Définition du dossier V1.6 (§ 4.16.4). Une colonne unique n'est pas isolée : MySQL et PostgreSQL l'indexent. Toute colonne ordinaire (un libellé, un prix) est donc signalée : règle à revoir si le bruit gêne |
-| Droit de vérifier (CU 2.5) | Tout participant (dossier V1.6, § 4.16) |
-| Alertes de la vérification (CU 2.5) | Codes du dossier V1.6 (§ 4.16.4), plus `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE` et `NOM_EN_DOUBLE` pour les relations, déjà signalés à l'ajout d'une relation |
-| Export SQL (CU 3.7) | Le dossier V1.6 ne le détaille pas (cahier des charges, § 3.4.7). Choix à valider : noms de route et de codes ; schéma incohérent refusé ; toute version exportable, quel que soit son statut ; type sans équivalent remplacé et signalé ; table d'association non créée pour une relation plusieurs à plusieurs ; sqlglot sert à analyser les valeurs par défaut, les types suivent une table écrite à la main |
-| Migration (CU 3.6) | Le dossier V1.6 ne détaille pas la route (cahier des charges, § 3.4.6). Choix à valider : confirmation des pertes en deux appels ; la version de départ peut avoir n'importe quel statut ; événement `EXPORT` au journal, comme l'export ; ce qui peut échouer selon les données est un avertissement, pas une perte |
+| Modification d'une relation | Le dossier ne la décrit pas. Choix à valider (§ 3.22) : `PUT` de la relation entière ; seuls le nom et les cardinalités changent ; RG-13 n'est contrôlée que si les cardinalités changent et donnent une clé étrangère ; une relation importée en `one → many` est remise dans le sens du serveur (la règle « le serveur n'inverse rien » du § 4.7.4 reste entière à la création) |
+| Suppression d'une relation | Le dossier ne la décrit pas (seul le § 3 cite l'action `suppression` d'une opération et l'appel `deleteRelationship` de ChartDB). Choix à valider : un seul appel sans confirmation ; la ligne `relation` est **retirée** (la table `relation` n'a pas de date de suppression et P4 ne vise que les tables et les colonnes), l'état avant reste dans l'opération ; nom et identifiant redeviennent libres (annuler = renvoyer la relation par `POST`) ; 404 pour une relation masquée par la suppression de sa table |
+| Colonnes orphelines (CU 2.5) | Citées par le cahier des charges (§ 3.3.5) sans être définies. Choix à valider : colonne nommée comme la clé d'une autre table, sans relation qui la relie ; c'est donc un **avertissement**, car le nom seul ne prouve rien |
+| Droit de vérifier (CU 2.5) | Tout participant, comme le front l'a prévu (DRAFTDB-18). La matrice des droits du dossier V1.3 le réserve au concepteur : à trancher |
+| Classement des alertes (CU 2.5) | Erreur si le script SQL échouerait, avertissement sinon ; `CIBLE_NON_UNIQUE` est ajouté, l'import ne contrôlant pas la cible. Choix à valider |
 | Relations et index à la suppression d'une table | Non traités, ils disparaissent du schéma avec leur table (dossier, § 4.5.11) |
 | Forme du PATCH (CU 2.2) | Un changement par requête, nature dans `nature`, propriétés d'une colonne dans `champs`, clé primaire dans `ids_colonnes` : **format du front** (`table-changes.ts`), aligné sur lui ; l'alternative (envoyer la table entière et calculer la différence) n'est pas retenue |
 | 404 pour la colonne (CU 2.2) | Comme le 404 de la table en CU 2.3 : une autre personne a pu la supprimer entre-temps. À confirmer |
@@ -2088,8 +1686,6 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Longueurs d'une version | Nom 100 caractères, description 500 : longueurs de `db/01_schema.sql`, le dossier ne les précise pas (§ 4.9.12, à valider) |
 | Unicité du nom d'une version (RG-18) | Comparaison **exacte**, casse comprise (contrainte `uq_version_nom`), à la différence des noms de tables (RG-10) |
 | Droit de créer une version | Responsable du projet seulement (CU 3.1) ; tout participant peut lister et consulter (CU 3.2) |
-| Soumission d'une version (CU 3.4) | Le dossier ne donne que la matrice des droits et RG-19 : route, codes d'erreur, événement `SOUMISSION` et message `version` sont à valider et à ajouter aux chapitres 4 et 5. Aucun retour au brouillon n'est prévu |
-| Décision sur une version (CU 3.5) | Mêmes silences du dossier : route, codes et événement `DECISION` sont à valider. **Celui qui a soumis peut décider** s'il est aussi relecteur, puisque les rôles se cumulent (RG-06) : à valider. Le serveur ne contrôle pas que le relecteur a comparé la version avant de décider (CU 3.3) |
 | Invitation (CU 1.2) | Le dossier ne donne ni cas détaillé ni contrat (seulement la matrice des droits, RG-06 et l'événement `INVITATION`) : routes, réponses et codes d'erreur sont à valider et à ajouter aux chapitres 4 et 5 |
 | Liste des participants | Non prévue par le dossier : ouverte à tout participant |
 | Personne non participante à la transmission (CU 1.3) | 422 `NON_PARTICIPANT` (document V2.1). Le dossier V1.6, § 4.6.7, donne 404 `PARTICIPANT_INTROUVABLE` : à corriger dans le dossier |
@@ -2099,10 +1695,8 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | `main_liberee` (CU 1.4) | Comme au CU 1.3, seulement si une prise **en cours** a pris fin (§ 5.1.12 ; le § 4.4.7 le prévoit aussi pour une simple demande). La personne retirée, déjà sortie de la séance, ne le reçoit pas |
 | `acces_retire` (CU 1.4) | Porte `id_projet` et `id_utilisateur`. Une connexion qui n'a pas encore reçu `auth_ok` est fermée en 4403 sans ce message (le § 4.4.7 le prévoit toujours avant la fermeture) |
 | Détails au journal (CU 1.4) | Clés non fixées par le dossier (§ 4.4.9) : `id_utilisateur_concerne`, `login`, `avant` |
-| Nom d'un auteur retiré (CU 1.4, RG-07) | Les contributions sont gardées, mais les routes ne renvoient que `id_auteur` : le nom d'une personne retirée n'est donné par aucune route, sauf dans les messages des discussions (§ 3.28) |
+| Nom d'un auteur retiré (CU 1.4, RG-07) | Les contributions sont gardées, mais les routes ne renvoient que `id_auteur` : le nom d'une personne retirée n'est donné par aucune route |
 | Retrait puis nouvelle invitation (CU 1.4) | La fermeture part après la réponse : une personne réinvitée et reconnectée entre les deux pourrait recevoir un 4403 ; la reconnexion suivante est acceptée |
-| Longueur d'un message (CU 2.8 à 2.11) | 2000 caractères : le dossier ne la fixe pas, à valider |
-| Nombre de fils par élément (CU 2.8) | Aucune limite : le cahier des charges en annonce une sans la fixer, à valider |
 | Canal temps réel | Messages JSON propres à DraftDB, **sans Yjs**, contrairement au dossier. `connexion_ouverte` et `connexion_fermee` sont proposés en plus : à reporter dans le dossier et à confirmer avec le front |
 | Messages éphémères | Le dossier n'admet que la présence sur le canal : `deplacement` et `curseur` sont des ajouts, à reporter dans le dossier |
 | Disposition des tables | Route non prévue par le dossier. Choix **à confirmer avec le front** : un déplacement est une opération numérotée (la position est dans les instantanés de version, RG-16 et RG-17) ; réservé aux concepteurs ; route à part, pour qu'un geste sur plusieurs tables reste une seule opération |
@@ -2121,8 +1715,6 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **Modifier une relation** : `PUT …/relations/{id_relation}` avec la relation entière, dans le sens du serveur. Afficher `relation` telle que reçue. Pour relier d'autres colonnes, supprimer puis créer.
 - **Supprimer une relation** : `DELETE …/relations/{id_relation}`, sans corps ni confirmation. Un 404 avec `detail` = `"Relation introuvable dans ce projet."` veut dire qu'elle n'existe déjà plus côté serveur : la retirer de l'éditeur sans message. Pour annuler, renvoyer la même relation par `POST …/relations`.
 - **Vérifier la cohérence** : `GET …/coherence`, à la demande. Afficher `erreurs` puis `avertissements` ; `id_element` désigne une table, une colonne ou une relation. Le résultat est périmé dès que le schéma change.
-- **Exporter en SQL** : `POST …/scripts/creation`. Afficher `contenu` et `avertissements`, télécharger sous `nom_fichier`.
-- **Générer une migration** : `POST …/scripts/migration`. Sur 409 `PERTES_A_CONFIRMER`, afficher `detail.pertes`, demander l'accord, puis renvoyer avec `pertes_confirmees: true`.
 - **Relier deux tables** : envoyer la relation **dans le sens du serveur** (source = colonne qui porte la clé étrangère, cible = colonne référencée) ; retourner côté éditeur si besoin. Transmettre `name` (obligatoire, défaut ChartDB `<table>_<colonne>_fk`). Afficher `avertissements` et le motif d'un 422 (`detail`). La relation n'apparaît qu'après le 201.
 - **Un 422 de validation** a un `detail` en **liste** (champ par champ) ; un 422 métier a un `detail` en **texte**.
 - **Le front génère les identifiants ChartDB** : un identifiant déjà utilisé donne un 422, sauf pour restaurer une table supprimée du même projet.
@@ -2139,10 +1731,6 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
   état. Réservé au responsable (403 sinon) ; un nom déjà pris donne un 422 avec un `detail` en texte.
 - **Historique** : `GET …/versions` pour la liste (sans diagramme), puis `GET …/versions/{id_version}` pour afficher un
   diagramme figé, en lecture seule. Un 404 `"Version introuvable."` veut dire inexistante ou d'un autre projet.
-- **Soumettre une version** : `POST …/versions/{id_version}/soumission`, sans corps, proposé aux concepteurs pour une version
-  au `BROUILLON`. À la réception du message `version`, remplacer la version de même `id_version` dans la liste.
-- **Approuver ou refuser** : `POST …/versions/{id_version}/decision`, proposé aux relecteurs pour une version `EN_ATTENTE`,
-  avec un motif obligatoire pour un refus. Un 409 `STATUT_INVALIDE` veut dire qu'un autre relecteur a déjà décidé : recharger la liste.
 - **Changer les rôles** : `PATCH …/participants/{id_utilisateur}` avec **les deux** rôles. Ne pas envoyer deux rôles à
   `false` : pour cela, il faut retirer le participant (CU 1.4).
 - **Retirer un participant** : demander confirmation, puis `DELETE …/participants/{id_utilisateur}`, sans corps. À la
@@ -2150,13 +1738,6 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **Prise de main** : afficher l'état de `auth_ok.main`, puis le **remplacer** à chaque `main_modifiee` ; `main_liberee` et
   `main_refusee` ne servent qu'à dire pourquoi. Si `detenteur` est une autre personne, passer en lecture seule. Un 409
   `MAIN_DETENUE` peut quand même arriver (la main vient de changer) : annuler la modification locale.
-- **Discussions** : `GET …/discussions` à l'ouverture du projet, une fois le canal connecté, puis appliquer chaque message
-  `discussion` (§ 3.28). Regrouper les fils par `id_element` pour les icônes. Les afficher aussi quand `element.supprime`
-  est vrai. Refaire le `GET` après une reconnexion : `numero_sequence` ne compte pas les messages.
-- **Répondre** : un 409 `DISCUSSION_REGLEE` peut arriver si quelqu'un vient de clôturer : garder le texte saisi et proposer de
-  rouvrir.
-- **Discussions d'une version** : après `GET …/versions/{id_version}`, `GET …/discussions?id_version=…`, à afficher en lecture
-  seule. Ne pas y appliquer les messages `discussion` du canal, qui donnent l'état d'aujourd'hui.
 - **Transmettre le rôle de responsable** : `PUT …/responsable`, sur 409 afficher les conséquences, puis renvoyer avec
   `confirme_transmission: true` **dans le corps** (et non dans la requête).
 - **Inviter** : `POST …/participants` avec le login exact et les deux rôles (booléens). Un login inconnu donne un 422 avec `detail.code` =

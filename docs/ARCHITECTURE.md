@@ -50,24 +50,19 @@ app/
                          + les dépendances projet_concepteur et projet_modifiable (personne d'autre n'a la main)
     relations.py         POST /api/projets/{id_projet}/relations (réutilise projet_modifiable de tables.py)
                          PUT et DELETE /api/projets/{id_projet}/relations/{id_relation}
-    coherence.py         GET  /api/projets/{id_projet}/coherence
-    scripts.py           POST /api/projets/{id_projet}/scripts/creation (CU 3.7) et …/scripts/migration (CU 3.6)
-    versions.py          POST et GET /api/projets/{id_projet}/versions, GET …/versions/{id_version},
-                         POST …/versions/{id_version}/soumission (réutilise projet_concepteur de tables.py)
-                         et …/decision
-                         + les dépendances projet_versionnable (responsable), projet_consultable (participant)
-                         et projet_a_relire (relecteur)
+    coherence.py         GET  /api/projets/{id_projet}/coherence (lecture seule)
+    versions.py          POST et GET /api/projets/{id_projet}/versions, GET …/versions/{id_version}
+                         + les dépendances projet_versionnable (responsable) et projet_consultable (participant)
     participants.py      POST, GET, PATCH et DELETE /api/projets/{id_projet}/participants, PUT …/responsable
                          + la dépendance projet_administrable (responsable)
     prise_de_main.py     POST /api/projets/{id_projet}/main/demandes, DELETE …/demandes/moi,
                          POST …/demandes/{id_prise}/acceptation et /refus, DELETE /api/projets/{id_projet}/main
                          + la dépendance projet_participant
-    discussions.py       GET et POST /api/projets/{id_projet}/discussions, POST …/{id_discussion}/messages, /cloture et /reouverture
     temps_reel.py        WebSocket /api/projets/{id_projet}/temps-reel
     disposition.py       PATCH /api/projets/{id_projet}/disposition
 
   services/              couche 2 : logique métier. Aucune requête, aucune session : ils appellent les dépôts
-    acces.py             charger_projet, exiger_participant, exiger_responsable, exiger_concepteur, exiger_relecteur
+    acces.py             charger_projet, exiger_participant, exiger_responsable, exiger_concepteur
     auth.py              creer_compte, connecter, rafraichir, deconnecter, changer_mot_de_passe (CU 0.1 à 0.3)
     projets.py           creer_projet, lister_projets
     ecritures.py         refuser_ecriture et refuser_valeur_rejetee (422 + rollback)
@@ -77,27 +72,16 @@ app/
                          table, ou d'une de ses colonnes : 409 de CU 2.2 et 2.3) (+ vérifications privées)
     modification_table.py  modifier_table (CU 2.2) : six changements, un par requête, état avant et après
     relations.py         ajouter_relation (+ _charger_colonnes, _verifier_regles), modifier_relation (+ sens_du_serveur), supprimer_relation (+ _relation_visible)
-    coherence.py         verifier_schema (CU 2.5) : règles pures sur le diagramme ; verifier_coherence : l'inscrit au journal
-    versions.py          creer_version (CU 3.1), lister_versions et consulter_version (CU 3.2),
-                         soumettre_version (CU 3.4), decider_version (CU 3.5)
-    scripts.py           exporter_schema (CU 3.7), migrer_schema (CU 3.6) : choisit la version, conserve le script, inscrit au journal
+    coherence.py         verifier_schema (CU 2.5) : règles pures sur le diagramme reconstitué, sans dépôt
+    versions.py          creer_version (CU 3.1), lister_versions et consulter_version (CU 3.2)
     participants.py      inviter_participant, lister_participants (CU 1.2), modifier_roles et transmettre_responsable
                          (CU 1.3), retirer_participant (CU 1.4)
     disposition.py       modifier_disposition : position, largeur et couleur des tables
     prise_de_main.py     demander_main, accepter_demande, refuser_demande, annuler_demande, liberer_main (CU 2.6, 2.7),
                          exiger_main (RG-29), lire_etat
-    discussions.py       lister_discussions, ouvrir_discussion (CU 2.8), repondre (CU 2.9), cloturer (CU 2.10), rouvrir (CU 2.11),
-                         lister_discussions_de_la_version (EX-13)
     gardien_main.py      GardienMain : annonce l'état de la main, la libère après 30 s d'absence (RG-28)
     temps_reel.py        GestionnaireSeances et Connexion (séances en mémoire), lire_acces
 
-  generateur_sql/        texte des scripts SQL (CU 3.6 et 3.7) : fonctions pures, sans base ni requête
-    types.py             type ChartDB -> type PostgreSQL ou MySQL, et remplacements signalés
-    valeurs.py           noms, textes et valeurs par défaut (analysées par sqlglot, jamais recopiées)
-    construction.py      diagramme -> schéma d'un SGBD (modele.py) : clés, index, accords de types
-    creation.py          écriture du script de création
-    migration.py         comparaison de deux schémas et écriture de ce qui les sépare
-    pertes.py            changements de type qui perdent des données (EX-04)
   repositories/          couche 3 : persistance. Seule couche qui écrit du SQL (SQLAlchemy, modèles ORM)
     depots.py            Depots (tous les dépôts d'une requête, sur la même session ; rollback())
                          et get_depots / DepotsRequete (l'injection FastAPI)
@@ -106,16 +90,14 @@ app/
     utilisateurs.py      UtilisateurRepository : comptes, compte par son login, compteur d'échecs et blocage
     sessions.py          SessionRepository : connexions ouvertes, rotation et fermeture
     prises_de_main.py    PriseDeMainRepository : demandes, prise en cours et leur fin (CU 1.3, 1.4, 2.6 et 2.7)
-    discussions.py       DiscussionRepository : fils et messages, lus en une seule requête (CU 2.8 à 2.11)
     projets.py           ProjetRepository : projet (lecture, verrou FOR UPDATE, création), participations et rôles
     historique.py        HistoriqueRepository : opérations numérotées (RG-16) et journal d'activité
     schema.py            SchemaRepository : tables et index (lecture du schéma, contrôles, ajout, restauration,
                          suppression logique), et LignesSchema
     colonnes.py          ColonneRepository : colonnes d'une table (CU 2.2)
     relations.py         RelationRepository : relations visibles (RG-15), contrôles de RG-13, ajout, modification, suppression
-    versions.py          VersionRepository : versions du schéma et leur décision
+    versions.py          VersionRepository : versions du schéma
     imports.py           ImportRepository : imports de dump (RG-24)
-    scripts.py           ScriptRepository : scripts SQL générés (RG-22)
 
   modeles/               modèles ORM SQLAlchemy des 19 tables : ils décrivent db/01_schema.sql, sans le créer
     base.py              Base (DeclarativeBase) : dates en TIMESTAMPTZ, dictionnaires en JSONB
@@ -133,13 +115,11 @@ app/
     modification_table.py  ModificationTable (union discriminée sur `nature`), TableModifiee
     relations.py         RelationAjout, RelationAjoutee, RelationModification, RelationModifiee, RelationSupprimee
     coherence.py         RapportCoherence, Coherence
-    scripts.py           ExportDemande, MigrationDemande, ScriptGenere
-    versions.py          VersionCreation, VersionCreee, VersionResume, VersionConsultee, DecisionVersion, DecisionRendue
+    versions.py          VersionCreation, VersionCreee, VersionResume, VersionConsultee
     participants.py      Invitation, Participant, ListeParticipants, ModificationRoles, ParticipantModifie,
                          ParticipantRetrait, Transmission, TransmissionFaite
     disposition.py       DispositionModification, DispositionModifiee
     prise_de_main.py     EtatMain, PersonneMain, DemandeMain
-    discussions.py       DiscussionOuverture, Reponse, Cloture, Reouverture, Discussion, ElementDiscute, MessageDiscussion
     temps_reel.py        messages du canal temps réel
 
   diffusion.py           SeancesRequete, GardienRequete, et diffuser_operations (dépendance DIFFUSION des routes d'écriture)
@@ -351,23 +331,6 @@ Un `GardienMain` par application (`application.state.gardien`) fait deux choses 
 Il démarre et s'arrête avec le serveur, par une dépendance de portée « lifespan » (`app/main.py`), avant la fermeture de
 l'engine. Ses écritures passent par `FabriqueDepots.ecrire()`, une transaction courte hors de toute requête.
 
-### Discussions (CU 2.8 à 2.11)
-
-Un fil n'est pas une modification du schéma : ces routes ne verrouillent pas le projet, ne numérotent rien et ne portent
-ni `DIFFUSION` ni `projet_modifiable` (RG-29 : tous écrivent pendant une prise de main).
-
-- **Rattachement.** `discussion.id_element` pointe vers `element_schema`, dont aucune ligne n'est jamais effacée : la
-  suppression d'une table et l'import qui remplace le schéma ne font que dater `date_suppression` (P4). Le fil reste donc
-  lisible, avec le dernier nom de l'élément.
-- **Lecture en une requête.** `DiscussionRepository.lister` lit une ligne par message et regroupe : pas de requête par fil.
-- **Verrou du fil.** Agir sur un fil prend `SELECT … FOR UPDATE` sur la seule ligne `discussion`, puis relit son statut :
-  deux actions simultanées passent l'une après l'autre (RG-27). Chaque message ajouté est daté par `clock_timestamp()`,
-  sous ce verrou : l'ordre des dates est celui des écritures, alors que `now()` donnerait le début de la transaction.
-- **Version antérieure (EX-13).** Rien n'est copié dans la version : les messages postérieurs à sa date sont écartés, et le
-  statut d'alors se déduit de la dernière clôture ou réouverture restante (`statut_d_apres`).
-- **Annonce.** Le fil entier part après la validation. Deux annonces peuvent se croiser ; comme un fil ne fait que
-  s'allonger, le client garde celle qui a le plus de messages.
-
 ## 5. Identification et droits
 
 ### Identification (CU 0.1 à 0.3)
@@ -393,10 +356,9 @@ déclenche une vérification factice, pour que le temps de réponse n'apprenne p
 | Fonction | Refuse (403) quand… | Utilisée par |
 |---|---|---|
 | `charger_projet` | (404 si le projet n'existe pas) | toutes les routes sur un projet |
-| `exiger_participant` | l'utilisateur ne participe pas au projet (le responsable est toujours accepté) | ouverture, import, versions, liste des participants, cohérence, discussions |
+| `exiger_participant` | l'utilisateur ne participe pas au projet (le responsable est toujours accepté) | ouverture, import, versions, liste des participants, cohérence |
 | `exiger_responsable` | l'utilisateur n'est pas le responsable du projet | import, création d'une version, invitation, changement de rôles, transmission, retrait |
-| `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) ; un non-participant est refusé de la même façon | ajout, modification et suppression de table et de relation, soumission d'une version |
-| `exiger_relecteur` | l'utilisateur n'a pas le rôle de relecteur (`participation.est_relecteur`), responsable compris | décision sur une version |
+| `exiger_concepteur` | l'utilisateur n'a pas le rôle de concepteur (`participation.est_concepteur`) ; un non-participant est refusé de la même façon | ajout, modification et suppression de table et de relation |
 
 Le responsable n'est concepteur que s'il a ce rôle : il le reçoit à la création du projet (CU 1.1) et peut l'ajuster (CU 1.3).
 
@@ -673,17 +635,16 @@ Corps d'erreur : `{"detail": …}`.
 | Temps réel | Modifications du schéma, connectés et invitations diffusés ; présence, déplacements et curseurs relayés ; changements de rôles et retraits annoncés. Prise de main annoncée. Une seule instance du serveur. |
 | Ordre des annonces de rôles | Deux changements presque simultanés sur la même personne peuvent être annoncés dans l'ordre inverse de leur validation : seule la copie de la séance serait fausse, jusqu'au prochain changement ou à la reconnexion ; la base et les routes restent justes. |
 | Retrait d'un participant | Une requête de la personne déjà passée aux contrôles peut se terminer. La fermeture partant après la réponse, une personne réinvitée et reconnectée entre les deux pourrait recevoir un 4403 ; la reconnexion suivante est acceptée. Le dernier message est perdu si le serveur s'arrête. |
-| Nom d'un auteur retiré (RG-07) | Les contributions restent, mais aucune route ne donne le login d'une personne retirée, sauf dans les messages des discussions. |
+| Nom d'un auteur retiré (RG-07) | Les contributions restent, mais aucune route ne donne le login d'une personne retirée. |
 | Prise de main | Les 30 s partent quand le serveur voit la connexion se fermer : après une coupure réseau brutale, il ne la voit qu'à l'échec du ping d'uvicorn (20 s d'intervalle, 20 s d'attente). |
-| Vérification de la cohérence (CU 2.5) | Chaque appel relit tout le schéma, sans cache. « Colonne orpheline » suit le dossier V1.6 (§ 4.16.4) : toute colonne sans clé, relation ni index est signalée, même un simple libellé. |
-| Modification d'une relation | `PUT …/relations/{id_relation}` change le nom et les cardinalités, pas les colonnes reliées (dossier V1.6, § 4.14). |
-| Suppression d'une relation | `DELETE …/relations/{id_relation}` retire la ligne `relation` (pas de date de suppression sur cette table) ; l'état avant reste dans l'opération (dossier V1.6, § 4.15). |
+| Vérification de la cohérence (CU 2.5) | Chaque appel relit tout le schéma, sans cache. « Colonne orpheline » n'est définie nulle part : elle est repérée par son **nom** (`services/coherence.py`, `_noms_de_reference`), une colonne au nom inhabituel passe donc inaperçue. Règle, classement et droits à valider. |
+| Modification d'une relation | `PUT …/relations/{id_relation}` change le nom et les cardinalités, pas les colonnes reliées. Choix à valider, le dossier ne décrit pas ce cas. |
+| Suppression d'une relation | `DELETE …/relations/{id_relation}` retire la ligne `relation` (pas de date de suppression sur cette table) ; l'état avant reste dans l'opération. Choix à valider, le dossier ne décrit pas ce cas. |
 | Compatibilité de types (RG-13) | Le dossier ne la définit pas : familles de types dans `schemas/regles.py` (`FAMILLES_TYPES`), seul endroit à modifier. |
 | Cible d'une relation | Colonne `unique` ou clé primaire simple ; une clé primaire composite ou un index unique mono-colonne ne comptent pas. |
 | Relations et index à la suppression d'une table | Non traités : ils disparaissent du schéma avec leur table (à confirmer avec CU 2.4 et 2.5). |
 | Index d'une colonne supprimée (CU 2.2) | Masqué dans la réponse et l'historique de `PATCH`, mais `GET /api/projets/{id}` et le 409 de CU 2.3 le montrent encore (leurs fonctions n'ont pas été modifiées). |
-| Versions | Création d'une version nommée (CU 3.1), liste et consultation (CU 3.2), soumission (CU 3.4), décision (CU 3.5) réalisées. Comparaison : dans le navigateur (CU 3.3). Si le dernier relecteur perd son rôle, une version en attente le reste jusqu'à ce que le responsable en nomme un autre. Une soumission n'est signalée qu'aux relecteurs connectés à la séance ; les autres la voient dans la liste. |
-| Scripts SQL (CU 3.6 et 3.7) | En MySQL, une clé composite de textes très longs peut encore dépasser 3072 octets une fois additionnée aux autres types ; un type composite PostgreSQL qui en contient un autre suppose l'ordre alphabétique. La CI n'exécute les scripts que dans PostgreSQL. |
+| Versions | Création d'une version nommée (CU 3.1), liste et consultation (CU 3.2) réalisées. Comparaison, soumission, approbation, scripts de migration et export : non réalisés (CU 3.3 à 3.7). |
 | Modèles ORM | Tous les services utilisent les modèles (DRAFTDB-130). Aucune relation (`relationship()`) n'est encore déclarée : elles s'ajoutent quand un service en a besoin. Les tests préparent encore leurs données en SQL direct (`text()`), ce qui est voulu : ils vérifient la base indépendamment du code testé. |
 | Doublons | `importer.py` et `tables.py` traduisent chacun les lignes de `construire_lignes` (clés `id`, `projet`, `x`, `y`…) vers les attributs des modèles ; les clés ChartDB d'une relation sont écrites dans `lecture._relations` et `tables._liens_de_la_table` (d'où le `pylint: disable=duplicate-code` de `tables.py`). À factoriser dans un commit `[REFACTOR]`. |
 | Coût de l'état avant | `supprimer_table` relit tout le diagramme du projet pour en extraire une table : simple, mais à optimiser si les schémas grossissent. |
@@ -693,7 +654,7 @@ Corps d'erreur : `{"detail": …}`.
 
 ## Tests
 
-1159 tests (au 31/12/2026), en deux familles :
+908 tests (au 30/12/2026), en deux familles :
 
 - **Sans base** : validation des objets ChartDB (`tests/test_import_diagramme.py`, `tests/test_table_ajout.py`),
   traduction en lignes de tables, route de santé avec une session factice.

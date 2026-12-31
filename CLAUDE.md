@@ -72,9 +72,8 @@ app/
   database.py        DBEngine (engine asynchrone, asyncpg, dépendance de portée « lifespan ») + get_session_async : une session par requête, validée à la fin de la route (annulée sur erreur)
   security.py        get_current_user : identification par le JWT d'accès (en-tête Authorization: Bearer)
   diffusion.py       accès des routes aux séances temps réel
-  routers/           une route par sujet (auth, coherence, discussions, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, scripts, tables, temps_reel, versions)
-  services/          logique métier (acces, auth, coherence, discussions, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, scripts, tables, temps_reel, versions) : AUCUNE requête SQL
-  generateur_sql/    texte des scripts SQL (CU 3.6 et 3.7) : fonctions pures, diagramme en entrée, sans base
+  routers/           une route par sujet (auth, coherence, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, tables, temps_reel, versions)
+  services/          logique métier (acces, auth, coherence, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, tables, temps_reel, versions) : AUCUNE requête SQL
   repositories/      persistance : seule couche qui écrit du SQL (un dépôt par domaine) ; `Depots` les regroupe, injecté par `DepotsRequete`
   schemas/           DTO Pydantic : objets ChartDB (chartdb.py), requêtes et réponses
   modeles/           modèles ORM des 19 tables (un fichier par domaine), décrivent db/01_schema.sql sans le créer
@@ -152,19 +151,13 @@ uv run pytest tests/test_x.py -v           # un fichier
   `POST /api/projets/{id}/relations` (source = colonne qui porte la clé étrangère, cible = colonne référencée),
   `PUT /api/projets/{id}/relations/{id_relation}` (nom et cardinalités seulement, DRAFTDB-84),
   `DELETE /api/projets/{id}/relations/{id_relation}` (retire la ligne, l'état avant reste dans l'opération),
-  `GET /api/projets/{id}/coherence` (CU 2.5, participant ; ne modifie jamais le schéma, inscrit `VERIFICATION` au journal : `services/coherence.py`),
-  `POST /api/projets/{id}/scripts/creation` et `…/migration` (CU 3.7 et 3.6, responsable : `services/scripts.py`, texte produit par `generateur_sql/`),
+  `GET /api/projets/{id}/coherence` (CU 2.5, participant, lecture seule : `services/coherence.py`, fonctions pures),
   `POST /api/projets/{id}/versions` (responsable), `GET /api/projets/{id}/versions` et `GET …/versions/{id_version}` (participant),
-  `POST …/versions/{id_version}/soumission` (CU 3.4, concepteur ; message `version` à la séance, la main ne bloque pas),
-  `POST …/versions/{id_version}/decision` (CU 3.5, relecteur ; motif obligatoire pour un refus, une seule décision par version, même message),
   `POST /api/projets/{id}/participants` (responsable), `GET /api/projets/{id}/participants` (participant),
   `PATCH /api/projets/{id}/participants/{id_utilisateur}` et `PUT /api/projets/{id}/responsable` (CU 1.3, responsable),
   `DELETE /api/projets/{id}/participants/{id_utilisateur}` (CU 1.4, responsable ; jamais le responsable lui-même),
   `POST /api/projets/{id}/main/demandes` (concepteur), `DELETE …/main/demandes/moi`, `POST …/main/demandes/{id_prise}/acceptation`
   et `/refus` (responsable), `DELETE /api/projets/{id}/main` (détenteur ou responsable) (CU 2.6 et 2.7),
-  `POST` et `GET /api/projets/{id}/discussions` (CU 2.8, participant ; aucune opération numérotée, possible pendant une prise de main),
-  `POST /api/projets/{id}/discussions/{id_discussion}/messages` (CU 2.9, participant),
-  `POST …/discussions/{id_discussion}/cloture` (CU 2.10, participant) et `/reouverture` (CU 2.11, participant), `GET …/discussions?id_version=…` (état à la date d'une version, EX-13),
   WebSocket `/api/projets/{id}/temps-reel` (participant), `PATCH /api/projets/{id}/disposition` (concepteur).
 
 ## Base de données

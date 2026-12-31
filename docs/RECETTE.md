@@ -400,36 +400,21 @@ insérée en SQL, pour ne pas dépendre du CU 2.6.
 | `test_extra_retraits_simultanes` | Un 200, un 404, un seul événement | P2 |
 
 Non couvert : la demande de confirmation faite par l'éditeur. **Limite** (RG-07) : les contributions d'une personne
-retirée restent en base, mais le nom d'un auteur retiré n'est donné par aucune route, sauf dans les discussions.
+retirée restent en base, mais le nom d'un auteur retiré n'est donné par aucune route.
 
 ## CU 2.5 · Vérifier la cohérence du schéma
 
 Fichier : `e2e/test_cu_2_5_verifier_coherence.py` · Route : `GET …/coherence` (contrat, § 3.23) · Pas de cahier : tous les
-cas sont `extra`, et les attendus viennent du dossier V1.6 (§ 4.16).
+cas sont `extra`, et les attendus viennent du cahier des charges (§ 3.3.5).
 
 | Test API | Ce qu'il vérifie | Règles |
 |---|---|---|
 | `test_extra_problemes_classes_avec_leur_element` | Erreurs et avertissements avec leur élément ; le schéma n'est pas modifié | RG-12, RG-13, RG-16 |
-| `test_extra_colonne_orpheline` | Colonne sans clé, relation ni index signalée, puis plus rien une fois reliée | § 4.16.4 |
+| `test_extra_colonne_orpheline` | `auteur_id` signalée, puis plus rien une fois reliée | choix à valider |
 | `test_extra_table_supprimee_ignoree` | Une table supprimée n'est plus vérifiée | RG-15 |
-| `test_extra_droits` | 200 pour un relecteur, 403 pour un étranger, 401 sans identification | EX-08 |
+| `test_extra_droits` | 200 pour un relecteur, 403 pour un étranger, 401 sans identification | EX-08, choix à valider |
 
 Chaque règle est détaillée dans `tests/test_coherence.py`. Non couvert ici : l'affichage dans l'onglet « Vérifier ».
-
-## CU 3.7 · Exporter le schéma en SQL
-
-Fichier : `e2e/test_cu_3_7_exporter_sql.py` · Route : `POST …/scripts/creation` (contrat, § 3.24) · Pas de cahier : les
-attendus viennent du cahier des charges (§ 3.4.7).
-
-| Test API | Ce qu'il vérifie | Règles |
-|---|---|---|
-| `test_extra_exporter_l_etat_courant` | Version automatique, script conservé, journal, schéma inchangé (deux SGBD) | RG-22, RG-30 |
-| `test_extra_meme_schema_meme_script` | Génération déterministe | cahier des charges |
-| `test_extra_reserve_au_responsable` | 403 pour un relecteur et un étranger | RG-21 |
-| `test_extra_schema_vide` | 422 `SCHEMA_VIDE`, rien n'est écrit | choix à valider |
-
-`tests/test_generation_creation.py` et `tests/test_export_sql.py` exécutent les scripts dans une base PostgreSQL neuve.
-L'exécution dans MySQL se vérifie à la main : la CI n'a pas de serveur MySQL.
 
 ## CU 2.6 · Demander la main
 
@@ -453,109 +438,6 @@ Fichier : `e2e/test_cu_2_7_rendre_la_main.py` · Route : `DELETE …/main` · Pa
 |---|---|---|
 | `test_extra_rendre_ou_retirer` (2 variantes) | Motif `RENDUE` ou `RETIREE`, en base et en direct | RG-28 |
 | `test_extra_un_autre_concepteur_ne_retire_pas_la_main` | 403 | RG-28 |
-
-## CU 3.4 · Soumettre une version à approbation
-
-Fichier : `e2e/test_cu_3_4_soumettre_version.py` · Route : `POST …/versions/{id_version}/soumission` (contrat, § 3.25) ·
-Pas de cahier : tous les cas sont `extra`, et les attendus viennent du cahier des charges (§ 3.4.4) et de RG-19.
-
-| Test API | Ce qu'il vérifie | Règles |
-|---|---|---|
-| `test_extra_soumission_signalee_en_direct` | Version en attente dans la liste, séance prévenue, événement au journal | RG-19, RG-30 |
-| `test_extra_seul_un_brouillon_se_soumet` | 409 `STATUT_INVALIDE` à la seconde soumission | RG-19 |
-| `test_extra_il_faut_un_relecteur` | 409 `AUCUN_RELECTEUR`, version toujours au brouillon | RG-19 |
-| `test_extra_droits` | 403 pour un relecteur seul et un étranger, 401, 404 | matrice des droits |
-| `test_extra_soumissions_simultanees` | Un 200, un 409, un seul événement | P2 |
-
-Non couvert : l'affichage de la demande chez les relecteurs, dans l'éditeur.
-
-## CU 3.5 · Approuver ou refuser une version
-
-Fichier : `e2e/test_cu_3_5_decider_version.py` · Route : `POST …/versions/{id_version}/decision` (contrat, § 3.26) · Pas de
-cahier : tous les cas sont `extra`, et les attendus viennent du cahier des charges (§ 3.4.5) et de RG-20.
-
-| Test API | Ce qu'il vérifie | Règles |
-|---|---|---|
-| `test_extra_decision_tracee_et_annoncee` (2 variantes) | Relecteur, date et motif gardés, séance prévenue, événement au journal | RG-20, RG-30 |
-| `test_extra_un_refus_exige_un_motif` | 422 sans motif ou avec des espaces, version toujours en attente | RG-20 |
-| `test_extra_une_decision_ne_se_modifie_pas` | 409 pour décider ou soumettre de nouveau, et pour un brouillon | RG-19, RG-20 |
-| `test_extra_droits` | 403 pour le responsable, un concepteur et un étranger, 401, 404 | EX-15 |
-| `test_extra_decisions_simultanees` | Deux relecteurs en même temps : une seule décision (10 essais) | RG-20, P2 |
-
-Non couvert : la comparaison avec la dernière version approuvée (CU 3.3), faite dans l'éditeur.
-
-## CU 3.6 · Générer le script de migration
-
-Fichier : `e2e/test_cu_3_6_script_migration.py` · Route : `POST …/scripts/migration` (contrat, § 3.27) · Pas de cahier :
-les attendus viennent du cahier des charges (§ 3.4.6).
-
-| Test API | Ce qu'il vérifie | Règles |
-|---|---|---|
-| `test_extra_seulement_vers_une_version_approuvee` | 409 vers une version en attente, rien n'est écrit | EX-15, RG-21 |
-| `test_extra_pertes_signalees_puis_confirmees` (2 SGBD) | 409 avec la liste, puis 201 une fois confirmées | EX-04, RG-22, RG-23 |
-| `test_extra_reserve_au_responsable` | 403 pour un relecteur et un étranger | RG-21 |
-
-`tests/test_generation_migration.py` exécute les scripts dans PostgreSQL : créer A puis migrer vers B doit donner la
-même base que créer B, y compris pour des changements tirés au hasard. Dans MySQL, cela se vérifie à la main.
-
-
-## CU 2.8 · Ouvrir une discussion
-
-Fichier : `e2e/test_cu_2_8_ouvrir_discussion.py` · Routes : `GET` et `POST …/discussions` (contrat, § 3.28) · Pas de cahier :
-tous les cas sont `extra`, et les attendus viennent du cahier des charges et des règles RG-25, RG-26 et RG-29.
-
-| Test API | Ce qu'il vérifie | Règles |
-|---|---|---|
-| `test_extra_ouverture_vue_en_direct` | Fil sur une colonne, reçu par toute la séance, sans opération numérotée | EX-10 |
-| `test_extra_pendant_une_prise_de_main` | Un autre que le détenteur peut ouvrir un fil | RG-29 |
-| `test_extra_plusieurs_fils_sur_un_element` | Trois fils sur la même table, dans l'ordre | CU 2.8 |
-| `test_extra_fil_conserve_apres_renommage_et_suppression` | Nom à jour, puis `supprime` à vrai | RG-25, EX-12 |
-| `test_extra_fil_conserve_apres_un_import` | Le remplacement du schéma ne perd aucun fil | EX-12, P4 |
-| `test_extra_message_vide` (3 variantes) | 422, rien d'écrit | RG-26 |
-| `test_extra_droits` | Tous les rôles acceptés ; 403 pour un étranger, 401 sans compte | EX-08 |
-
-## CU 2.9 · Répondre dans une discussion
-
-Fichier : `e2e/test_cu_2_9_repondre_discussion.py` · Route : `POST …/discussions/{id_discussion}/messages` (contrat, § 3.29) ·
-Pas de cahier non plus.
-
-| Test API | Ce qu'il vérifie | Règles |
-|---|---|---|
-| `test_extra_reponse_vue_en_direct` | Réponse à la suite du fil, reçue par toute la séance | EX-11 |
-| `test_extra_reponses_simultanees` | Huit réponses en même temps : toutes gardées, dates croissantes | P2 |
-| `test_extra_element_supprime` | On répond encore après la suppression de la table | RG-25 |
-| `test_extra_message_vide` (3 variantes) | 422, rien d'écrit | RG-26 |
-| `test_extra_droits` | Tous les rôles acceptés ; 403 et 401 sinon | EX-08 |
-| `test_extra_discussion_d_un_autre_projet` | 404 | EX-08 |
-
-## CU 2.10 · Clôturer une discussion
-
-Fichier : `e2e/test_cu_2_10_cloturer_discussion.py` · Routes : `POST …/discussions/{id_discussion}/cloture` et
-`GET …/discussions?id_version=…` (contrat, § 3.30) · Pas de cahier non plus.
-
-| Test API | Ce qu'il vérifie | Règles |
-|---|---|---|
-| `test_extra_cloture_vue_en_direct` (2 variantes) | Statut, auteur, date et décision facultative, reçus par toute la séance | EX-11, RG-26 |
-| `test_extra_plus_de_reponse_apres_la_cloture` | 409 pour une réponse et pour une seconde clôture ; rien d'effacé | RG-27 |
-| `test_extra_repondre_et_cloturer_en_meme_temps` | Jamais de réponse après la clôture (10 essais) | RG-27, P2 |
-| `test_extra_clotures_simultanees` | Une seule clôture sur quatre envois | P2 |
-| `test_extra_discussions_d_une_version` | Fils, messages et statut à la date de chaque version | EX-13 |
-| `test_extra_version_introuvable` | 404 | EX-13 |
-| `test_extra_droits` | Tous les rôles acceptés ; 403 et 401 sinon | EX-08 |
-
-## CU 2.11 · Rouvrir une discussion
-
-Fichier : `e2e/test_cu_2_11_rouvrir_discussion.py` · Route : `POST …/discussions/{id_discussion}/reouverture` (contrat,
-§ 3.31) · Pas de cahier non plus.
-
-| Test API | Ce qu'il vérifie | Règles |
-|---|---|---|
-| `test_extra_reouverture_vue_en_direct` (2 variantes) | Statut, auteur et raison facultative reçus par toute la séance ; la décision reste | RG-26 |
-| `test_extra_repondre_apres_la_reouverture` | On répond de nouveau | RG-27 |
-| `test_extra_seule_une_discussion_reglee` | 409 sur une discussion ouverte | CU 2.11 |
-| `test_extra_reouvertures_simultanees` | Une seule réouverture sur quatre envois | P2 |
-| `test_extra_version_d_avant_la_reouverture` | Le fil reste réglé dans la version prise entre-temps | EX-13 |
-| `test_extra_droits` | Tous les rôles acceptés ; 403 et 401 sinon | EX-08 |
 
 ## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
 
