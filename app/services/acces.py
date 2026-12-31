@@ -45,3 +45,12 @@ async def exiger_concepteur(depots: Depots, projet: ProjetOuvertComplet, id_util
     """
     if not await depots.projets.est_concepteur(id_utilisateur, projet.id_projet):
         raise HTTPException(status_code=403, detail="Seul un concepteur du projet peut modifier le schéma.")
+
+
+async def exiger_relecteur(depots: Depots, projet: ProjetOuvertComplet, id_utilisateur: UUID) -> None:
+    """403 si l'utilisateur n'a pas le rôle de relecteur du projet (RG-20, EX-15), responsable compris."""
+    if not await depots.projets.est_relecteur(id_utilisateur, projet.id_projet):
+        raise HTTPException(
+            status_code=403,
+            detail="Seul un relecteur du projet peut approuver ou refuser une version.",
+        )
