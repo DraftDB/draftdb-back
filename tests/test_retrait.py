@@ -304,7 +304,6 @@ async def test_retrait_acces_refuse_partout(client_db, monde, db_session):
         ("get", "/discussions"): None,
         ("post", "/discussions"): {},
         ("post", "/discussions/{id_discussion}/messages"): {},
-        ("post", "/discussions/{id_discussion}/cloture"): {},
     }
     # Garde-fou : une nouvelle route de projet doit être ajoutée à la liste.
     declarees = {

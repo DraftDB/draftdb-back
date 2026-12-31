@@ -528,21 +528,6 @@ Pas de cahier non plus.
 | `test_extra_droits` | Tous les rôles acceptés ; 403 et 401 sinon | EX-08 |
 | `test_extra_discussion_d_un_autre_projet` | 404 | EX-08 |
 
-## CU 2.10 · Clôturer une discussion
-
-Fichier : `e2e/test_cu_2_10_cloturer_discussion.py` · Routes : `POST …/discussions/{id_discussion}/cloture` et
-`GET …/discussions?id_version=…` (contrat, § 3.30) · Pas de cahier non plus.
-
-| Test API | Ce qu'il vérifie | Règles |
-|---|---|---|
-| `test_extra_cloture_vue_en_direct` (2 variantes) | Statut, auteur, date et décision facultative, reçus par toute la séance | EX-11, RG-26 |
-| `test_extra_plus_de_reponse_apres_la_cloture` | 409 pour une réponse et pour une seconde clôture ; rien d'effacé | RG-27 |
-| `test_extra_repondre_et_cloturer_en_meme_temps` | Jamais de réponse après la clôture (10 essais) | RG-27, P2 |
-| `test_extra_clotures_simultanees` | Une seule clôture sur quatre envois | P2 |
-| `test_extra_discussions_d_une_version` | Fils, messages et statut à la date de chaque version | EX-13 |
-| `test_extra_version_introuvable` | 404 | EX-13 |
-| `test_extra_droits` | Tous les rôles acceptés ; 403 et 401 sinon | EX-08 |
-
 ## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
 
 Fichier : `e2e/test_cu_0_0_sante_base_arretee.py` · Routes : `GET /api/health` et `GET /api/projets/{id_projet}` ·

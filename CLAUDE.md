@@ -164,7 +164,6 @@ uv run pytest tests/test_x.py -v           # un fichier
   et `/refus` (responsable), `DELETE /api/projets/{id}/main` (détenteur ou responsable) (CU 2.6 et 2.7),
   `POST` et `GET /api/projets/{id}/discussions` (CU 2.8, participant ; aucune opération numérotée, possible pendant une prise de main),
   `POST /api/projets/{id}/discussions/{id_discussion}/messages` (CU 2.9, participant),
-  `POST …/discussions/{id_discussion}/cloture` (CU 2.10, participant), `GET …/discussions?id_version=…` (état à la date d'une version, EX-13),
   WebSocket `/api/projets/{id}/temps-reel` (participant), `PATCH /api/projets/{id}/disposition` (concepteur).
 
 ## Base de données

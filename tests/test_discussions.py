@@ -1,16 +1,14 @@
 """Tests des discussions (CU 2.8 à 2.11, RG-25 à RG-27, EX-10 à EX-13) contre la vraie base PostgreSQL."""
 
-from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import text
 
-from app.schemas.discussions import Cloture, DiscussionOuverture, Reponse
+from app.schemas.discussions import DiscussionOuverture, Reponse
 from app.services.temps_reel import GestionnaireSeances
 from tests.conftest import EN_TETES_REFUSES, corps_import, diagramme_autre, en_tete, i
-from tests.test_consultation_version import _version_auto
 from tests.test_retrait import _autre_projet
 from tests.test_roles import _lire
 
@@ -90,15 +88,6 @@ def test_contenu_epure_et_borne():
             DiscussionOuverture(id_element="t", contenu=contenu)
         with pytest.raises(ValidationError):
             Reponse(contenu=contenu)
-
-
-def test_decision_facultative():
-    for vide in ({}, {"decision": None}, {"decision": ""}, {"decision": " \n "}):
-        assert Cloture(**vide).decision is None
-    assert Cloture(decision=" On garde. ").decision == "On garde."
-    for decision in ("x" * 2001, 3):
-        with pytest.raises(ValidationError):
-            Cloture(decision=decision)
 
 
 # --- Ouvrir et lister (CU 2.8) ---------------------------------------------------------------------
@@ -311,96 +300,9 @@ async def test_repondre_contenu_invalide(client_db, atelier, db_session, contenu
     assert await _nb_messages(db_session, atelier) == [(1,)]
 
 
-# --- Clôturer (CU 2.10) ----------------------------------------------------------------------------
-
-
-@integration
-@pytest.mark.parametrize(("corps", "decision"), [({"decision": " On garde. "}, "On garde."), ({}, None)])
-async def test_cloturer(client_db, atelier, annonces, corps, decision):
-    ouverte = await _ouvrir(client_db, atelier)
-    annonces.clear()
-    r = await _agir(client_db, atelier, ouverte, "cloture", corps)
-    assert r.status_code == 200, r.text
-    fil = r.json()
-    premier, cloture = fil["messages"]
-    assert {**fil, "statut": "OUVERTE", "messages": [premier]} == ouverte
-    assert fil["statut"] == "REGLEE"
-    assert (cloture["nature"], cloture["contenu"]) == ("CLOTURE", decision)
-    assert (cloture["id_auteur"], cloture["auteur"]) == (str(atelier["responsable"]), _login(atelier, "responsable"))
-    assert annonces == [{"type": "discussion", "discussion": fil}]
-    assert await _lister(client_db, atelier) == [fil]  # réglée, elle reste lisible
-
-
-@integration
-async def test_apres_la_cloture(client_db, atelier, db_session, annonces):
-    ouverte = await _ouvrir(client_db, atelier)
-    await _agir(client_db, atelier, ouverte, "cloture", {})
-    annonces.clear()
-    for action, corps in (("cloture", {"decision": "Encore"}), ("messages", {"contenu": "Trop tard"})):
-        assert _refus(await _agir(client_db, atelier, ouverte, action, corps)) == (409, "DISCUSSION_REGLEE")
-    assert await _nb_messages(db_session, atelier) == [(2,)]
-    assert annonces == []
-
-
-@integration
-@pytest.mark.parametrize("decision", ["x" * 2001, "a\0b", 3])
-async def test_cloturer_decision_invalide(client_db, atelier, decision):
-    ouverte = await _ouvrir(client_db, atelier)
-    assert (await _agir(client_db, atelier, ouverte, "cloture", {"decision": decision})).status_code == 422
-    assert await _lister(client_db, atelier) == [ouverte]
-
-
-@integration
-async def test_cloturer_sur_un_element_supprime(client_db, atelier):
-    ouverte = await _ouvrir(client_db, atelier)
-    await _importer(client_db, atelier, diagramme_autre(), confirme_remplacement=True)
-    assert (await _agir(client_db, atelier, ouverte, "cloture", {})).status_code == 200
-
-
-# --- Discussions d'une version antérieure (EX-13) --------------------------------------------------
-
-
-def _date(message, **ecart):
-    return datetime.fromisoformat(message["date_envoi"]) + timedelta(**ecart)
-
-
-async def _a_la_date(client, db, monde, date):
-    return await _lister(client, monde, f"?id_version={await _version_auto(db, monde, date=date)}")
-
-
-@integration
-async def test_discussions_d_une_version(client_db, atelier, db_session):
-    """Chaque version montre le fil tel qu'il était : messages antérieurs à sa date, et statut d'alors."""
-    ouverte = await _ouvrir(client_db, atelier)
-    await _agir(client_db, atelier, ouverte, "messages", {"contenu": "Réponse"})
-    actuel = (await _agir(client_db, atelier, ouverte, "cloture", {"decision": "Fini"})).json()
-    un_rien = {"microseconds": -1}
-    ouverture, reponse, cloture = actuel["messages"]
-
-    assert await _a_la_date(client_db, db_session, atelier, _date(ouverture, **un_rien)) == []
-    for date, nb, statut in (
-        (_date(ouverture), 1, "OUVERTE"),
-        (_date(reponse, **un_rien), 1, "OUVERTE"),
-        (_date(cloture, **un_rien), 2, "OUVERTE"),
-        (_date(cloture), 3, "REGLEE"),
-    ):
-        attendu = {**actuel, "statut": statut, "messages": actuel["messages"][:nb]}
-        assert await _a_la_date(client_db, db_session, atelier, date) == [attendu]
-
-
-@integration
-async def test_discussions_d_une_version_introuvable(client_db, atelier, db_session):
-    ailleurs = await _version_auto(db_session, atelier, projet=await _autre_projet(db_session, atelier))
-    for id_version in (uuid4(), ailleurs):
-        r = await _appeler(client_db, atelier, "GET", f"?id_version={id_version}")
-        assert _refus(r) == (404, "VERSION_INTROUVABLE")
-    assert (await _appeler(client_db, atelier, "GET", "?id_version=pas-un-uuid")).status_code == 422
-    assert (await _appeler(client_db, atelier, "GET", "?id_version=pas-un-uuid", "etranger")).status_code == 403
-
-
 # --- Agir sur un fil introuvable -------------------------------------------------------------------
 
-ACTIONS = ["messages", "cloture"]
+ACTIONS = ["messages"]
 
 
 @integration
