@@ -191,6 +191,15 @@ class ProjetRepository(Repository):
             ),
         )
 
+    async def a_un_relecteur(self, id_projet: UUID) -> bool:
+        """Le projet compte-t-il au moins un relecteur (RG-19) ?"""
+        relecteur = await self._db.scalar(
+            select(Participation.id_utilisateur)
+            .where(Participation.id_projet == id_projet, Participation.est_relecteur)
+            .limit(1),
+        )
+        return relecteur is not None
+
     async def remplacer_apres_import(
         self,
         id_projet: UUID,

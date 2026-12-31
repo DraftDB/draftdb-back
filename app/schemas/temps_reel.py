@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, TypeAdapter
 from app.schemas.chartdb import Coordonnee, IdChartDB
 from app.schemas.participants import Participant
 from app.schemas.prise_de_main import EtatMain
+from app.schemas.versions import VersionResume
 
 
 class Authentification(BaseModel):
@@ -101,6 +102,13 @@ class MainRefusee(BaseModel):
 
     type: Literal["main_refusee"] = "main_refusee"
     id_utilisateur: UUID
+
+
+class VersionModifiee(BaseModel):
+    """Le statut d'une version a changé (CU 3.4) : son état complet, sans l'instantané."""
+
+    type: Literal["version"] = "version"
+    version: VersionResume
 
 
 class OperationAppliquee(BaseModel):
