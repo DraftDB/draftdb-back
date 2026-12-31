@@ -62,15 +62,14 @@ def test_extra_problemes_classes_avec_leur_element(api, base, projet, i):
     assert _alertes(r, "avertissements") - deja_la == {
         ("TABLE_SANS_CLE_PRIMAIRE", i("t_x")),
         ("NOM_RESERVE", i("c_x")),
-        ("COLONNE_ORPHELINE", i("c_x")),
     }
     assert r.json()["numero_sequence"] == s == base.sequence(projet.id) == avant["numero_sequence"] + 2
 
 
 def test_extra_colonne_orpheline(api, projet, i):
-    """Une colonne isolée (ni clé, ni relation, ni index) est signalée tant qu'aucune relation ne la relie
+    """Une colonne nommée comme une référence est signalée tant qu'aucune relation ne la relie
 
-    Référence : CU 2.5, « colonnes orphelines », dossier V1.6 § 4.16.4.
+    Référence : CU 2.5, « colonnes orphelines ». Le cahier des charges ne les définit pas : règle à valider.
     """
     ajouter_table(api, projet.id, projet.responsable, table(i("t_a"), "auteurs", [cle(i("c_a"))]))
     ajouter_table(

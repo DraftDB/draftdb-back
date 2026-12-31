@@ -115,7 +115,7 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `POST /api/projets/{id_projet}/relations` | CU 2.4 Relier deux tables par une clé étrangère | concepteur | 201 `{relation, numero_sequence, avertissements}` |
 | `PUT /api/projets/{id_projet}/relations/{id_relation}` | Suite du CU 2.4 : modifier le nom ou les cardinalités d'une relation | concepteur | 200 `{relation, numero_sequence, avertissements}` |
 | `DELETE /api/projets/{id_projet}/relations/{id_relation}` | Suite du CU 2.4 : supprimer une relation (un seul appel) | concepteur | 200 `{id_relation, numero_sequence}` |
-| `GET /api/projets/{id_projet}/coherence` | CU 2.5 Vérifier la cohérence du schéma (inscrit au journal) | participant | 200 `{numero_sequence, erreurs, avertissements}` |
+| `GET /api/projets/{id_projet}/coherence` | CU 2.5 Vérifier la cohérence du schéma (lecture seule) | participant | 200 `{numero_sequence, erreurs, avertissements}` |
 | `POST /api/projets/{id_projet}/versions` | CU 3.1 Créer une version nommée | responsable | 201 la version, sans son instantané |
 | `GET /api/projets/{id_projet}/versions` | CU 3.2 Lister les versions | participant | 200 la liste, sans instantané |
 | `GET /api/projets/{id_projet}/versions/{id_version}` | CU 3.2 Consulter une version antérieure | participant | 200 la version et son diagramme figé |

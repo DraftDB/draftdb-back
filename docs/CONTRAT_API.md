@@ -759,7 +759,7 @@ Exemple de 422 : `{ "detail": "La colonne cible 'nom' n'est ni clé primaire ni 
 ### 3.8 `DELETE /api/projets/{id_projet}/relations/{id_relation}` (suite du CU 2.4)
 
 Retire une relation (clé étrangère) du schéma du projet. **Un seul appel, sans confirmation** : rien ne dépend d'une
-relation. Dossier V1.6 : § 4.15 et § 5.1.14.
+relation. Le dossier ne décrit pas ce cas : les choix ci-dessous sont **à valider** (voir le [§ 5](#5-écarts-et-choix-par-rapport-au-dossier)).
 
 **Droits** : **concepteur** du projet.
 
@@ -1498,7 +1498,8 @@ sans ouvrir le canal, compte comme absent.
 
 ### 3.22 `PUT /api/projets/{id_projet}/relations/{id_relation}` (suite du CU 2.4)
 
-Change le **nom** ou les **cardinalités** d'une relation (DRAFTDB-84). Dossier V1.6 : § 4.14 et § 5.1.13.
+Change le **nom** ou les **cardinalités** d'une relation (DRAFTDB-84). Le dossier ne décrit pas ce cas : les choix
+ci-dessous sont **à valider** (voir le [§ 5](#5-écarts-et-choix-par-rapport-au-dossier)).
 
 **Droits** : **concepteur** du projet.
 
@@ -1544,17 +1545,17 @@ changement, au même format que l'ajout ([§ 3.7](#37-post-apiprojetsid_projetre
 - **Relation importée.** L'import de l'éditeur enregistre une relation depuis la colonne référencée (`one → many`), sans
   contrôle de la cible. Pour la comparer, le serveur la lit dans son propre sens (clé étrangère en source) : la renommer
   n'est donc pas un changement de tables. Elle est ensuite enregistrée dans ce sens. Un corps `one → many` est lu de la même façon.
-- **Mêmes valeurs qu'avant** : 200, `avertissements` vide, `numero_sequence` inchangé. Rien n'est écrit ni diffusé.
 - Une relation importée dont la cible n'est pas unique peut toujours être renommée, ou passer en `many → many`.
 
 ---
 
 ### 3.23 `GET /api/projets/{id_projet}/coherence` (CU 2.5)
 
-Parcourt **tout** le schéma actuel et liste ses problèmes (dossier V1.6, § 4.16). Le schéma n'est **jamais modifié** :
-aucune opération n'est numérotée, rien n'est diffusé, et une prise de main n'empêche pas de vérifier.
+Parcourt **tout** le schéma actuel et liste ses problèmes. **Lecture seule** : rien n'est écrit, aucune opération n'est
+numérotée, rien n'est diffusé. Une prise de main n'empêche pas de vérifier.
 
-**Droits** : tout **participant** du projet, relecteur compris.
+**Droits** : tout **participant** du projet, relecteur compris (**à valider**, voir le
+[§ 5](#5-écarts-et-choix-par-rapport-au-dossier)).
 
 **Entrée** : `id_projet` (chemin), `Authorization` (en-tête). Ni corps ni paramètre.
 
@@ -1586,14 +1587,11 @@ aucune opération n'est numérotée, rien n'est diffusé, et une prise de main n
 
 | `code` | Cas | `id_element` |
 |---|---|---|
-| `TABLE_SANS_CLE_PRIMAIRE` | table ou vue sans clé primaire (RG-12) | la table |
+| `TABLE_SANS_CLE_PRIMAIRE` | table sans clé primaire (RG-12) ; une vue n'est pas signalée | la table |
 | `NOM_RESERVE`, `NOM_A_PROTEGER` | mot réservé de MySQL ou de PostgreSQL, nom à mettre entre guillemets (§ 2) | la table ou la colonne |
 | `TYPE_DIFFERENT` | types différents mais compatibles (RG-13) | la relation |
 | `RELATION_EN_DOUBLE` | deux relations entre les mêmes colonnes | la seconde relation |
-| `TYPE_INCONNU` | type absent de la liste admise pour le dialecte du projet (RG-11) ; possible après un import | la colonne |
-| `COLONNE_ORPHELINE` | colonne isolée : ni clé primaire, ni unique, ni reliée par une relation, ni couverte par un index | la colonne |
-
-**Écrit en base** : une ligne `VERIFICATION` dans `evenement_journal` (`numero_sequence`, `nb_erreurs`, `nb_avertissements`).
+| `COLONNE_ORPHELINE` | colonne nommée comme une référence à une autre table (`client_id`, `id_client`), sans relation qui la relie | la colonne |
 
 **Refus** : 401 (non identifié), 404 (projet introuvable), 403 (non-participant).
 
@@ -1672,11 +1670,11 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Identifiant de relation (P3) | La fiche dit « déjà utilisé dans le projet » ; la clé primaire de `relation` est globale, le refus l'est donc aussi. Pas de restauration |
 | Nom d'une relation (RG-10) | Unique par projet sans tenir compte de la casse ; une relation masquée par la suppression de sa table réserve son nom |
 | Cible d'une relation | `unique` de la colonne ou clé primaire simple ; une clé primaire composite et un index unique mono-colonne ne comptent pas |
-| Modification d'une relation | Le dossier V1.6 (§ 4.14) fait foi. Ajout : une relation importée en `one → many` est lue, puis enregistrée, dans le sens du serveur |
-| Suppression d'une relation | Décrite par le dossier V1.6 (§ 4.15) : un seul appel sans confirmation ; la ligne `relation` est **retirée** (la table `relation` n'a pas de date de suppression et P4 ne vise que les tables et les colonnes), l'état avant reste dans l'opération ; nom et identifiant redeviennent libres (annuler = renvoyer la relation par `POST`) ; 404 pour une relation masquée par la suppression de sa table |
-| Colonnes orphelines (CU 2.5) | Définition du dossier V1.6 (§ 4.16.4). Une colonne unique n'est pas isolée : MySQL et PostgreSQL l'indexent. Toute colonne ordinaire (un libellé, un prix) est donc signalée : règle à revoir si le bruit gêne |
-| Droit de vérifier (CU 2.5) | Tout participant (dossier V1.6, § 4.16) |
-| Alertes de la vérification (CU 2.5) | Codes du dossier V1.6 (§ 4.16.4), plus `TYPE_DIFFERENT`, `RELATION_EN_DOUBLE` et `NOM_EN_DOUBLE` pour les relations, déjà signalés à l'ajout d'une relation |
+| Modification d'une relation | Le dossier ne la décrit pas. Choix à valider (§ 3.22) : `PUT` de la relation entière ; seuls le nom et les cardinalités changent ; RG-13 n'est contrôlée que si les cardinalités changent et donnent une clé étrangère ; une relation importée en `one → many` est remise dans le sens du serveur (la règle « le serveur n'inverse rien » du § 4.7.4 reste entière à la création) |
+| Suppression d'une relation | Le dossier ne la décrit pas (seul le § 3 cite l'action `suppression` d'une opération et l'appel `deleteRelationship` de ChartDB). Choix à valider : un seul appel sans confirmation ; la ligne `relation` est **retirée** (la table `relation` n'a pas de date de suppression et P4 ne vise que les tables et les colonnes), l'état avant reste dans l'opération ; nom et identifiant redeviennent libres (annuler = renvoyer la relation par `POST`) ; 404 pour une relation masquée par la suppression de sa table |
+| Colonnes orphelines (CU 2.5) | Citées par le cahier des charges (§ 3.3.5) sans être définies. Choix à valider : colonne nommée comme la clé d'une autre table, sans relation qui la relie ; c'est donc un **avertissement**, car le nom seul ne prouve rien |
+| Droit de vérifier (CU 2.5) | Tout participant, comme le front l'a prévu (DRAFTDB-18). La matrice des droits du dossier V1.3 le réserve au concepteur : à trancher |
+| Classement des alertes (CU 2.5) | Erreur si le script SQL échouerait, avertissement sinon ; `CIBLE_NON_UNIQUE` est ajouté, l'import ne contrôlant pas la cible. Choix à valider |
 | Relations et index à la suppression d'une table | Non traités, ils disparaissent du schéma avec leur table (dossier, § 4.5.11) |
 | Forme du PATCH (CU 2.2) | Un changement par requête, nature dans `nature`, propriétés d'une colonne dans `champs`, clé primaire dans `ids_colonnes` : **format du front** (`table-changes.ts`), aligné sur lui ; l'alternative (envoyer la table entière et calculer la différence) n'est pas retenue |
 | 404 pour la colonne (CU 2.2) | Comme le 404 de la table en CU 2.3 : une autre personne a pu la supprimer entre-temps. À confirmer |

@@ -6,7 +6,7 @@ from app.repositories import DepotsRequete
 from app.schemas.coherence import Coherence
 from app.security import CurrentUser
 from app.services.acces import charger_projet, exiger_participant
-from app.services.coherence import verifier_coherence
+from app.services.coherence import verifier_schema
 
 router = APIRouter(tags=["Cohérence"])
 
@@ -20,12 +20,16 @@ router = APIRouter(tags=["Cohérence"])
         404: {"description": "Projet introuvable"},
     },
 )
-async def verifier(id_projet: UUID, depots: DepotsRequete, id_utilisateur: CurrentUser) -> Coherence:
+async def verifier_coherence(id_projet: UUID, depots: DepotsRequete, id_utilisateur: CurrentUser) -> Coherence:
     """Parcourt tout le schéma et classe les problèmes en erreurs et avertissements. Réservé aux participants (EX-08).
 
-    Le schéma n'est jamais modifié ni verrouillé : une prise de main n'empêche pas de vérifier. Seule une ligne est
-    inscrite au journal d'activité.
+    Lecture seule : rien n'est écrit, le projet n'est pas verrouillé, et une prise de main n'empêche pas de vérifier.
     """
     projet = await charger_projet(depots, id_projet)
     await exiger_participant(depots, projet, id_utilisateur)
-    return await verifier_coherence(depots, projet, id_utilisateur)
+    rapport = verifier_schema(projet.diagramme)
+    return Coherence(
+        numero_sequence=projet.numero_sequence,
+        erreurs=rapport.erreurs,
+        avertissements=rapport.avertissements,
+    )

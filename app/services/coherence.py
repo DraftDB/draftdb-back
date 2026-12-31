@@ -1,24 +1,22 @@
-"""Vérification complète de la cohérence du schéma (CU 2.5, DRAFTDB-18 ; dossier V1.6, § 4.16).
+"""Vérification complète de la cohérence du schéma (CU 2.5, DRAFTDB-18).
 
-Règles et gravité : § 4.16.4. S'y ajoutent les noms de relations en double (RG-10), les types différents mais
-compatibles et les relations en double, déjà signalés à l'ajout d'une relation (CU 2.4).
+Cahier des charges, § 3.3.5 : noms en double, tables sans clé primaire, clés étrangères de types incompatibles, mots
+réservés de MySQL et PostgreSQL, colonnes orphelines ; les problèmes sont classés en erreurs et avertissements. Le
+dossier (§ 5) y ajoute la cible d'une clé étrangère (RG-13), que l'import ne contrôle pas.
+
+Fonctions pures, sur le diagramme déjà reconstitué (services/lecture.py) : rien n'est lu en base, rien n'est écrit.
 """
 
 from collections.abc import Iterable
-from uuid import UUID
 
-from app.repositories import Depots
 from app.schemas.avertissements import (
     Avertissement,
     avertissement_nom,
     avertissement_sans_cle_primaire,
-    avertissement_type_inconnu,
     avertissement_types,
 )
-from app.schemas.coherence import Coherence, RapportCoherence
-from app.schemas.projets import ProjetOuvertComplet
+from app.schemas.coherence import RapportCoherence
 from app.schemas.regles import cle_nom
-from app.schemas.types_colonnes import noms_types_personnalises, normaliser_type, types_admis
 from app.services.relations import a_une_cle_etrangere, sens_du_serveur
 
 
@@ -49,28 +47,14 @@ def _noms_en_double(elements: Iterable[dict], nature: str) -> list[Avertissement
     return alertes
 
 
-def _verifier_table(
-    table: dict,
-    dialecte: str,
-    admis: frozenset[str],
-) -> tuple[list[Avertissement], list[Avertissement]]:
+def _verifier_table(table: dict) -> tuple[list[Avertissement], list[Avertissement]]:
     """Erreurs et avertissements d'une table seule."""
     erreurs = _noms_en_double(table["fields"], f"colonne de la table {table['name']!r}")
-    # Une vue est signalée comme une table (§ 4.16.10).
-    alertes = [] if _cles(table) else [avertissement_sans_cle_primaire(table["id"], table["name"])]
+    # Une vue ne peut pas avoir de clé primaire : la signaler serait une alerte impossible à corriger.
+    alertes = [] if _cles(table) or table["isView"] else [avertissement_sans_cle_primaire(table["id"], table["name"])]
     noms = [avertissement_nom(table["name"], "table", table["id"])]
     noms += [avertissement_nom(champ["name"], "colonne", champ["id"]) for champ in table["fields"]]
-    types = [
-        avertissement_type_inconnu(
-            champ["id"],
-            champ["type"]["id"],
-            nom=f"{table['name']}.{champ['name']}",
-            dialecte=dialecte,
-        )
-        for champ in table["fields"]
-        if normaliser_type(champ["type"]["id"]) not in admis
-    ]
-    return erreurs, alertes + [alerte for alerte in noms if alerte] + types
+    return erreurs, alertes + [alerte for alerte in noms if alerte]
 
 
 def _verifier_cle_etrangere(
@@ -124,24 +108,48 @@ def _relations_en_double(relations: list[dict]) -> list[Avertissement]:
     return alertes
 
 
-def _colonnes_orphelines(tables: list[dict], relations: list[dict]) -> list[Avertissement]:
-    """Colonnes isolées (§ 4.16.4) : ni clé primaire, ni reliée par une relation, ni couverte par un index.
+def _noms_de_reference(table: dict) -> set[str]:
+    """Noms qu'une autre table donne d'habitude à la colonne qui référence celle-ci.
 
-    Une colonne unique est couverte : MySQL et PostgreSQL créent un index pour garantir l'unicité.
+    `clients.id` : client_id, clients_id, id_client, id_clients. Une clé qui nomme déjà sa table (`clients.id_client`)
+    garde souvent le même nom. Vide sans clé primaire simple : il n'y a alors pas une colonne à référencer.
+    """
+    cles = _cles(table)
+    if len(cles) != 1:
+        return set()
+    cle, nom = cle_nom(cles[0]["name"]), cle_nom(table["name"])
+    tables = {nom, nom.removesuffix("s")} - {""}
+    noms = {f"{t}_{c}" for t in tables for c in ("id", cle)} | {f"{c}_{t}" for t in tables for c in ("id", cle)}
+    return noms | ({cle} if any(t in cle for t in tables) else set())
+
+
+def _colonnes_orphelines(tables: list[dict], relations: list[dict]) -> list[Avertissement]:
+    """Colonnes nommées comme une référence à une autre table, mais qu'aucune relation ne relie.
+
+    Choix à valider : le cahier des charges cite les « colonnes orphelines » sans les définir. La clé primaire simple
+    d'une table n'est jamais signalée : elle identifie sa propre table.
     """
     reliees = {relation[bout] for relation in relations for bout in ("sourceFieldId", "targetFieldId")}
+    references: dict[str, list[dict]] = {}
+    for table in tables:
+        for nom in _noms_de_reference(table):
+            references.setdefault(nom, []).append(table)
+
     alertes = []
     for table in tables:
-        indexees = {id_colonne for index in table.get("indexes", []) for id_colonne in index["fieldIds"]}
-        alertes += [
-            _alerte(
-                "COLONNE_ORPHELINE",
-                champ["id"],
-                f"La colonne {table['name']}.{champ['name']} est isolée : ni clé, ni relation, ni index.",
-            )
-            for champ in table["fields"]
-            if not (champ["primaryKey"] or champ["unique"]) and champ["id"] not in reliees | indexees
-        ]
+        cles = _cles(table)
+        propre_cle = cles[0]["id"] if len(cles) == 1 else None
+        for champ in table["fields"]:
+            visees = [t["name"] for t in references.get(cle_nom(champ["name"]), []) if t["id"] != table["id"]]
+            if visees and champ["id"] not in reliees and champ["id"] != propre_cle:
+                alertes.append(
+                    _alerte(
+                        "COLONNE_ORPHELINE",
+                        champ["id"],
+                        f"La colonne {table['name']}.{champ['name']} semble référencer la table {visees[0]!r}, "
+                        "mais aucune relation ne la relie.",
+                    ),
+                )
     return alertes
 
 
@@ -150,12 +158,10 @@ def verifier_schema(diagramme: dict) -> RapportCoherence:
     tables = diagramme["tables"]
     relations = [sens_du_serveur(relation) for relation in diagramme["relationships"]]
     par_id = {table["id"]: table for table in tables}
-    dialecte = diagramme.get("databaseType", "generic")
-    admis = types_admis(dialecte, noms_types_personnalises(diagramme.get("customTypes")))
 
     erreurs = _noms_en_double(tables, "table") + _noms_en_double(relations, "relation")
     avertissements = []
-    resultats = [_verifier_table(table, dialecte, admis) for table in tables]
+    resultats = [_verifier_table(table) for table in tables]
     # « plusieurs à plusieurs » n'a pas de clé étrangère : ni la cible ni les types ne comptent.
     resultats += [_verifier_cle_etrangere(relation, par_id) for relation in relations if a_une_cle_etrangere(relation)]
     for erreurs_element, alertes_element in resultats:
@@ -163,23 +169,3 @@ def verifier_schema(diagramme: dict) -> RapportCoherence:
         avertissements += alertes_element
     avertissements += _relations_en_double(relations) + _colonnes_orphelines(tables, relations)
     return RapportCoherence(erreurs=erreurs, avertissements=avertissements)
-
-
-async def verifier_coherence(depots: Depots, projet: ProjetOuvertComplet, id_utilisateur: UUID) -> Coherence:
-    """Vérifie le schéma courant et inscrit la vérification au journal d'activité (§ 4.16.9), seule écriture."""
-    rapport = verifier_schema(projet.diagramme)
-    await depots.historique.inscrire_evenement(
-        "VERIFICATION",
-        {
-            "numero_sequence": projet.numero_sequence,
-            "nb_erreurs": len(rapport.erreurs),
-            "nb_avertissements": len(rapport.avertissements),
-        },
-        id_utilisateur,
-        projet.id_projet,
-    )
-    return Coherence(
-        numero_sequence=projet.numero_sequence,
-        erreurs=rapport.erreurs,
-        avertissements=rapport.avertissements,
-    )
