@@ -10,6 +10,7 @@ from app.repositories import FabriqueDepotsRequete
 from app.routers import (
     auth,
     coherence,
+    discussions,
     disposition,
     health,
     imports,
@@ -61,6 +62,7 @@ def create_app() -> FastAPI:
     api = APIRouter(prefix=API_PREFIX)
     api.include_router(auth.router)
     api.include_router(coherence.router)
+    api.include_router(discussions.router)
     api.include_router(disposition.router)
     api.include_router(health.router)
     api.include_router(imports.router)

@@ -1,0 +1,245 @@
+"""Tests des discussions (CU 2.8 à 2.11, RG-25 à RG-27, EX-10 à EX-13) contre la vraie base PostgreSQL."""
+
+from uuid import uuid4
+
+import pytest
+from pydantic import ValidationError
+
+from app.schemas.discussions import DiscussionOuverture
+from app.services.temps_reel import GestionnaireSeances
+from tests.conftest import EN_TETES_REFUSES, corps_import, diagramme_autre, en_tete, i
+from tests.test_retrait import _autre_projet
+from tests.test_roles import _lire
+
+integration = pytest.mark.integration
+
+
+@pytest.fixture
+async def atelier(client_db, monde):
+    """Le projet du monde avec les tables « client » et « commande »."""
+    await _importer(client_db, monde)
+    return monde
+
+
+@pytest.fixture
+def annonces(monkeypatch):
+    recues = []
+
+    async def noter(_self, _id_projet, message):
+        recues.append(message.model_dump(mode="json"))
+
+    monkeypatch.setattr(GestionnaireSeances, "notifier", noter)
+    return recues
+
+
+async def _importer(client, monde, diagramme=None, **options):
+    url = f"/api/projets/{monde['projet']}/import"
+    r = await client.post(url, json=corps_import(diagramme, **options), headers=en_tete(monde["responsable"]))
+    assert r.status_code == 201, r.text
+
+
+async def _appeler(client, monde, methode, chemin="", qui="relecteur", corps=None):
+    url = f"/api/projets/{monde['projet']}/discussions{chemin}"
+    return await client.request(methode, url, json=corps, headers=en_tete(monde[qui]))
+
+
+async def _ouvrir(client, monde, element="t_client", contenu="Pourquoi ?", qui="relecteur"):
+    r = await _appeler(client, monde, "POST", "", qui, {"id_element": i(element), "contenu": contenu})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+async def _lister(client, monde, suffixe=""):
+    r = await _appeler(client, monde, "GET", suffixe)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _login(monde, nom):
+    return f"{nom}-{monde[nom]}"[:50]
+
+
+def _refus(reponse):
+    return reponse.status_code, reponse.json()["detail"]["code"]
+
+
+async def _nb_messages(db_session, monde):
+    return await _lire(
+        db_session,
+        "SELECT count(*) FROM message JOIN discussion USING (id_discussion) JOIN element_schema USING (id_element) "
+        "WHERE id_projet = :p",
+        p=monde["projet"],
+    )
+
+
+# --- Forme des textes (sans base) ------------------------------------------------------------------
+
+
+def test_contenu_epure_et_borne():
+    assert DiscussionOuverture(id_element="t", contenu="  a\n b \n").contenu == "a\n b"
+    assert len(DiscussionOuverture(id_element="t", contenu=" " + "x" * 2000 + " ").contenu) == 2000
+    for contenu in ("", " \n\t ", "x" * 2001, None, 3):
+        with pytest.raises(ValidationError):
+            DiscussionOuverture(id_element="t", contenu=contenu)
+
+
+# --- Ouvrir et lister (CU 2.8) ---------------------------------------------------------------------
+
+
+@integration
+@pytest.mark.parametrize(
+    ("element", "attendu"),
+    [
+        ("t_client", {"nature": "TABLE", "nom": "client", "nom_table": None, "supprime": False}),
+        ("c_client_nom", {"nature": "COLONNE", "nom": "nom", "nom_table": "client", "supprime": False}),
+    ],
+)
+async def test_ouvrir(client_db, atelier, annonces, element, attendu):
+    annonces.clear()
+    discussion = await _ouvrir(client_db, atelier, element, "  Pourquoi ?  ")
+    (message,) = discussion.pop("messages")
+    assert message.pop("id_message") and message.pop("date_envoi") == discussion.pop("date_ouverture")
+    assert message == {
+        "nature": "MESSAGE",
+        "contenu": "Pourquoi ?",
+        "id_auteur": str(atelier["relecteur"]),
+        "auteur": _login(atelier, "relecteur"),
+    }
+    id_discussion = discussion.pop("id_discussion")
+    assert discussion == {
+        "id_projet": str(atelier["projet"]),
+        "id_element": i(element),
+        "element": attendu,
+        "statut": "OUVERTE",
+    }
+    (annonce,) = annonces
+    assert annonce["type"] == "discussion"
+    assert [annonce["discussion"]] == await _lister(client_db, atelier)
+    assert annonce["discussion"]["id_discussion"] == id_discussion
+
+
+@integration
+async def test_ouvrir_n_est_pas_une_operation(client_db, atelier, db_session):
+    sequence = "SELECT numero_sequence FROM projet WHERE id_projet = :p"
+    avant = await _lire(db_session, sequence, p=atelier["projet"])
+    await _ouvrir(client_db, atelier)
+    assert await _lire(db_session, sequence, p=atelier["projet"]) == avant
+
+
+@integration
+async def test_ouvrir_pendant_une_prise_de_main(client_db, atelier):
+    r = await client_db.post(f"/api/projets/{atelier['projet']}/main/demandes", headers=en_tete(atelier["responsable"]))
+    assert r.json()["detenteur"] is not None
+    await _ouvrir(client_db, atelier)  # RG-29 ne vaut que pour le schéma
+
+
+@integration
+async def test_plusieurs_fils_sur_un_element(client_db, atelier):
+    ouvertes = {(await _ouvrir(client_db, atelier))["id_discussion"] for _ in range(3)}
+    assert {d["id_discussion"] for d in await _lister(client_db, atelier)} == ouvertes
+    assert len(ouvertes) == 3
+
+
+@integration
+async def test_liste_vide(client_db, atelier):
+    assert await _lister(client_db, atelier) == []
+
+
+@integration
+async def test_renommage_et_suppression_de_la_table(client_db, atelier):
+    """RG-25, EX-12 : le fil suit l'identifiant, et reste quand la table est supprimée."""
+    for element in ("t_client", "c_client_nom"):
+        await _ouvrir(client_db, atelier, element)
+    url = f"/api/projets/{atelier['projet']}/tables/{i('t_client')}"
+    entete = en_tete(atelier["responsable"])
+    r = await client_db.patch(url, json={"nature": "renommer_table", "name": "acheteur"}, headers=entete)
+    assert r.status_code == 200, r.text
+    r = await client_db.delete(url, params={"confirme_suppression": True}, headers=entete)
+    assert r.status_code == 200, r.text
+    elements = {d["id_element"]: d["element"] for d in await _lister(client_db, atelier)}
+    assert elements == {
+        i("t_client"): {"nature": "TABLE", "nom": "acheteur", "nom_table": None, "supprime": True},
+        i("c_client_nom"): {"nature": "COLONNE", "nom": "nom", "nom_table": "acheteur", "supprime": True},
+    }
+
+
+@integration
+async def test_import_qui_remplace_le_schema(client_db, atelier):
+    ouverte = await _ouvrir(client_db, atelier)
+    await _importer(client_db, atelier, diagramme_autre(), confirme_remplacement=True)
+    (discussion,) = await _lister(client_db, atelier)
+    assert discussion["element"].pop("supprime") is True
+    ouverte["element"].pop("supprime")
+    assert discussion == ouverte
+
+
+@integration
+async def test_auteur_retire_du_projet(client_db, atelier):
+    ouverte = await _ouvrir(client_db, atelier)
+    url = f"/api/projets/{atelier['projet']}/participants/{atelier['relecteur']}"
+    assert (await client_db.delete(url, headers=en_tete(atelier["responsable"]))).status_code == 200
+    r = await _appeler(client_db, atelier, "GET", "", "responsable")
+    assert r.json() == [ouverte]  # login compris
+
+
+@integration
+async def test_ouvrir_sur_un_element_introuvable(client_db, atelier, db_session, annonces):
+    ailleurs = await _autre_projet(db_session, atelier)
+    corps = {"id_element": i("t_client"), "contenu": "x"}
+    r = await _appeler(client_db, {**atelier, "projet": ailleurs}, "POST", "", "responsable", corps)
+    assert _refus(r) == (404, "ELEMENT_INTROUVABLE")  # élément d'un autre projet
+    r = await _appeler(client_db, atelier, "POST", "", corps={"id_element": "inconnu", "contenu": "x"})
+    assert _refus(r) == (404, "ELEMENT_INTROUVABLE")
+    await _importer(client_db, atelier, diagramme_autre(), confirme_remplacement=True)
+    r = await _appeler(client_db, atelier, "POST", "", corps=corps)
+    assert _refus(r) == (404, "ELEMENT_INTROUVABLE")  # supprimé
+    assert await _nb_messages(db_session, atelier) == [(0,)]
+    assert annonces == []
+
+
+@integration
+async def test_liste_propre_au_projet(client_db, atelier, db_session):
+    await _ouvrir(client_db, atelier)
+    ailleurs = await _autre_projet(db_session, atelier)
+    r = await _appeler(client_db, {**atelier, "projet": ailleurs}, "GET", "", "responsable")
+    assert (r.status_code, r.json()) == (200, [])
+
+
+@integration
+@pytest.mark.parametrize(
+    "corps",
+    [
+        {"contenu": "x"},
+        {"id_element": "t"},
+        {"id_element": "t", "contenu": "  "},
+        {"id_element": "t", "contenu": "x" * 2001},
+        {"id_element": "x" * 26, "contenu": "x"},
+    ],
+)
+async def test_ouvrir_corps_invalide(client_db, atelier, corps):
+    assert (await _appeler(client_db, atelier, "POST", "", corps=corps)).status_code == 422
+    assert (await _appeler(client_db, atelier, "POST", "", "etranger", corps)).status_code == 403  # les droits d'abord
+
+
+@integration
+async def test_ouvrir_caractere_nul(client_db, atelier, db_session, annonces):
+    annonces.clear()
+    for corps in ({"id_element": i("t_client"), "contenu": "a\0b"}, {"id_element": "a\0b", "contenu": "x"}):
+        assert (await _appeler(client_db, atelier, "POST", "", corps=corps)).status_code == 422
+    assert await _nb_messages(db_session, atelier) == [(0,)]
+    assert annonces == []
+
+
+# --- Droits ----------------------------------------------------------------------------------------
+
+ROUTES = [("GET", ""), ("POST", "")]
+
+
+@integration
+@pytest.mark.parametrize(("methode", "chemin"), ROUTES)
+async def test_401_403_404(client_db, monde, methode, chemin):
+    url = f"/api/projets/{monde['projet']}/discussions{chemin}"
+    for refuse in EN_TETES_REFUSES:
+        assert (await client_db.request(methode, url, headers=refuse)).status_code == 401
+    assert (await _appeler(client_db, monde, methode, chemin, "etranger")).status_code == 403
+    assert (await _appeler(client_db, {**monde, "projet": uuid4()}, methode, chemin)).status_code == 404

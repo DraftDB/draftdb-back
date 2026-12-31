@@ -37,6 +37,7 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`PUT /api/projets/{id_projet}/responsable`](#319-put-apiprojetsid_projetresponsable-cu-13) | CU 1.3 | responsable |
 | [`DELETE /api/projets/{id_projet}/participants/{id_utilisateur}`](#320-delete-apiprojetsid_projetparticipantsid_utilisateur-cu-14) | CU 1.4 | responsable |
 | [`/api/projets/{id_projet}/main…`](#321-prise-de-main-cu-26-et-27) (5 routes) | CU 2.6 et 2.7 | voir § 3.21 |
+| [`GET` et `POST /api/projets/{id_projet}/discussions`](#328-ouvrir-et-lister-les-discussions-cu-28) | CU 2.8 | participant |
 
 ---
 
@@ -1145,6 +1146,7 @@ Trames texte JSON seulement ; `ws://` en développement, `wss://` derrière HTTP
 | `version` | `version` : l'état complet, comme dans la liste (§ 3.10) | toute la séance, auteur compris | une version a été soumise (§ 3.25), approuvée ou refusée (§ 3.26) |
 | `acces_retire` | `id_projet`, `id_utilisateur` | la personne retirée, sur **tous** ses onglets ; dernier message avant la fermeture 4403 | après son retrait (§ 3.20) |
 | `participant_retire` | `id_utilisateur` | les autres | après un retrait (§ 3.20) |
+| `discussion` | `discussion` : le fil entier (§ 3.28) | toute la séance, **auteur compris** | un fil vient d'être ouvert ou de changer |
 
 Le client traite `connexion_ouverte` et `connexion_fermee` par `id_connexion`, sans erreur si l'entrée est déjà connue
 ou absente (une arrivée simultanée à la sienne peut figurer dans `auth_ok` **et** être annoncée).
@@ -1880,6 +1882,50 @@ obligatoire), `UNICITE_AJOUTEE` et `SEQUENCE_A_RECALER`. Le script peut échouer
 
 ---
 
+### 3.28 Ouvrir et lister les discussions (CU 2.8)
+
+Une discussion est un fil de messages rattaché à **une table ou une colonne**, par son identifiant (RG-25) : elle suit
+l'élément renommé et reste quand il est supprimé (EX-12). Un élément peut porter plusieurs fils. Tout participant peut
+lire et écrire, quel que soit son rôle, **même pendant une prise de main** (RG-29).
+
+| Route | Corps | Succès |
+|---|---|---|
+| `POST /api/projets/{id_projet}/discussions` | `id_element` (1 à 25), `contenu` (1 à 2000 caractères, bords épurés) | 201, le fil |
+| `GET /api/projets/{id_projet}/discussions` | aucun | 200, la liste de **tous** les fils du projet, du plus ancien au plus récent ; `[]` s'il n'y en a pas |
+
+```json
+{"id_discussion": "f6942442-cde8-4f92-a3d1-fd326d82bb3e", "id_projet": "82ee196f-0d0b-4082-b0e7-3cfc6a8e6c61",
+ "id_element": "c_cli_nom_5956de7d51d64b3",
+ "element": {"nature": "COLONNE", "nom": "nom", "nom_table": "client", "supprime": false},
+ "statut": "OUVERTE", "date_ouverture": "2026-12-31T11:20:11.306072Z",
+ "messages": [{"id_message": "a4aeb949-133b-4a87-bc83-f27de921125d", "nature": "MESSAGE",
+               "contenu": "Nom complet ou nom de famille ?", "date_envoi": "2026-12-31T11:20:11.306072Z",
+               "id_auteur": "27a09b21-7c9e-41fb-9775-2a6bb60c4a24", "auteur": "e2e-relecteur-deaef900a2ce"}]}
+```
+
+- `element` : `nature` (`TABLE` ou `COLONNE`), nom **actuel** (le dernier connu si `supprime` est vrai) et `nom_table`,
+  la table d'une colonne (`null` pour une table).
+- `statut` : `OUVERTE` ou `REGLEE`. `messages` : dans l'ordre d'envoi, `nature` valant `MESSAGE`, `CLOTURE` ou
+  `REOUVERTURE` ; `auteur` est le login, donné même si la personne a quitté le projet. L'auteur du fil est celui du
+  premier message.
+
+**Erreurs** (rien n'est écrit), en plus de 401, 404 `"Projet introuvable."` et 403
+
+| Code | `detail` | Cas |
+|---|---|---|
+| 422 | liste | `id_element` ou `contenu` absent, vide ou trop long |
+| 404 | `ELEMENT_INTROUVABLE` (`detail.code`) | élément inconnu, supprimé, ou d'un autre projet (son existence n'est pas révélée) |
+| 422 | texte | valeur refusée par la base (caractère NUL) |
+
+**Écrit en base** : une ligne `discussion` et une ligne `message`. Ni opération, ni `numero_sequence`, ni événement au
+journal : le fil garde lui-même qui a écrit et quand.
+
+**Diffusé à la séance**, auteur compris : `{"type": "discussion", "discussion": {…}}`, le fil entier, comme la réponse. Le
+client remplace le fil qui porte cet `id_discussion`, ou l'ajoute. Deux annonces proches peuvent arriver **dans le
+désordre** : un fil ne fait que s'allonger, garder donc la version qui a le plus de `messages`.
+
+---
+
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -1914,6 +1960,8 @@ obligatoire), `UNICITE_AJOUTEE` et `SEQUENCE_A_RECALER`. Le script peut échouer
 | `DELETE …/main/demandes/moi` | 401 → 404 (projet) → 403 → 404 (demande) → écriture |
 | `POST …/main/demandes/{id_prise}/acceptation` et `…/refus` | 401 → 404 (projet) → 403 → 422 (identifiant) → 404 (demande) → 409 → écriture |
 | `DELETE …/main` | 401 → 404 → 403 (participant) → 409 → 403 (détenteur ou responsable) → écriture |
+| `GET …/discussions` | 401 → 404 → 403 → lecture |
+| `POST …/discussions` | 401 → 404 (projet) → 403 → 422 (corps) → 404 (élément) → écriture |
 | WebSocket `…/temps-reel` | 4401 → 4404 → 4403 → `auth_ok` |
 
 ---
@@ -1979,8 +2027,10 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | `main_liberee` (CU 1.4) | Comme au CU 1.3, seulement si une prise **en cours** a pris fin (§ 5.1.12 ; le § 4.4.7 le prévoit aussi pour une simple demande). La personne retirée, déjà sortie de la séance, ne le reçoit pas |
 | `acces_retire` (CU 1.4) | Porte `id_projet` et `id_utilisateur`. Une connexion qui n'a pas encore reçu `auth_ok` est fermée en 4403 sans ce message (le § 4.4.7 le prévoit toujours avant la fermeture) |
 | Détails au journal (CU 1.4) | Clés non fixées par le dossier (§ 4.4.9) : `id_utilisateur_concerne`, `login`, `avant` |
-| Nom d'un auteur retiré (CU 1.4, RG-07) | Les contributions sont gardées, mais les routes ne renvoient que `id_auteur` : le nom d'une personne retirée n'est donné par aucune route |
+| Nom d'un auteur retiré (CU 1.4, RG-07) | Les contributions sont gardées, mais les routes ne renvoient que `id_auteur` : le nom d'une personne retirée n'est donné par aucune route, sauf dans les messages des discussions (§ 3.28) |
 | Retrait puis nouvelle invitation (CU 1.4) | La fermeture part après la réponse : une personne réinvitée et reconnectée entre les deux pourrait recevoir un 4403 ; la reconnexion suivante est acceptée |
+| Longueur d'un message (CU 2.8 à 2.11) | 2000 caractères : le dossier ne la fixe pas, à valider |
+| Nombre de fils par élément (CU 2.8) | Aucune limite : le cahier des charges en annonce une sans la fixer, à valider |
 | Canal temps réel | Messages JSON propres à DraftDB, **sans Yjs**, contrairement au dossier. `connexion_ouverte` et `connexion_fermee` sont proposés en plus : à reporter dans le dossier et à confirmer avec le front |
 | Messages éphémères | Le dossier n'admet que la présence sur le canal : `deplacement` et `curseur` sont des ajouts, à reporter dans le dossier |
 | Disposition des tables | Route non prévue par le dossier. Choix **à confirmer avec le front** : un déplacement est une opération numérotée (la position est dans les instantanés de version, RG-16 et RG-17) ; réservé aux concepteurs ; route à part, pour qu'un geste sur plusieurs tables reste une seule opération |
@@ -2028,6 +2078,9 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **Prise de main** : afficher l'état de `auth_ok.main`, puis le **remplacer** à chaque `main_modifiee` ; `main_liberee` et
   `main_refusee` ne servent qu'à dire pourquoi. Si `detenteur` est une autre personne, passer en lecture seule. Un 409
   `MAIN_DETENUE` peut quand même arriver (la main vient de changer) : annuler la modification locale.
+- **Discussions** : `GET …/discussions` à l'ouverture du projet, une fois le canal connecté, puis appliquer chaque message
+  `discussion` (§ 3.28). Regrouper les fils par `id_element` pour les icônes. Les afficher aussi quand `element.supprime`
+  est vrai. Refaire le `GET` après une reconnexion : `numero_sequence` ne compte pas les messages.
 - **Transmettre le rôle de responsable** : `PUT …/responsable`, sur 409 afficher les conséquences, puis renvoyer avec
   `confirme_transmission: true` **dans le corps** (et non dans la requête).
 - **Inviter** : `POST …/participants` avec le login exact et les deux rôles (booléens). Un login inconnu donne un 422 avec `detail.code` =
