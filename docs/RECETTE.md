@@ -400,7 +400,7 @@ insérée en SQL, pour ne pas dépendre du CU 2.6.
 | `test_extra_retraits_simultanes` | Un 200, un 404, un seul événement | P2 |
 
 Non couvert : la demande de confirmation faite par l'éditeur. **Limite** (RG-07) : les contributions d'une personne
-retirée restent en base, mais le nom d'un auteur retiré n'est donné par aucune route.
+retirée restent en base, mais le nom d'un auteur retiré n'est donné par aucune route, sauf dans les discussions.
 
 ## CU 2.5 · Vérifier la cohérence du schéma
 
@@ -497,6 +497,22 @@ les attendus viennent du cahier des charges (§ 3.4.6).
 
 `tests/test_generation_migration.py` exécute les scripts dans PostgreSQL : créer A puis migrer vers B doit donner la
 même base que créer B, y compris pour des changements tirés au hasard. Dans MySQL, cela se vérifie à la main.
+
+
+## CU 2.8 · Ouvrir une discussion
+
+Fichier : `e2e/test_cu_2_8_ouvrir_discussion.py` · Routes : `GET` et `POST …/discussions` (contrat, § 3.28) · Pas de cahier :
+tous les cas sont `extra`, et les attendus viennent du cahier des charges et des règles RG-25, RG-26 et RG-29.
+
+| Test API | Ce qu'il vérifie | Règles |
+|---|---|---|
+| `test_extra_ouverture_vue_en_direct` | Fil sur une colonne, reçu par toute la séance, sans opération numérotée | EX-10 |
+| `test_extra_pendant_une_prise_de_main` | Un autre que le détenteur peut ouvrir un fil | RG-29 |
+| `test_extra_plusieurs_fils_sur_un_element` | Trois fils sur la même table, dans l'ordre | CU 2.8 |
+| `test_extra_fil_conserve_apres_renommage_et_suppression` | Nom à jour, puis `supprime` à vrai | RG-25, EX-12 |
+| `test_extra_fil_conserve_apres_un_import` | Le remplacement du schéma ne perd aucun fil | EX-12, P4 |
+| `test_extra_message_vide` (3 variantes) | 422, rien d'écrit | RG-26 |
+| `test_extra_droits` | Tous les rôles acceptés ; 403 pour un étranger, 401 sans compte | EX-08 |
 
 ## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
 
