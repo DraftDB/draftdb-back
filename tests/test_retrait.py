@@ -285,6 +285,7 @@ async def test_retrait_acces_refuse_partout(client_db, monde, db_session):
         ("get", "/coherence"): None,
         ("patch", "/disposition"): {},
         ("post", "/scripts/creation"): {},
+        ("post", "/scripts/migration"): {},
         ("post", "/versions"): {},
         ("get", "/versions"): None,
         ("get", "/versions/{id_version}"): None,
