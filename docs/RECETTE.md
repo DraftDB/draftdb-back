@@ -405,14 +405,14 @@ retirée restent en base, mais le nom d'un auteur retiré n'est donné par aucun
 ## CU 2.5 · Vérifier la cohérence du schéma
 
 Fichier : `e2e/test_cu_2_5_verifier_coherence.py` · Route : `GET …/coherence` (contrat, § 3.23) · Pas de cahier : tous les
-cas sont `extra`, et les attendus viennent du cahier des charges (§ 3.3.5).
+cas sont `extra`, et les attendus viennent du dossier V1.6 (§ 4.16).
 
 | Test API | Ce qu'il vérifie | Règles |
 |---|---|---|
 | `test_extra_problemes_classes_avec_leur_element` | Erreurs et avertissements avec leur élément ; le schéma n'est pas modifié | RG-12, RG-13, RG-16 |
-| `test_extra_colonne_orpheline` | `auteur_id` signalée, puis plus rien une fois reliée | choix à valider |
+| `test_extra_colonne_orpheline` | Colonne sans clé, relation ni index signalée, puis plus rien une fois reliée | § 4.16.4 |
 | `test_extra_table_supprimee_ignoree` | Une table supprimée n'est plus vérifiée | RG-15 |
-| `test_extra_droits` | 200 pour un relecteur, 403 pour un étranger, 401 sans identification | EX-08, choix à valider |
+| `test_extra_droits` | 200 pour un relecteur, 403 pour un étranger, 401 sans identification | EX-08 |
 
 Chaque règle est détaillée dans `tests/test_coherence.py`. Non couvert ici : l'affichage dans l'onglet « Vérifier ».
 

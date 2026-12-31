@@ -538,7 +538,7 @@ def _modifier(api, id_projet, utilisateur, corps):
 def test_extra_modifier_une_relation(api, base, p1, i):
     """Renommer une relation, puis la passer en plusieurs à plusieurs
 
-    Référence : suite du CU 2.4 (DRAFTDB-84), RG-10, RG-16. Le dossier ne décrit pas ce cas : contrat à valider.
+    Référence : suite du CU 2.4 (DRAFTDB-84), RG-10, RG-16, dossier V1.6 § 4.14.
     """
     s = base.sequence(p1.id)
     corps = relation(i("r_cmd_cli"), "fk_renommee", (i("p_cmd"), i("c_cmd_cli")), (i("p_cli"), i("c_cli_id")))

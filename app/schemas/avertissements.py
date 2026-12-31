@@ -62,6 +62,16 @@ def avertissement_sans_cle_primaire(id_table: str, nom: str) -> Avertissement:
     )
 
 
+def avertissement_type_inconnu(id_colonne: str, type_: str, *, nom: str, dialecte: str) -> Avertissement:
+    """RG-11 : type absent de la liste admise pour le dialecte, commun à l'import et à la vérification complète."""
+    return Avertissement(
+        code="TYPE_INCONNU",
+        id_element=id_colonne,
+        message=f"Le type {type_!r} de la colonne {nom} n'est pas un type {dialecte} reconnu par DraftDB : "
+        "à corriger dans l'éditeur (RG-11).",
+    )
+
+
 def avertissement_cle_primaire(table: TableAjout) -> Avertissement | None:
     """EX-05, RG-12 : une table sans clé primaire est acceptée, avec un avertissement."""
     if any(champ.primary_key for champ in table.fields):
