@@ -454,6 +454,21 @@ Fichier : `e2e/test_cu_2_7_rendre_la_main.py` · Route : `DELETE …/main` · Pa
 | `test_extra_rendre_ou_retirer` (2 variantes) | Motif `RENDUE` ou `RETIREE`, en base et en direct | RG-28 |
 | `test_extra_un_autre_concepteur_ne_retire_pas_la_main` | 403 | RG-28 |
 
+## CU 3.4 · Soumettre une version à approbation
+
+Fichier : `e2e/test_cu_3_4_soumettre_version.py` · Route : `POST …/versions/{id_version}/soumission` (contrat, § 3.25) ·
+Pas de cahier : tous les cas sont `extra`, et les attendus viennent du cahier des charges (§ 3.4.4) et de RG-19.
+
+| Test API | Ce qu'il vérifie | Règles |
+|---|---|---|
+| `test_extra_soumission_signalee_en_direct` | Version en attente dans la liste, séance prévenue, événement au journal | RG-19, RG-30 |
+| `test_extra_seul_un_brouillon_se_soumet` | 409 `STATUT_INVALIDE` à la seconde soumission | RG-19 |
+| `test_extra_il_faut_un_relecteur` | 409 `AUCUN_RELECTEUR`, version toujours au brouillon | RG-19 |
+| `test_extra_droits` | 403 pour un relecteur seul et un étranger, 401, 404 | matrice des droits |
+| `test_extra_soumissions_simultanees` | Un 200, un 409, un seul événement | P2 |
+
+Non couvert : l'affichage de la demande chez les relecteurs, dans l'éditeur.
+
 ## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
 
 Fichier : `e2e/test_cu_0_0_sante_base_arretee.py` · Routes : `GET /api/health` et `GET /api/projets/{id_projet}` ·

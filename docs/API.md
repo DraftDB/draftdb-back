@@ -120,6 +120,7 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `POST /api/projets/{id_projet}/scripts/creation` | CU 3.7 Exporter le schéma en SQL | responsable | 201 le script, son nom de fichier et ses avertissements |
 | `GET /api/projets/{id_projet}/versions` | CU 3.2 Lister les versions | participant | 200 la liste, sans instantané |
 | `GET /api/projets/{id_projet}/versions/{id_version}` | CU 3.2 Consulter une version antérieure | participant | 200 la version et son diagramme figé |
+| `POST /api/projets/{id_projet}/versions/{id_version}/soumission` | CU 3.4 Soumettre une version à approbation | concepteur | 200 la version, en attente |
 | `POST /api/projets/{id_projet}/participants` | CU 1.2 Inviter un participant | responsable | 201 le participant |
 | `GET /api/projets/{id_projet}/participants` | CU 1.2 Lister les participants | participant | 200 `{id_responsable, participants}` |
 | `PATCH /api/projets/{id_projet}/participants/{id_utilisateur}` | CU 1.3 Modifier les rôles d'un participant | responsable | 200 `{participant, main_liberee}` |
@@ -152,6 +153,7 @@ Sous PowerShell, préférer Swagger : l'écriture des guillemets JSON y est pén
 | `POST /api/projets/{id}/scripts/creation` | 401 | 403 | 403 | 403 | oui |
 | `POST /api/projets/{id}/versions` | 401 | 403 | 403 | 403 | **oui** |
 | `GET /api/projets/{id}/versions` et `…/versions/{id_version}` | 401 | 403 | oui | oui | oui |
+| `POST /api/projets/{id}/versions/{id_version}/soumission` | 401 | 403 | 403 | **oui** | oui si concepteur |
 | `POST /api/projets/{id}/participants` | 401 | 403 | 403 | 403 | **oui** |
 | `GET /api/projets/{id}/participants` | 401 | 403 | oui | oui | oui |
 | `PATCH /api/projets/{id}/participants/{id_utilisateur}` | 401 | 403 | 403 | 403 | **oui** |
@@ -187,7 +189,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 | EX-08 | Seules les personnes invitées accèdent au projet | Must | CU 0.1 à 0.3, 1.1 à 1.4, 1.6 | ✅ | Contrôle d'accès par projet (403) ; comptes, connexion et mot de passe (CU 0.1 à 0.3) ; invitation d'un compte existant (CU 1.2) ; changement de rôles et transmission (CU 1.3) ; retrait d'un participant (CU 1.4) |
 | EX-09 | Exporter le schéma pour le réutiliser | Must | CU 3.7 | ✅ | Script de création MySQL ou PostgreSQL d'une version ou de l'état courant (`POST …/scripts/creation`) |
 | EX-14 | Démarrer un projet depuis le dump d'une base existante | Must | CU 1.5 | ✅ | `POST …/import` |
-| EX-15 | Migration produite uniquement depuis une version approuvée | Must | CU 3.4 à 3.6 | ⬜ | |
+| EX-15 | Migration produite uniquement depuis une version approuvée | Must | CU 3.4 à 3.6 | 🟡 | Soumission d'une version (CU 3.4) ; décision et migration à faire |
 | EX-02 | Voir qui travaille et sur quelle partie | Should | CU 2.1, 2.2 | 🟡 | Connectés, élément sélectionné et curseurs relayés par le canal ; affichage côté front |
 | EX-05 | Être prévenu quand une modification pose problème | Should | CU 2.1 à 2.5 | ✅ | Avertissements « table sans clé primaire » (ajout et modification), « relation incompatible » (modification), types incompatibles ou différents, relation en double et relation réflexive (ajout et modification d'une relation), clé étrangère ajoutée ou retirée (modification d'une relation), mots réservés et noms à protéger (ajout et import), types inconnus (import) ; vérification complète du schéma à la demande (`GET …/coherence`) |
 | EX-07 | Retrouver l'état du schéma à une date antérieure | Should | CU 1.6, 3.1 à 3.3 | 🟡 | Ouverture du dernier état ; création, liste et consultation des versions nommées (CU 3.1, 3.2) ; comparaison à faire (CU 3.3) |
@@ -209,7 +211,7 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 | **P0** Accéder à l'application | 0.1 Créer un compte · 0.2 S'authentifier · 0.3 Modifier son mot de passe | ⬜ |
 | **P1** Mettre en place un projet | **1.1 Créer un projet** ✅ · **1.2 Inviter un participant** ✅ · **1.3 Modifier les rôles** ✅ · **1.4 Retirer un participant** ✅ · **1.5 Importer le dump** ✅ · **1.6 Ouvrir un projet** ✅ | 6 sur 6 |
 | **P2** Concevoir le schéma en atelier | **2.1 Ajouter une table** ✅ · **2.2 Modifier une table et ses colonnes** ✅ · **2.3 Supprimer une table** ✅ · **2.4 Relier deux tables** ✅ (création, modification et suppression) · **2.5 Vérifier la cohérence** ✅ · **2.6 Demander la main** ✅ · **2.7 Rendre la main** ✅ (côté serveur) · 2.8 à 2.11 Discussions ⬜ | 7 sur 11 |
-| **P3** Valider et livrer une évolution | **3.1 Créer une version nommée** ✅ · **3.2 Consulter une version antérieure** ✅ · 3.3 Comparer ⬜ · 3.4 Soumettre ⬜ · 3.5 Approuver ou refuser ⬜ · 3.6 Générer le script de migration ⬜ · **3.7 Exporter en SQL** ✅ | 3 sur 7 |
+| **P3** Valider et livrer une évolution | **3.1 Créer une version nommée** ✅ · **3.2 Consulter une version antérieure** ✅ · 3.3 Comparer ⬜ · **3.4 Soumettre** ✅ · 3.5 Approuver ou refuser ⬜ · 3.6 Générer le script de migration ⬜ · **3.7 Exporter en SQL** ✅ | 4 sur 7 |
 
 ---
 
@@ -226,10 +228,11 @@ tourner en **une seule instance**. Le canal est décrit dans [`CONTRAT_API.md`](
   et droits de la séance mis à jour sans reconnexion.
 - Fait aussi : retrait d'un participant (`acces_retire`, `participant_retire`), avec fermeture de ses connexions en 4403.
 - Fait aussi : prise de main (`main_modifiee`, `main_liberee`, `main_refusee`) et sa libération après 30 s d'absence.
+- Fait aussi : soumission d'une version (`version`), qui prévient les relecteurs connectés.
 
 ---
 
 ## 6. Ce qui reste à faire côté API
 
-Dans l'ordre où le dossier les place : discussions (CU 2.8 à 2.11), comparaison, soumission et approbation des versions (CU 3.3 à 3.5),
+Dans l'ordre où le dossier les place : discussions (CU 2.8 à 2.11), comparaison et approbation des versions (CU 3.3 et 3.5),
 génération des scripts de migration et export SQL (CU 3.6 et 3.7).

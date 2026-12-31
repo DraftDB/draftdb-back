@@ -1,9 +1,10 @@
-"""Versions du schéma : création d'une version nommée (CU 3.1), liste et consultation (CU 3.2).
+"""Versions du schéma : création d'une version nommée (CU 3.1), liste et consultation (CU 3.2), soumission (CU 3.4).
 
 Les lectures et écritures passent par les dépôts (app/repositories) : ce module ne contient aucune requête.
 """
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -12,6 +13,10 @@ from app.repositories import ContrainteViolee, Depots, ErreurBase, ValeurRefusee
 from app.schemas.projets import ProjetOuvertComplet
 from app.schemas.versions import VersionConsultee, VersionCreation, VersionCreee, VersionResume
 from app.services.ecritures import refuser_valeur_rejetee
+
+
+def _conflit(code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=409, detail={"code": code, "message": message})
 
 
 async def _verifier_nom_libre(depots: Depots, id_projet: UUID, nom: str) -> None:
@@ -129,6 +134,40 @@ async def lister_versions(depots: Depots, id_projet: UUID) -> list[VersionResume
     instantane (environ 1 Mo par version) et n'écrit rien : la liste n'est pas inscrite au journal.
     """
     return [VersionResume(**ligne) for ligne in await depots.versions.lister(id_projet)]
+
+
+async def _lire_resume(depots: Depots, id_projet: UUID, id_version: UUID) -> dict[str, Any]:
+    """Version sans son instantané ; 404 si elle n'existe pas dans ce projet (celle d'un autre n'est pas révélée)."""
+    version = await depots.versions.lire(id_projet, id_version, avec_instantane=False)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Version introuvable.")
+    return version
+
+
+async def soumettre_version(
+    depots: Depots,
+    id_projet: UUID,
+    id_version: UUID,
+    id_utilisateur: UUID,
+) -> VersionResume:
+    """Passe une version nommée du brouillon à l'attente d'une décision, et l'inscrit au journal (CU 3.4, RG-19).
+
+    Le projet doit avoir été chargé avec verrou : de deux soumissions simultanées, la seconde lit EN_ATTENTE et est
+    refusée, et le dernier relecteur ne peut pas perdre son rôle entre le contrôle et l'écriture.
+    """
+    version = await _lire_resume(depots, id_projet, id_version)
+    if version["statut"] != "BROUILLON":  # nul pour une version automatique, qui ne se soumet pas non plus
+        raise _conflit("STATUT_INVALIDE", "Seule une version nommée au statut brouillon peut être soumise.")
+    if not await depots.projets.a_un_relecteur(id_projet):
+        raise _conflit("AUCUN_RELECTEUR", "Le projet n'a aucun relecteur : personne ne pourrait décider.")
+    await depots.versions.soumettre(id_version, id_utilisateur)
+    await depots.historique.inscrire_evenement(
+        "SOUMISSION",
+        {"id_version": str(id_version), "numero": version["numero"], "nom": version["nom"]},
+        id_utilisateur,
+        id_projet,
+    )
+    return VersionResume(**await _lire_resume(depots, id_projet, id_version))
 
 
 async def consulter_version(
