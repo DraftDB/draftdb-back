@@ -303,7 +303,6 @@ async def test_retrait_acces_refuse_partout(client_db, monde, db_session):
         ("delete", "/main"): None,
         ("get", "/discussions"): None,
         ("post", "/discussions"): {},
-        ("post", "/discussions/{id_discussion}/messages"): {},
     }
     # Garde-fou : une nouvelle route de projet doit être ajoutée à la liste.
     declarees = {
@@ -317,8 +316,7 @@ async def test_retrait_acces_refuse_partout(client_db, monde, db_session):
     assert (await _retirer(client_db, monde)).status_code == 200
 
     for (methode, chemin), corps in routes.items():
-        ids = dict.fromkeys(("id_version", "id_utilisateur", "id_prise", "id_discussion"), autre)
-        url = base + chemin.format(id_table=i("t_x"), id_relation=i("r_x"), **ids)
+        url = base + chemin.format(id_table=i("t_x"), id_relation=i("r_x"), id_version=autre, id_utilisateur=autre, id_prise=autre)
         options = {} if corps is None else {"json": corps}
         r = await client_db.request(methode.upper(), url, headers=jeton, **options)
         assert r.status_code == 403, (methode, chemin, r.text)

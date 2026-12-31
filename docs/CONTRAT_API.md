@@ -38,7 +38,6 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`DELETE /api/projets/{id_projet}/participants/{id_utilisateur}`](#320-delete-apiprojetsid_projetparticipantsid_utilisateur-cu-14) | CU 1.4 | responsable |
 | [`/api/projets/{id_projet}/main…`](#321-prise-de-main-cu-26-et-27) (5 routes) | CU 2.6 et 2.7 | voir § 3.21 |
 | [`GET` et `POST /api/projets/{id_projet}/discussions`](#328-ouvrir-et-lister-les-discussions-cu-28) | CU 2.8 | participant |
-| [`POST /api/projets/{id_projet}/discussions/{id_discussion}/messages`](#329-répondre-dans-une-discussion-cu-29) | CU 2.9 | participant |
 
 ---
 
@@ -1927,26 +1926,6 @@ désordre** : un fil ne fait que s'allonger, garder donc la version qui a le plu
 
 ---
 
-### 3.29 Répondre dans une discussion (CU 2.9)
-
-`POST /api/projets/{id_projet}/discussions/{id_discussion}/messages`, corps `{"contenu": "…"}` (1 à 2000 caractères, bords
-épurés). Ouvert à tout participant, même pendant une prise de main, et même si l'élément a été supprimé (RG-25).
-
-**Succès : 201**, le fil entier (§ 3.28), la réponse en dernier dans `messages`. Il est diffusé à la séance (`discussion`).
-
-**Erreurs** (rien n'est écrit), en plus de 401, 404 `"Projet introuvable."` et 403
-
-| Code | `detail` | Cas |
-|---|---|---|
-| 422 | liste | `contenu` absent, vide ou trop long ; `id_discussion` n'est pas un UUID |
-| 404 | `DISCUSSION_INTROUVABLE` (`detail.code`) | discussion inconnue, ou d'un autre projet |
-| 409 | `DISCUSSION_REGLEE` (`detail.code`) | discussion réglée : il faut d'abord la rouvrir (RG-27) |
-| 422 | texte | valeur refusée par la base (caractère NUL) |
-
-**Écrit en base** : une ligne `message` (`MESSAGE`), datée de son écriture.
-
----
-
 ## 4. Ordre des contrôles, route par route
 
 | Route | Ordre |
@@ -1983,7 +1962,6 @@ désordre** : un fil ne fait que s'allonger, garder donc la version qui a le plu
 | `DELETE …/main` | 401 → 404 → 403 (participant) → 409 → 403 (détenteur ou responsable) → écriture |
 | `GET …/discussions` | 401 → 404 → 403 → lecture |
 | `POST …/discussions` | 401 → 404 (projet) → 403 → 422 (corps) → 404 (élément) → écriture |
-| `POST …/discussions/{id_discussion}/messages` | 401 → 404 (projet) → 403 → 422 (corps, identifiant) → 404 (discussion) → 409 → écriture |
 | WebSocket `…/temps-reel` | 4401 → 4404 → 4403 → `auth_ok` |
 
 ---
@@ -2103,8 +2081,6 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 - **Discussions** : `GET …/discussions` à l'ouverture du projet, une fois le canal connecté, puis appliquer chaque message
   `discussion` (§ 3.28). Regrouper les fils par `id_element` pour les icônes. Les afficher aussi quand `element.supprime`
   est vrai. Refaire le `GET` après une reconnexion : `numero_sequence` ne compte pas les messages.
-- **Répondre** : un 409 `DISCUSSION_REGLEE` peut arriver si quelqu'un vient de clôturer : garder le texte saisi et proposer de
-  rouvrir.
 - **Transmettre le rôle de responsable** : `PUT …/responsable`, sur 409 afficher les conséquences, puis renvoyer avec
   `confirme_transmission: true` **dans le corps** (et non dans la requête).
 - **Inviter** : `POST …/participants` avec le login exact et les deux rôles (booléens). Un login inconnu donne un 422 avec `detail.code` =

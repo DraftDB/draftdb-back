@@ -21,12 +21,6 @@ class DiscussionOuverture(BaseModel):
     contenu: Contenu
 
 
-class Reponse(BaseModel):
-    """Corps d'une réponse dans un fil ouvert (CU 2.9)."""
-
-    contenu: Contenu
-
-
 class ElementDiscute(BaseModel):
     """La table ou la colonne du fil, sous son nom actuel, ou son dernier nom si elle est supprimée (RG-25)."""
 

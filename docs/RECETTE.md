@@ -514,20 +514,6 @@ tous les cas sont `extra`, et les attendus viennent du cahier des charges et des
 | `test_extra_message_vide` (3 variantes) | 422, rien d'écrit | RG-26 |
 | `test_extra_droits` | Tous les rôles acceptés ; 403 pour un étranger, 401 sans compte | EX-08 |
 
-## CU 2.9 · Répondre dans une discussion
-
-Fichier : `e2e/test_cu_2_9_repondre_discussion.py` · Route : `POST …/discussions/{id_discussion}/messages` (contrat, § 3.29) ·
-Pas de cahier non plus.
-
-| Test API | Ce qu'il vérifie | Règles |
-|---|---|---|
-| `test_extra_reponse_vue_en_direct` | Réponse à la suite du fil, reçue par toute la séance | EX-11 |
-| `test_extra_reponses_simultanees` | Huit réponses en même temps : toutes gardées, dates croissantes | P2 |
-| `test_extra_element_supprime` | On répond encore après la suppression de la table | RG-25 |
-| `test_extra_message_vide` (3 variantes) | 422, rien d'écrit | RG-26 |
-| `test_extra_droits` | Tous les rôles acceptés ; 403 et 401 sinon | EX-08 |
-| `test_extra_discussion_d_un_autre_projet` | 404 | EX-08 |
-
 ## Santé · API démarrée alors que la base est arrêtée (hors cas d'utilisation)
 
 Fichier : `e2e/test_cu_0_0_sante_base_arretee.py` · Routes : `GET /api/health` et `GET /api/projets/{id_projet}` ·

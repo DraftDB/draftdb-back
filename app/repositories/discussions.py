@@ -5,7 +5,7 @@ from operator import itemgetter
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, insert, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
 from app.modeles import Colonne, Discussion, ElementSchema, Message, TableSchema, Utilisateur
@@ -79,32 +79,3 @@ class DiscussionRepository(Repository):
         self._db.add(message)
         await self._db.flush()
         return discussion.id_discussion
-
-    async def lire_statut(self, id_projet: UUID, id_discussion: UUID) -> str | None:
-        """Statut du fil, ou None s'il n'existe pas dans ce projet. Verrouille sa ligne jusqu'à la fin de la requête.
-
-        Répondre et clôturer en même temps passent donc l'un après l'autre : le second lit le statut laissé par le
-        premier (RG-27). L'élément et le projet ne sont pas verrouillés.
-        """
-        return await self._db.scalar(
-            select(Discussion.statut)
-            .join(ElementSchema, ElementSchema.id_element == Discussion.id_element)
-            .where(Discussion.id_discussion == id_discussion, ElementSchema.id_projet == id_projet)
-            .with_for_update(of=Discussion),
-        )
-
-    async def ajouter_message(self, id_discussion: UUID, id_auteur: UUID, contenu: str) -> None:
-        """Ajoute un message au fil, dont la ligne doit être verrouillée (INSERT envoyé tout de suite).
-
-        La date est celle de l'écriture : now() donnerait le début de la transaction, avant l'attente du verrou, et le
-        message pourrait se ranger avant ceux qu'il suit.
-        """
-        await self._db.execute(
-            insert(Message).values(
-                nature="MESSAGE",
-                contenu=contenu,
-                date_envoi=func.clock_timestamp(),
-                id_discussion=id_discussion,
-                id_auteur=id_auteur,
-            ),
-        )

@@ -163,7 +163,6 @@ uv run pytest tests/test_x.py -v           # un fichier
   `POST /api/projets/{id}/main/demandes` (concepteur), `DELETE …/main/demandes/moi`, `POST …/main/demandes/{id_prise}/acceptation`
   et `/refus` (responsable), `DELETE /api/projets/{id}/main` (détenteur ou responsable) (CU 2.6 et 2.7),
   `POST` et `GET /api/projets/{id}/discussions` (CU 2.8, participant ; aucune opération numérotée, possible pendant une prise de main),
-  `POST /api/projets/{id}/discussions/{id_discussion}/messages` (CU 2.9, participant),
   WebSocket `/api/projets/{id}/temps-reel` (participant), `PATCH /api/projets/{id}/disposition` (concepteur).
 
 ## Base de données

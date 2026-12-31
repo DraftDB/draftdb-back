@@ -52,7 +52,6 @@ Les cas d'utilisation suivants sont réalisés côté serveur.
 | CU 2.6 Accepter ou refuser une demande | `POST /api/projets/{id_projet}/main/demandes/{id_prise}/acceptation` ou `/refus` | responsable du projet |
 | CU 2.7 Rendre la main (ou la retirer) | `DELETE /api/projets/{id_projet}/main` | celui qui a la main, ou le responsable |
 | CU 2.8 Ouvrir une discussion, lister les discussions | `POST` et `GET /api/projets/{id_projet}/discussions` | participant du projet |
-| CU 2.9 Répondre dans une discussion | `POST /api/projets/{id_projet}/discussions/{id_discussion}/messages` | participant du projet |
 | CU 1.2 Canal temps réel de la séance | WebSocket `/api/projets/{id_projet}/temps-reel` | participant du projet |
 | CU 1.2 Position, largeur et couleur des tables | `PATCH /api/projets/{id_projet}/disposition` | concepteur du projet |
 | CU 1.6 Ouvrir un projet | `GET /api/projets/{id_projet}` | participant du projet |

@@ -4,9 +4,8 @@ from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import text
 
-from app.schemas.discussions import DiscussionOuverture, Reponse
+from app.schemas.discussions import DiscussionOuverture
 from app.services.temps_reel import GestionnaireSeances
 from tests.conftest import EN_TETES_REFUSES, corps_import, diagramme_autre, en_tete, i
 from tests.test_retrait import _autre_projet
@@ -50,10 +49,6 @@ async def _ouvrir(client, monde, element="t_client", contenu="Pourquoi ?", qui="
     return r.json()
 
 
-async def _agir(client, monde, discussion, action, corps, qui="responsable"):
-    return await _appeler(client, monde, "POST", f"/{discussion['id_discussion']}/{action}", qui, corps)
-
-
 async def _lister(client, monde, suffixe=""):
     r = await _appeler(client, monde, "GET", suffixe)
     assert r.status_code == 200, r.text
@@ -86,8 +81,6 @@ def test_contenu_epure_et_borne():
     for contenu in ("", " \n\t ", "x" * 2001, None, 3):
         with pytest.raises(ValidationError):
             DiscussionOuverture(id_element="t", contenu=contenu)
-        with pytest.raises(ValidationError):
-            Reponse(contenu=contenu)
 
 
 # --- Ouvrir et lister (CU 2.8) ---------------------------------------------------------------------
@@ -237,90 +230,9 @@ async def test_ouvrir_caractere_nul(client_db, atelier, db_session, annonces):
     assert annonces == []
 
 
-# --- Répondre (CU 2.9) -----------------------------------------------------------------------------
-
-
-@integration
-async def test_repondre(client_db, atelier, annonces):
-    ouverte, autre = [await _ouvrir(client_db, atelier) for _ in range(2)]
-    annonces.clear()
-    r = await _agir(client_db, atelier, ouverte, "messages", {"contenu": " Parce que. "})
-    assert r.status_code == 201, r.text
-    fil = r.json()
-    premier, reponse = fil["messages"]
-    assert {**fil, "messages": [premier]} == ouverte
-    assert reponse["date_envoi"] > premier["date_envoi"]
-    assert {k: reponse[k] for k in ("nature", "contenu", "id_auteur", "auteur")} == {
-        "nature": "MESSAGE",
-        "contenu": "Parce que.",
-        "id_auteur": str(atelier["responsable"]),
-        "auteur": _login(atelier, "responsable"),
-    }
-    assert annonces == [{"type": "discussion", "discussion": fil}]
-    assert {d["id_discussion"]: d for d in await _lister(client_db, atelier)} == {
-        d["id_discussion"]: d for d in (fil, autre)
-    }
-
-
-@integration
-async def test_messages_dans_l_ordre_d_envoi(client_db, atelier):
-    ouverte = await _ouvrir(client_db, atelier, contenu="0")
-    for n in range(1, 6):
-        r = await _agir(client_db, atelier, ouverte, "messages", {"contenu": str(n)})
-    assert [m["contenu"] for m in r.json()["messages"]] == list("012345")
-
-
-@integration
-async def test_repondre_sur_un_element_supprime(client_db, atelier):
-    ouverte = await _ouvrir(client_db, atelier)
-    await _importer(client_db, atelier, diagramme_autre(), confirme_remplacement=True)
-    r = await _agir(client_db, atelier, ouverte, "messages", {"contenu": "Remplacée"})
-    assert r.status_code == 201
-    assert r.json()["element"]["supprime"] is True
-
-
-@integration
-async def test_repondre_dans_une_discussion_reglee(client_db, atelier, db_session, annonces):
-    ouverte = await _ouvrir(client_db, atelier)
-    annonces.clear()
-    reglee = text("UPDATE discussion SET statut = 'REGLEE' WHERE id_discussion = :d")
-    await db_session.execute(reglee, {"d": ouverte["id_discussion"]})
-    r = await _agir(client_db, atelier, ouverte, "messages", {"contenu": "Trop tard"})
-    assert _refus(r) == (409, "DISCUSSION_REGLEE")
-    assert await _nb_messages(db_session, atelier) == [(1,)]
-    assert annonces == []
-
-
-@integration
-@pytest.mark.parametrize("contenu", ["", "  ", "x" * 2001, "a\0b", None])
-async def test_repondre_contenu_invalide(client_db, atelier, db_session, contenu):
-    ouverte = await _ouvrir(client_db, atelier)
-    r = await _agir(client_db, atelier, ouverte, "messages", {"contenu": contenu})
-    assert r.status_code == 422
-    assert await _nb_messages(db_session, atelier) == [(1,)]
-
-
-# --- Agir sur un fil introuvable -------------------------------------------------------------------
-
-ACTIONS = ["messages"]
-
-
-@integration
-@pytest.mark.parametrize("action", ACTIONS)
-async def test_discussion_introuvable(client_db, atelier, db_session, action):
-    ouverte = await _ouvrir(client_db, atelier)
-    ailleurs = {**atelier, "projet": await _autre_projet(db_session, atelier)}
-    for monde, discussion in ((atelier, {"id_discussion": uuid4()}), (ailleurs, ouverte)):
-        r = await _agir(client_db, monde, discussion, action, {"contenu": "x"})
-        assert _refus(r) == (404, "DISCUSSION_INTROUVABLE")
-    r = await _agir(client_db, atelier, {"id_discussion": "pas-un-uuid"}, action, {"contenu": "x"})
-    assert r.status_code == 422
-    assert await _nb_messages(db_session, atelier) == [(1,)]
-
-
 # --- Droits ----------------------------------------------------------------------------------------
 
-ROUTES = [("GET", ""), ("POST", ""), *(("POST", f"/{uuid4()}/{action}") for action in ACTIONS)]
+ROUTES = [("GET", ""), ("POST", "")]
 
 
 @integration

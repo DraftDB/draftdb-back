@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from app.repositories import ContrainteViolee, Depots, ValeurRefusee
-from app.schemas.discussions import Discussion, DiscussionOuverture, Reponse
+from app.schemas.discussions import Discussion, DiscussionOuverture
 from app.services.ecritures import refuser_ecriture
 
 
@@ -41,29 +41,4 @@ async def ouvrir_discussion(
         id_discussion = await depots.discussions.ouvrir(ouverture.id_element, id_auteur, ouverture.contenu)
     except (ContrainteViolee, ValeurRefusee) as erreur:
         await refuser_ecriture(depots, erreur, "Discussion refusée")
-    return await _relire(depots, id_projet, id_discussion)
-
-
-async def _statut_verrouille(depots: Depots, id_projet: UUID, id_discussion: UUID) -> str:
-    """Verrouille le fil et renvoie son statut ; 404 s'il est inconnu ou d'un autre projet."""
-    statut = await depots.discussions.lire_statut(id_projet, id_discussion)
-    if statut is None:
-        raise _refus(404, "DISCUSSION_INTROUVABLE", "Cette discussion n'existe pas dans ce projet.")
-    return statut
-
-
-async def repondre(
-    depots: Depots,
-    id_projet: UUID,
-    id_discussion: UUID,
-    id_auteur: UUID,
-    reponse: Reponse,
-) -> Discussion:
-    """Ajoute un message à un fil ouvert (CU 2.9), même si son élément a été supprimé (RG-25)."""
-    if await _statut_verrouille(depots, id_projet, id_discussion) == "REGLEE":  # RG-27
-        raise _refus(409, "DISCUSSION_REGLEE", "Cette discussion est réglée : la rouvrir pour y répondre.")
-    try:
-        await depots.discussions.ajouter_message(id_discussion, id_auteur, reponse.contenu)
-    except (ContrainteViolee, ValeurRefusee) as erreur:
-        await refuser_ecriture(depots, erreur, "Message refusé")
     return await _relire(depots, id_projet, id_discussion)
