@@ -243,6 +243,7 @@ uv run pytest tests/test_x.py -v           # un fichier
   `develop` et `main` : elle doit être verte avant le merge. Lancer quand même `uv run pytest` avant d'ouvrir la PR.
 - Release : un tag `v*` poussé sur `main` crée la release GitHub (`.github/workflows/release.yml`). La version affichée
   par Swagger (`version=` dans `app/main.py`) doit suivre le tag.
+- Un push sur `develop` ou `main`, ou un tag `v*`, publie l'image sur `ghcr.io` si tous les jobs de la CI sont verts.
 
 ## Périmètre et interdits
 

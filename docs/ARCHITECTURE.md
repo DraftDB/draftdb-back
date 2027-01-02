@@ -652,7 +652,7 @@ Corps d'erreur : `{"detail": …}`.
 | Modèles ORM | Tous les services utilisent les modèles (DRAFTDB-130). Aucune relation (`relationship()`) n'est encore déclarée : elles s'ajoutent quand un service en a besoin. Les tests préparent encore leurs données en SQL direct (`text()`), ce qui est voulu : ils vérifient la base indépendamment du code testé. |
 | Doublons | `importer.py` et `tables.py` traduisent chacun les lignes de `construire_lignes` (clés `id`, `projet`, `x`, `y`…) vers les attributs des modèles ; les clés ChartDB d'une relation sont écrites dans `lecture._relations` et `tables._liens_de_la_table` (d'où le `pylint: disable=duplicate-code` de `tables.py`). À factoriser dans un commit `[REFACTOR]`. |
 | Coût de l'état avant | `supprimer_table` relit tout le diagramme du projet pour en extraire une table : simple, mais à optimiser si les schémas grossissent. |
-| Intégration continue | GitHub Actions : linters, `pytest` et tests e2e à chaque PR (`ci.yml`), release à chaque tag `v*` (`release.yml`). Pas encore de déploiement automatique. |
+| Intégration continue | GitHub Actions : linters, `pytest` et tests e2e à chaque PR (`ci.yml`), release à chaque tag `v*` (`release.yml`). Image Docker publiée sur `ghcr.io` à chaque push sur `develop` ou `main` et à chaque tag `v*`, si tous les jobs sont verts (job `publier-image`). Pas encore de déploiement automatique. |
 
 ---
 
