@@ -1,4 +1,4 @@
-# Matrice de recette : cahiers des sprints 1 et 2, et tests automatisés
+# Matrice de recette : cahiers de recette et tests automatisés
 
 Ce document relie, pour chaque cas d'utilisation (CU) traité, **chaque test du cahier de recette** au test qui
 l'automatise. Il sert de référence pour la recette : on y voit ce qui est rejoué automatiquement, ce qui reste à jouer
@@ -9,11 +9,35 @@ l'automatise. Il sert de référence pour la recette : on y voit ce qui est rejo
   viennent **pas** de `docs/CONTRAT_API.md`, qui décrit le code. Seule exception, signalée dans chaque fichier : la
   **forme des requêtes** que le dossier laisse « à valider » (corps du PATCH du CU 2.2, route et corps du CU 3.1),
   lue dans le code.
-- **Périmètre** : les CU dont la route est dans `develop`, soit les CU 1.1, 1.5, 1.6, 2.1 et 2.3 (sprint 1) et les
-  CU 2.2, 2.4 et 3.1 (sprint 2). Les CU **3.2** (route livrée, tests à écrire) et **3.3** (calcul fait
-  dans le navigateur) ne sont pas encore traités ici. Le CU **2.5** a des tests, mais pas de cahier. Le CU **1.2** a des tests, mais son
-  cahier (DRAFTDB-104) n'est pas encore disponible. Il en est de même des CU **1.3** (cahier DRAFTDB-108) et **1.4**
-  (cahier DRAFTDB-112).
+- **Périmètre** : les 19 CU réalisés dans `develop`. Ceux du sprint 4 (2.8 à 2.11, 3.4 à 3.7) seront ajoutés avec leur code.
+
+## Cahiers exécutés le 02/01/2027
+
+Les cahiers des CU 0.1 à 0.3, 1.2 à 1.4, 2.4 (modifier et supprimer une relation), 2.5 à 2.7, 3.2 et 3.3 ont été exécutés contre un vrai
+serveur et dans l'éditeur (Firefox), sur `develop` (back `2475449`, front `2724024`). Les PDF sont gardés hors du dépôt, avec
+ceux des sprints 1 et 2. Leurs tests sont distincts de ceux de `e2e/` : ici, les tests de ces CU restent nommés `test_extra_…`.
+
+| CU | Titre | Ticket | Tests | OK | KO |
+|---|---|---|---|---|---|
+| 0.1 | Créer un compte | DRAFTDB-5 | 14 | 14 | 0 |
+| 0.2 | S'authentifier | DRAFTDB-6 | 15 | 15 | 0 |
+| 0.3 | Modifier son mot de passe | DRAFTDB-7 | 13 | 13 | 0 |
+| 1.2 | Inviter un participant | DRAFTDB-9 | 15 | 15 | 0 |
+| 1.3 | Modifier les rôles d'un participant | DRAFTDB-10 | 17 | 17 | 0 |
+| 1.4 | Retirer un participant | DRAFTDB-11 | 14 | 14 | 0 |
+| 2.4 | Modifier une relation | DRAFTDB-84 | 13 | 12 | 1 |
+| 2.4 | Supprimer une relation | DRAFTDB-85 | 12 | 12 | 0 |
+| 2.5 | Vérifier la cohérence du schéma | DRAFTDB-18 | 15 | 11 | 4 |
+| 2.6 | Demander la main | DRAFTDB-19 | 13 | 13 | 0 |
+| 2.7 | Rendre la main | DRAFTDB-21 | 14 | 14 | 0 |
+| 3.2 | Consulter une version antérieure | DRAFTDB-23 | 9 | 9 | 0 |
+| 3.3 | Comparer deux versions | DRAFTDB-27 | 9 | 9 | 0 |
+| **Total** | 13 cahiers | | **173** | **168** | **5** |
+
+Les tests KO sont des écarts connus entre le dossier et le code, décrits dans [`API.md`](API.md), § 6.
+
+**Sans test e2e** : CU 3.2 (consulter une version). Il est couvert par `tests/test_consultation_version.py`, par les tests du
+CU 3.1 qui relisent une version, et par son cahier de recette.
 
 ## Lire ce document
 
@@ -51,8 +75,8 @@ cahier) ou `test_extra_…` (cas ajouté, absent du cahier). Pour jouer un test 
 ## CU 0.1 à 0.3 · Comptes et connexion
 
 Fichiers : `e2e/test_cu_0_1_creer_compte.py`, `test_cu_0_2_s_authentifier.py`, `test_cu_0_3_modifier_mot_de_passe.py` ·
-Routes : `/api/auth/…` et `GET /api/projets` · Dossier V1.6 : § 4.1 à 4.3. Le dossier n'a pas de cahier de recette pour ces
-CU : tous les cas sont en `test_extra_…`, à y reporter. Côté navigateur : `auth.spec.ts` du dépôt front.
+Routes : `/api/auth/…` et `GET /api/projets` · Dossier V1.6 : § 4.1 à 4.3. Tous les cas sont en
+`test_extra_…`. Côté navigateur : `auth.spec.ts` du dépôt front.
 
 ---
 
@@ -316,8 +340,7 @@ Cas ajoutés :
 | `test_extra_instantane_fige_apres_modification_du_schema` | Une modification ultérieure ne change pas l'instantané | RG-17, RG-18 |
 | `test_extra_projet_inexistant` | Projet inexistant : 404 | cohérence CU 1.5, 1.6, 2.2, 2.4 |
 
-Non couvert : les longueurs maximales du nom et de la description (le dossier ne les précise pas), la prise de main
-(RG-29), la diffusion en temps réel, la performance d'un instantané de 1 Mo.
+Non couvert : les longueurs maximales du nom et de la description (le dossier ne les précise pas), la performance d'un instantané de 1 Mo.
 Le test 10 a été **vérifié** en retirant le verrou `FOR UPDATE` sur une copie du serveur : il échoue alors (2 essais sur 5).
 
 ---
@@ -329,8 +352,8 @@ Fichiers : `e2e/test_cu_1_2_inviter.py` , `e2e/test_cu_1_2_temps_reel.py` (canal
 `e2e/test_cu_1_2_disposition.py` (position et couleur) et
 `e2e/test_cu_1_2_ephemeres.py` (présence, déplacements en direct, curseurs)
 
-`e2e/test_cu_1_2_inviter.py` · Routes : `POST /api/projets/{id_projet}/participants` · Cahier DRAFTDB-104
-**non disponible** : tous les cas sont `extra`, et les attendus viennent de la matrice des droits, de RG-06 et du
+`e2e/test_cu_1_2_inviter.py` · Routes : `POST /api/projets/{id_projet}/participants` · Cahier DRAFTDB-104,
+écrit après ces tests : tous les cas sont `extra`, et les attendus viennent de la matrice des droits, de RG-06 et du
 contrat proposé (le dossier ne détaille pas ce CU).
 
 | Test API | Ce qu'il vérifie | Règles |
@@ -362,7 +385,7 @@ contrat proposé (le dossier ne détaille pas ce CU).
 ## CU 1.3 · Modifier les rôles d'un participant
 
 Fichiers : `e2e/test_cu_1_3_modifier_roles.py` et `e2e/test_cu_1_3_transmettre_responsable.py` · Routes :
-`PATCH …/participants/{id_utilisateur}` et `PUT …/responsable` · Cahier DRAFTDB-108 **non disponible** : tous les cas
+`PATCH …/participants/{id_utilisateur}` et `PUT …/responsable` · Cahier DRAFTDB-108, écrit après ces tests : tous les cas
 sont `extra`, et les attendus viennent du § 4.3 (document « CU 1.3 V2.1 »). La prise de main est insérée en SQL,
 pour ne pas dépendre du CU 2.6.
 
@@ -385,7 +408,7 @@ Non couvert : le contrôle « au moins un rôle » fait par l'éditeur.
 ## CU 1.4 · Retirer un participant
 
 Fichier : `e2e/test_cu_1_4_retirer_participant.py` · Route : `DELETE …/participants/{id_utilisateur}` · Cahier
-DRAFTDB-112 **non disponible** : tous les cas sont `extra`, et les attendus viennent du § 4.4. La prise de main est
+DRAFTDB-112, écrit après ces tests : tous les cas sont `extra`, et les attendus viennent du § 4.4. La prise de main est
 insérée en SQL, pour ne pas dépendre du CU 2.6.
 
 | Test API | Ce qu'il vérifie | Règles |
@@ -404,7 +427,7 @@ retirée restent en base, mais le nom d'un auteur retiré n'est donné par aucun
 
 ## CU 2.5 · Vérifier la cohérence du schéma
 
-Fichier : `e2e/test_cu_2_5_verifier_coherence.py` · Route : `GET …/coherence` (contrat, § 3.23) · Pas de cahier : tous les
+Fichier : `e2e/test_cu_2_5_verifier_coherence.py` · Route : `GET …/coherence` (contrat, § 3.23) · Cahier écrit après ces tests : tous les
 cas sont `extra`, et les attendus viennent du cahier des charges (§ 3.3.5).
 
 | Test API | Ce qu'il vérifie | Règles |
@@ -418,7 +441,7 @@ Chaque règle est détaillée dans `tests/test_coherence.py`. Non couvert ici : 
 
 ## CU 2.6 · Demander la main
 
-Fichier : `e2e/test_cu_2_6_demander_la_main.py` · Routes : `…/main` (contrat, § 3.21) · Pas de cahier : tous les cas sont
+Fichier : `e2e/test_cu_2_6_demander_la_main.py` · Routes : `…/main` (contrat, § 3.21) · Cahier écrit après ces tests : tous les cas sont
 `extra`, et les attendus viennent du cahier des charges et des règles RG-28 et RG-29.
 
 | Test API | Ce qu'il vérifie | Règles |
@@ -432,7 +455,7 @@ Fichier : `e2e/test_cu_2_6_demander_la_main.py` · Routes : `…/main` (contrat,
 
 ## CU 2.7 · Rendre la main
 
-Fichier : `e2e/test_cu_2_7_rendre_la_main.py` · Route : `DELETE …/main` · Pas de cahier non plus.
+Fichier : `e2e/test_cu_2_7_rendre_la_main.py` · Route : `DELETE …/main` · Cahier écrit après ces tests.
 
 | Test API | Ce qu'il vérifie | Règles |
 |---|---|---|
@@ -461,7 +484,8 @@ serveur dont la base est injoignable ; ils n'ont pas besoin de la pile e2e.
 3. **Le bilan** compte une colonne « Manuel » en plus de Total, OK, KO et Reporté, pour que les tests non
    automatisables ne soient pas comptés comme reportés. Un écart connu entre le dossier et le code serait marqué
    `xfail` (compté KO dans le bilan) ; il n'y en a aucun aujourd'hui.
-4. **Les tests « Reporté » du sprint 1** peuvent être rejoués côté API ; côté éditeur, ils attendent le login.
+4. **Les tests « Reporté » du sprint 1** peuvent être rejoués côté API et dans l'éditeur, qui demande maintenant de se
+   connecter.
 5. **CU 2.4 : le 404 n'est pas au contrat** (`test_extra_projet_inexistant`). Le § 4.7.12 ne liste que 201, 401, 403 et
    422 ; le code répond 404 pour un projet inexistant, comme les CU 1.5 et 1.6. Le test suit le code : à ajouter au
    dossier, § 4.7.7 et § 4.7.12.
@@ -495,4 +519,4 @@ serveur dont la base est injoignable ; ils n'ont pas besoin de la pile e2e.
 15. **CU 3.1 : version sans changement ou schéma vide** : acceptée (201), « à valider » au § 4.9.7 ; le test 8 suit le
     dossier.
 16. **CU 3.2 est livré** (listes et consultation d'une version, `GET …/versions` et `GET …/versions/{id_version}`) : ses
-    tests e2e ne sont pas encore écrits. Le catalogue (12 tests) est dans `CONTEXTE_RECETTE_SPRINT2.md`.
+    tests e2e et son cahier ne sont pas encore écrits.

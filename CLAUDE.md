@@ -47,7 +47,8 @@ des fichiers `.sql`.
 | `README.md` | Présentation, installation (Windows compris), lancement, configuration, tests, dépannage, licence |
 | `docs/ARCHITECTURE.md` | Organisation du code, couches, transactions, droits, base de données, flux, tests, limites |
 | `docs/CONTRAT_API.md` | Contrat de chaque route : entrées, sorties, erreurs, exemples réels |
-| `docs/API.md` | Vue d'ensemble : routes, droits, exigences du client, ce qui reste à faire |
+| `docs/API.md` | Vue d'ensemble : routes, droits, exigences du client, écarts connus, ce qui reste à faire |
+| `docs/RECETTE.md` | Cahiers de recette et tests automatisés qui les rejouent |
 | `docs/*.pdf` | Cahier des charges, étude de faisabilité, dossier de conception, soutenance |
 | `LICENSE` | GNU AGPL-3.0 |
 
@@ -61,7 +62,7 @@ des fichiers `.sql`.
 | Base de l'application | PostgreSQL 16, lancée par `docker-compose.yml` (port hôte **5433**) |
 | Tests | pytest (+ pytest-asyncio), `httpx.AsyncClient`, vraie base PostgreSQL |
 | Temps réel | WebSocket de FastAPI, messages JSON (**sans Yjs**) : REST écrit, le canal diffuse. Séances en mémoire, une seule instance |
-| Sprints suivants | Docker et Jenkins (livraison) |
+| Livraison | `Dockerfile` et `docker-compose.demo.yml` (base, API, front) ; CI par GitHub Actions. Pas encore de déploiement |
 
 ## Structure du dépôt
 
@@ -71,6 +72,7 @@ app/
   config.py          configuration lue dans .env (connexion base, pool, taille max d'un import)
   database.py        DBEngine (engine asynchrone, asyncpg, dépendance de portée « lifespan ») + get_session_async : une session par requête, validée à la fin de la route (annulée sur erreur)
   security.py        get_current_user : identification par le JWT d'accès (en-tête Authorization: Bearer)
+  jetons.py          JWT et refresh tokens ; mots_de_passe.py : empreintes Argon2
   diffusion.py       accès des routes aux séances temps réel
   routers/           une route par sujet (auth, coherence, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, tables, temps_reel, versions)
   services/          logique métier (acces, auth, coherence, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, tables, temps_reel, versions) : AUCUNE requête SQL
@@ -141,7 +143,8 @@ uv run pytest tests/test_x.py -v           # un fichier
 - **Identification** : JWT d'accès de 5 minutes (`Authorization: Bearer`, 401 sinon), vérifié sans lire la base ; refresh
   token à usage unique dans un cookie `HttpOnly`. Un échec de connexion est renvoyé (`Refus`), jamais levé : une
   `HTTPException` annulerait son enregistrement.
-- **Ordre des contrôles** : 401, puis 403 (droits), puis 404/422/409. Les droits sont vérifiés avant de valider
+- **Ordre des contrôles** : 401, 404 (projet), 403 (droits), 409 `MAIN_DETENUE`, 422 (corps), puis 404 (élément), 422
+  (règles) et 409 (confirmation). Les droits sont vérifiés avant de valider
   le corps (voir `projet_modifiable` dans `app/routers/tables.py`).
 - **Erreurs** : `{"detail": ...}`. Liste pour une validation du corps, texte ou objet pour une erreur métier.
   Confirmation requise : **409** `{"detail": {"code": "CONFIRMATION_REQUISE", ...}}`, rien n'est modifié.
@@ -252,11 +255,13 @@ uv run pytest tests/test_x.py -v           # un fichier
 ## Documents de référence
 
 Cahier des charges (le « quoi », EX-01 à EX-17), étude de faisabilité, **dossier d'architecture et de
-conception** (le « comment » : modèles, cas d'utilisation, contrats de l'API). La version à jour est la **V1.2**
-(chapitres 4 et 5 : détail des cas d'utilisation et spécifications techniques).
+conception** (le « comment » : modèles, cas d'utilisation, contrats de l'API). La version à jour est la **V1.8**
+(chapitres 4 et 5 : détail des cas d'utilisation et spécifications techniques), gardée hors du dépôt ; les PDF de `docs/` sont
+des versions plus anciennes.
 
 ## Calendrier et suivi
 
 Méthode Scrum, 4 sprints : S1 du 04/11 au 26/11/2026 (revue le 26/11), S2 jusqu'au 10/12, S3 jusqu'au 06/01
-(comité de pilotage le 16/12, version V1), S4 du 07/01 au 15/01/2027 (recette). Le suivi des tickets est dans
+(comité de pilotage le 16/12, version V1), S4 du 07/01 au 15/01/2027 (recette). Le sprint 4 reprend les CU 2.8 à 2.11 et
+3.4 à 3.7, qui ne sont pas dans `develop`. Le suivi des tickets est dans
 Jira ; **l'état d'avancement se lit dans Jira, dans les PR ouvertes et dans `docs/API.md`**, pas ici.
