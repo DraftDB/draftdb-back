@@ -1,7 +1,7 @@
 # DraftDB — API (back-end)
 
 ![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.162-009688?logo=fastapi&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.168-009688?logo=fastapi&logoColor=white)
 ![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
 ![SQLAlchemy 2](https://img.shields.io/badge/SQLAlchemy-2.1-D71F00?logo=sqlalchemy&logoColor=white)
 ![Pydantic 2](https://img.shields.io/badge/Pydantic-2-E92063?logo=pydantic&logoColor=white)
@@ -26,23 +26,27 @@ L'éditeur de schémas est **ChartDB** (projet open source, voir [Licence](#lice
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Organisation du code, règles entre les couches, transactions, base de données, tests, décisions |
 | [`docs/CONTRAT_API.md`](docs/CONTRAT_API.md) | Contrat détaillé de chaque route : entrées, sorties, erreurs, exemples réels |
 | [`docs/API.md`](docs/API.md) | Vue d'ensemble : routes, droits, correspondance avec les exigences du client, ce qui reste à faire |
-| [`docs/RECETTE.md`](docs/RECETTE.md) | Matrice de recette : chaque test des cahiers des sprints 1 et 2 relié au test automatisé qui le rejoue |
+| [`docs/RECETTE.md`](docs/RECETTE.md) | Recette : cahiers de chaque cas d'utilisation et tests automatisés qui les rejouent |
 | [`CLAUDE.md`](CLAUDE.md) | Consignes de travail pour Claude Code (règles, conventions, commandes) |
 | [`db/01_schema.sql`](db/01_schema.sql) | Schéma de la base : **source de vérité** |
 | [`.env.example`](.env.example) | Variables de configuration |
-| [`docs/`](docs/) | Cahier des charges, étude de faisabilité, dossier de conception (chapitres 1 à 3, V1.1), présentation de soutenance (PDF) |
-| [`docs/MODIFICATIONS_DOSSIER_V1.3.md`](docs/MODIFICATIONS_DOSSIER_V1.3.md) | Modifications prévues pour la V1.3 du dossier de conception |
+| [`docs/`](docs/) | Cahier des charges, étude de faisabilité, dossier de conception (chapitres 1 à 3 en V1.1, complet en V1.3 ; la version à jour, V1.8, est hors du dépôt), présentation de soutenance (PDF) |
+| [`docs/MODIFICATIONS_DOSSIER_V1.3.md`](docs/MODIFICATIONS_DOSSIER_V1.3.md) | Historique : modifications apportées par la V1.3 du dossier de conception |
 | [`.github/workflows/`](.github/workflows/) | Intégration continue (tests) et création des releases |
 
 ---
 
 ## Où en est le projet
 
-Les cas d'utilisation suivants sont réalisés côté serveur.
+Au 02/01/2027, **19 cas d'utilisation sur 27** sont réalisés sur `develop`. Le tableau donne ceux qui passent par le serveur ;
+la comparaison de deux versions (CU 3.3) est calculée dans l'éditeur, à partir des routes du CU 3.2.
 
 | Cas d'utilisation | Route | Droits |
 |---|---|---|
 | Santé de l'API | `GET /api/health` | public |
+| CU 0.1 Créer un compte | `POST /api/auth/inscription` | public |
+| CU 0.2 S'authentifier, lister mes projets | `POST /api/auth/connexion`, `…/rafraichir`, `…/deconnexion`, `GET /api/projets` | public ; liste : utilisateur identifié |
+| CU 0.3 Modifier son mot de passe | `PUT /api/auth/mot-de-passe` | utilisateur identifié |
 | CU 1.1 Créer un projet | `POST /api/projets` | utilisateur identifié |
 | CU 1.2 Inviter un participant, lister les participants | `POST` et `GET /api/projets/{id_projet}/participants` | responsable ; liste : participant |
 | CU 1.3 Modifier les rôles d'un participant | `PATCH /api/projets/{id_projet}/participants/{id_utilisateur}` | responsable du projet |
@@ -65,9 +69,11 @@ Les cas d'utilisation suivants sont réalisés côté serveur.
 | CU 3.1 Créer une version nommée | `POST /api/projets/{id_projet}/versions` | responsable du projet |
 | CU 3.2 Lister les versions, consulter une version antérieure | `GET /api/projets/{id_projet}/versions` et `…/versions/{id_version}` | participant du projet |
 
-Les comptes (création, connexion, mot de passe : CU 0.1 à 0.3) sont sous `/api/auth` ; `GET /api/projets` liste mes projets.
-Le détail des routes est dans [`docs/CONTRAT_API.md`](docs/CONTRAT_API.md), la liste de ce qui reste à faire dans
-[`docs/API.md`](docs/API.md).
+**Prévus au sprint 4**, pas encore dans `develop` : les discussions (CU 2.8 à 2.11), la soumission et l'approbation d'une version
+(CU 3.4 et 3.5), le script de migration et l'export SQL par le serveur (CU 3.6 et 3.7).
+
+Le détail des routes est dans [`docs/CONTRAT_API.md`](docs/CONTRAT_API.md), la liste de ce qui reste à faire et les
+écarts connus avec le dossier dans [`docs/API.md`](docs/API.md).
 
 ---
 
@@ -315,6 +321,7 @@ uv run pytest --cov
 - Chaque test d'intégration s'exécute dans une **transaction annulée** à la fin : aucune donnée ne reste en base.
 - Les tests unitaires (validation des objets ChartDB, traduction en lignes de tables) tournent **sans base**.
 - Un test précis : `uv run pytest tests/test_table_ajout.py -v --cov`.
+- Au 02/01/2027 : 908 tests ici, et 228 tests de bout en bout (224 passent, 4 sont à jouer dans l'éditeur).
 
 La stratégie de test est détaillée dans [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#tests).
 
@@ -426,6 +433,9 @@ app/
   config.py        configuration lue dans .env
   database.py      connexion PostgreSQL asynchrone (asyncpg), une session par requête, validée à la fin de la route ; engine créé au démarrage (dépendance de portée « lifespan »)
   security.py      identification de l'utilisateur (JWT d'accès)
+  jetons.py        JWT et refresh tokens
+  mots_de_passe.py empreintes Argon2
+  diffusion.py     envoi des modifications aux participants connectés
   routers/         une route par sujet : auth, coherence, disposition, health, imports, ouverture, participants, prise_de_main, projets, relations, tables, temps_reel, versions
   services/        logique métier (aucune requête SQL) : acces, auth, coherence, disposition, ecritures, gardien_main, importer, lecture, modification_table, participants, prise_de_main, projets, relations, tables, temps_reel, versions
   repositories/    persistance : les requêtes SQL, un dépôt par domaine (projets, schéma, colonnes, relations, historique, versions…)
@@ -511,7 +521,7 @@ lancé, ou le terminal a été ouvert avant l'installation (en ouvrir un nouveau
 - Messages de commit : ils commencent par la clé Jira, par exemple `DRAFTDB-43 ajoute la route de suppression d'une table`.
 - Toute modification passe par une **pull request vers `develop`**, relue par un autre membre de l'équipe back
   (GitHub exige des approbations avant le merge).
-- Avant une PR : `python -m pytest`, et mettre à jour la documentation (`docs/CONTRAT_API.md`, `docs/API.md`) si une
+- Avant une PR : `uv run pytest` et `uv run task check`, et mettre à jour la documentation (`docs/CONTRAT_API.md`, `docs/API.md`) si une
   route change.
 - Sur la PR, le job `tests` de l'intégration continue doit être **vert** avant le merge.
 - Chaque PR doit obligatoirement valider les tests de qualité de code.

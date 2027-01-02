@@ -4,7 +4,8 @@ Ce document répond à trois questions : **comment on utilise l'API**, **quelles
 du client elles répondent**. Le détail de chaque route (entrées, sorties, erreurs, exemples) est dans
 [`CONTRAT_API.md`](CONTRAT_API.md) ; la construction du code est dans [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
-État au 29/12/2026 (sprint 3) : **12 cas d'utilisation sur 27** sont réalisés côté serveur.
+État au 02/01/2027, sur `develop` : **19 cas d'utilisation sur 27** sont réalisés (18 avec le serveur ; le CU 3.3 est calculé
+dans l'éditeur à partir des routes du CU 3.2). Les 8 autres, CU 2.8 à 2.11 et 3.4 à 3.7, sont prévus au sprint 4.
 
 ---
 
@@ -178,19 +179,19 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 
 | Exigence | Résumé | Prio. | Cas d'utilisation | État | Ce qui existe |
 |---|---|---|---|---|---|
-| EX-01 | Travail simultané sans perte, même après coupure | Must | CU 2.1 à 2.4 | 🟡 | Ajout, modification et suppression de table et de relation côté serveur, numérotés sous verrou ; diffusion aux autres participants faite ; reprise après coupure côté front |
+| EX-01 | Travail simultané sans perte, même après coupure | Must | CU 2.1 à 2.4 | ✅ | Ajout, modification et suppression de table et de relation, numérotés sous verrou ; diffusion aux autres participants ; l'éditeur relit le projet après une coupure |
 | EX-03 | Script de migration exécutable sans retouche | Must | CU 3.6 | ⬜ | |
 | EX-04 | Voir avant migration ce qui sera supprimé ou perdu | Must | CU 3.6 | ⬜ | |
-| EX-06 | Modifications visibles chez les autres sans attente | Must | CU 2.1, 2.2 | 🟡 | Modifications du schéma et des positions diffusées par le canal ; reprise après coupure côté front |
+| EX-06 | Modifications visibles chez les autres sans attente | Must | CU 2.1, 2.2 | ✅ | Modifications du schéma et des positions diffusées par le canal et appliquées par l'éditeur sans recharger |
 | EX-08 | Seules les personnes invitées accèdent au projet | Must | CU 0.1 à 0.3, 1.1 à 1.4, 1.6 | ✅ | Contrôle d'accès par projet (403) ; comptes, connexion et mot de passe (CU 0.1 à 0.3) ; invitation d'un compte existant (CU 1.2) ; changement de rôles et transmission (CU 1.3) ; retrait d'un participant (CU 1.4) |
 | EX-09 | Exporter le schéma pour le réutiliser | Must | CU 3.7 | ⬜ | |
 | EX-14 | Démarrer un projet depuis le dump d'une base existante | Must | CU 1.5 | ✅ | `POST …/import` |
 | EX-15 | Migration produite uniquement depuis une version approuvée | Must | CU 3.4 à 3.6 | ⬜ | |
-| EX-02 | Voir qui travaille et sur quelle partie | Should | CU 2.1, 2.2 | 🟡 | Connectés, élément sélectionné et curseurs relayés par le canal ; affichage côté front |
+| EX-02 | Voir qui travaille et sur quelle partie | Should | CU 2.1, 2.2 | ✅ | Connectés, table sélectionnée et curseurs relayés par le canal et affichés dans l'éditeur |
 | EX-05 | Être prévenu quand une modification pose problème | Should | CU 2.1 à 2.5 | ✅ | Avertissements « table sans clé primaire » (ajout et modification), « relation incompatible » (modification), types incompatibles ou différents, relation en double et relation réflexive (ajout et modification d'une relation), clé étrangère ajoutée ou retirée (modification d'une relation), mots réservés et noms à protéger (ajout et import), types inconnus (import) ; vérification complète du schéma à la demande (`GET …/coherence`) |
-| EX-07 | Retrouver l'état du schéma à une date antérieure | Should | CU 1.6, 3.1 à 3.3 | 🟡 | Ouverture du dernier état ; création, liste et consultation des versions nommées (CU 3.1, 3.2) ; comparaison à faire (CU 3.3) |
+| EX-07 | Retrouver l'état du schéma à une date antérieure | Should | CU 1.6, 3.1 à 3.3 | ✅ | Ouverture du dernier état ; création, liste et consultation des versions nommées (CU 3.1, 3.2) ; comparaison dans l'éditeur (CU 3.3). Reprendre une ancienne version comme état courant n'est pas réalisé |
 | EX-10 | Commenter une table ou une colonne | Should | CU 2.8, 2.9 | ⬜ | |
-| EX-16 | Prendre la main | Should | CU 2.6, 2.7 | 🟡 | Côté serveur : demander, accepter, refuser, rendre, retirer ; écritures des autres refusées ; affichage à faire côté front |
+| EX-16 | Prendre la main | Should | CU 2.6, 2.7 | ✅ | Demander, accepter, refuser, annuler, rendre, retirer ; écritures des autres refusées par le serveur, éditeur en lecture seule pour eux |
 | EX-17 | La séance n'est pas bloquée si celui qui a la main part | Should | CU 2.6 | ✅ | Main libérée après 30 s sans connexion |
 | EX-11 | Répondre à un commentaire et clôturer une discussion | Could | CU 2.9 à 2.11 | ⬜ | |
 | EX-12 | Discussion conservée si l'élément est renommé ou supprimé | Could | CU 2.8 | ⬜ | |
@@ -204,16 +205,16 @@ cahier des charges. Légende : ✅ réalisé, 🟡 partiel, ⬜ à faire.
 
 | Processus | Cas d'utilisation | État |
 |---|---|---|
-| **P0** Accéder à l'application | 0.1 Créer un compte · 0.2 S'authentifier · 0.3 Modifier son mot de passe | ⬜ |
+| **P0** Accéder à l'application | **0.1 Créer un compte** ✅ · **0.2 S'authentifier** ✅ · **0.3 Modifier son mot de passe** ✅ | 3 sur 3 |
 | **P1** Mettre en place un projet | **1.1 Créer un projet** ✅ · **1.2 Inviter un participant** ✅ · **1.3 Modifier les rôles** ✅ · **1.4 Retirer un participant** ✅ · **1.5 Importer le dump** ✅ · **1.6 Ouvrir un projet** ✅ | 6 sur 6 |
-| **P2** Concevoir le schéma en atelier | **2.1 Ajouter une table** ✅ · **2.2 Modifier une table et ses colonnes** ✅ · **2.3 Supprimer une table** ✅ · **2.4 Relier deux tables** ✅ (création, modification et suppression) · **2.5 Vérifier la cohérence** ✅ · **2.6 Demander la main** ✅ · **2.7 Rendre la main** ✅ (côté serveur) · 2.8 à 2.11 Discussions ⬜ | 7 sur 11 |
-| **P3** Valider et livrer une évolution | **3.1 Créer une version nommée** ✅ · **3.2 Consulter une version antérieure** ✅ · 3.3 Comparer ⬜ · 3.4 Soumettre ⬜ · 3.5 Approuver ou refuser ⬜ · 3.6 Générer le script de migration ⬜ · 3.7 Exporter en SQL ⬜ | 2 sur 7 |
+| **P2** Concevoir le schéma en atelier | **2.1 Ajouter une table** ✅ · **2.2 Modifier une table et ses colonnes** ✅ · **2.3 Supprimer une table** ✅ · **2.4 Relier deux tables** ✅ (création, modification et suppression) · **2.5 Vérifier la cohérence** ✅ · **2.6 Demander la main** ✅ · **2.7 Rendre la main** ✅ · 2.8 à 2.11 Discussions ⬜ | 7 sur 11 |
+| **P3** Valider et livrer une évolution | **3.1 Créer une version nommée** ✅ · **3.2 Consulter une version antérieure** ✅ · **3.3 Comparer** ✅ (dans l'éditeur) · 3.4 Soumettre ⬜ · 3.5 Approuver ou refuser ⬜ · 3.6 Générer le script de migration ⬜ · 3.7 Exporter en SQL ⬜ | 3 sur 7 |
 
 ---
 
 ## 5. Temps réel
 
-**Partiel.** Principe : **REST écrit, WebSocket diffuse** (JSON, sans Yjs), avec des séances en mémoire : le serveur doit
+Principe : **REST écrit, WebSocket diffuse** (JSON, sans Yjs), avec des séances en mémoire : le serveur doit
 tourner en **une seule instance**. Le canal est décrit dans [`CONTRAT_API.md`](CONTRAT_API.md), § 3.16.
 
 - Fait : connexion au canal, liste des connectés, arrivées et départs, annonce d'une invitation, diffusion des
@@ -229,5 +230,16 @@ tourner en **une seule instance**. Le canal est décrit dans [`CONTRAT_API.md`](
 
 ## 6. Ce qui reste à faire côté API
 
-Dans l'ordre où le dossier les place : discussions (CU 2.8 à 2.11), comparaison, soumission et approbation des versions (CU 3.3 à 3.5),
-génération des scripts de migration et export SQL (CU 3.6 et 3.7).
+**Prévu au sprint 4**, dans l'ordre du dossier : discussions (CU 2.8 à 2.11), soumission et approbation d'une version (CU 3.4
+et 3.5), script de migration et export SQL par le serveur (CU 3.6 et 3.7). Les tables correspondantes (`discussion`,
+`message`, `decision`, `script_sql`) existent déjà dans `db/01_schema.sql`, mais aucune route ne s'en sert.
+
+**Écarts connus avec le dossier de conception**, à reprendre :
+
+| CU | Le dossier demande | Le serveur fait |
+|---|---|---|
+| 2.4, modifier une relation | Mêmes valeurs qu'avant : 200 sans rien écrire | Une opération est quand même enregistrée |
+| 2.5, cohérence | `COLONNE_ORPHELINE` pour toute colonne sans clé, relation ni index | Seulement si le nom de la colonne évoque une autre table (`client_id`) |
+| 2.5, cohérence | Avertissement `TYPE_INCONNU` | Donné à l'import, pas par la vérification |
+| 2.5, cohérence | Vue sans clé primaire signalée comme une table | Une vue n'est pas signalée |
+| 2.5, cohérence | Vérification inscrite au journal d'activité | Rien n'est écrit |

@@ -4,7 +4,8 @@ Ce document explique **comment le serveur est construit** : où est quoi, qui a 
 requête traverse le code, et pourquoi certains choix ont été faits. Pour le **contrat** des routes, voir
 [`CONTRAT_API.md`](CONTRAT_API.md) ; pour la liste de ce qui est fait ou non, voir [`API.md`](API.md).
 
-Le dossier de conception (chapitres 4 et 5, version 1.2) fait foi. Ce document le complète avec ce qui a été réalisé.
+Le dossier de conception (chapitres 4 et 5, version 1.8) fait foi. Ce document le complète avec ce qui a été réalisé. Certains
+numéros de paragraphe cités sont ceux des versions précédentes du dossier.
 
 ---
 
@@ -37,6 +38,9 @@ app/
                          l'arrêt), get_session_async : une AsyncSession par requête, validée à la fin de la route ;
                          redresse les refus de valeur d'asyncpg
   security.py            get_current_user : identification par le JWT d'accès (IdentiteCourante, CurrentUser)
+  jetons.py              JWT d'accès et refresh tokens : création, signature, empreinte
+  mots_de_passe.py       empreintes Argon2 des mots de passe
+  diffusion.py           SeancesRequete, GardienRequete, et diffuser_operations (dépendance DIFFUSION des routes d'écriture)
 
   routers/               couche 1 : reçoit la requête HTTP, délègue, renvoie la réponse
     health.py            GET  /api/health
@@ -122,7 +126,8 @@ app/
     prise_de_main.py     EtatMain, PersonneMain, DemandeMain
     temps_reel.py        messages du canal temps réel
 
-  diffusion.py           SeancesRequete, GardienRequete, et diffuser_operations (dépendance DIFFUSION des routes d'écriture)
+    avertissements.py    l'objet Avertissement {code, message, id_element}
+    comptes.py           inscription, connexion, changement de mot de passe, utilisateur connecté
     regles.py            règles de nommage (RG-10), Avertissement, avertissements de nommage, de clé primaire et de relation
                          (compatibilité de types : FAMILLES_TYPES, compatibilite_types)
     mots_reserves.py     mots réservés de MySQL 8.4 et de PostgreSQL 16 (avec leur source)
@@ -166,7 +171,7 @@ parlent à la base : changer la façon de dialoguer avec elle (pilote, requêtes
 **Les dépôts et leur injection.** Une requête = une session = une transaction. `get_depots` (`app/repositories/depots.py`)
 bâtit un objet `Depots` sur la session de la requête (`get_session_async`) ; la route le reçoit par `DepotsRequete` et le passe au
 service : `depots.projets`, `depots.schema`, `depots.colonnes`, `depots.relations`, `depots.historique`,
-`depots.versions`, `depots.imports`, `depots.utilisateurs`. `Depots` expose aussi `rollback()` (un service qui refuse une
+`depots.versions`, `depots.imports`, `depots.utilisateurs`, `depots.sessions`, `depots.prises_de_main`. `Depots` expose aussi `rollback()` (un service qui refuse une
 valeur annule tout avant de répondre 422), pour que ni la route ni le service ne manipulent la session. Dans les tests,
 remplacer `get_session_async` suffit : les dépôts suivent. Les dépôts ne font jamais de `commit()`.
 
@@ -273,8 +278,6 @@ reçoivent jamais le même numéro :
 La base ajoute une garantie : `UNIQUE (id_projet, numero_sequence)` sur `operation`. Le verrou dure jusqu'à la fin de
 la transaction. Vérifié avec 40 ajouts simultanés sur le même projet : 40 numéros distincts, de 1 à 40, sans trou.
 
----
-
 ### Séances temps réel (CU 1.2)
 
 Un `GestionnaireSeances` par application (`application.state.seances`) garde en mémoire une séance par projet : le
@@ -364,8 +367,8 @@ Le responsable n'est concepteur que s'il a ce rôle : il le reçoit à la créat
 
 ### Ordre des contrôles
 
-Pour chaque route, le dossier impose un ordre : **401, puis 403, puis 404 / 422 / 409**. Une personne sans droit ne
-doit pas apprendre si sa requête était valide ou si une table existe.
+Pour chaque route du schéma, l'ordre est : **401, 404 (projet), 403 (droits), 409 `MAIN_DETENUE`, 422 (corps), puis 404 (élément), 422 (règles) et 409 (confirmation)**.
+Une personne sans droit ne doit pas apprendre si sa requête était valide ou si une table existe.
 
 FastAPI valide normalement le corps **avant** d'exécuter le code de la route, ce qui donnerait un 422 avant un 403.
 Pour respecter l'ordre, les routes `tables` et `relations` utilisent une **dépendance** (`projet_modifiable`, dans
@@ -637,14 +640,15 @@ Corps d'erreur : `{"detail": …}`.
 | Retrait d'un participant | Une requête de la personne déjà passée aux contrôles peut se terminer. La fermeture partant après la réponse, une personne réinvitée et reconnectée entre les deux pourrait recevoir un 4403 ; la reconnexion suivante est acceptée. Le dernier message est perdu si le serveur s'arrête. |
 | Nom d'un auteur retiré (RG-07) | Les contributions restent, mais aucune route ne donne le login d'une personne retirée. |
 | Prise de main | Les 30 s partent quand le serveur voit la connexion se fermer : après une coupure réseau brutale, il ne la voit qu'à l'échec du ping d'uvicorn (20 s d'intervalle, 20 s d'attente). |
-| Vérification de la cohérence (CU 2.5) | Chaque appel relit tout le schéma, sans cache. « Colonne orpheline » n'est définie nulle part : elle est repérée par son **nom** (`services/coherence.py`, `_noms_de_reference`), une colonne au nom inhabituel passe donc inaperçue. Règle, classement et droits à valider. |
-| Modification d'une relation | `PUT …/relations/{id_relation}` change le nom et les cardinalités, pas les colonnes reliées. Choix à valider, le dossier ne décrit pas ce cas. |
-| Suppression d'une relation | `DELETE …/relations/{id_relation}` retire la ligne `relation` (pas de date de suppression sur cette table) ; l'état avant reste dans l'opération. Choix à valider, le dossier ne décrit pas ce cas. |
+| Vérification de la cohérence (CU 2.5) | Chaque appel relit tout le schéma, sans cache. Écarts avec le dossier : une colonne orpheline est repérée par son **nom** (`services/coherence.py`, `_noms_de_reference`) et non parce qu'elle est isolée ; pas de `TYPE_INCONNU`, pas d'alerte sur une vue, rien au journal. |
+| Modification d'une relation | `PUT …/relations/{id_relation}` change le nom et les cardinalités, pas les colonnes reliées. Écart avec le dossier : renvoyer les mêmes valeurs enregistre quand même une opération. |
+| Suppression d'une relation | `DELETE …/relations/{id_relation}` retire la ligne `relation` (pas de date de suppression sur cette table) ; l'état avant reste dans l'opération. Choix à valider. |
 | Compatibilité de types (RG-13) | Le dossier ne la définit pas : familles de types dans `schemas/regles.py` (`FAMILLES_TYPES`), seul endroit à modifier. |
 | Cible d'une relation | Colonne `unique` ou clé primaire simple ; une clé primaire composite ou un index unique mono-colonne ne comptent pas. |
-| Relations et index à la suppression d'une table | Non traités : ils disparaissent du schéma avec leur table (à confirmer avec CU 2.4 et 2.5). |
+| Relations et index à la suppression d'une table | Non traités : ils disparaissent du schéma avec leur table, et la vérification de cohérence ne les regarde plus (RG-15). |
 | Index d'une colonne supprimée (CU 2.2) | Masqué dans la réponse et l'historique de `PATCH`, mais `GET /api/projets/{id}` et le 409 de CU 2.3 le montrent encore (leurs fonctions n'ont pas été modifiées). |
-| Versions | Création d'une version nommée (CU 3.1), liste et consultation (CU 3.2) réalisées. Comparaison, soumission, approbation, scripts de migration et export : non réalisés (CU 3.3 à 3.7). |
+| Versions | Création d'une version nommée (CU 3.1), liste et consultation (CU 3.2) réalisées. La comparaison (CU 3.3) est faite dans l'éditeur, sans route propre. Soumission, approbation, scripts de migration et export (CU 3.4 à 3.7) : prévus au sprint 4. |
+| Discussions | CU 2.8 à 2.11 : prévus au sprint 4. Les tables et les modèles existent, sans route. |
 | Modèles ORM | Tous les services utilisent les modèles (DRAFTDB-130). Aucune relation (`relationship()`) n'est encore déclarée : elles s'ajoutent quand un service en a besoin. Les tests préparent encore leurs données en SQL direct (`text()`), ce qui est voulu : ils vérifient la base indépendamment du code testé. |
 | Doublons | `importer.py` et `tables.py` traduisent chacun les lignes de `construire_lignes` (clés `id`, `projet`, `x`, `y`…) vers les attributs des modèles ; les clés ChartDB d'une relation sont écrites dans `lecture._relations` et `tables._liens_de_la_table` (d'où le `pylint: disable=duplicate-code` de `tables.py`). À factoriser dans un commit `[REFACTOR]`. |
 | Coût de l'état avant | `supprimer_table` relit tout le diagramme du projet pour en extraire une table : simple, mais à optimiser si les schémas grossissent. |
@@ -654,7 +658,7 @@ Corps d'erreur : `{"detail": …}`.
 
 ## Tests
 
-908 tests (au 30/12/2026), en deux familles :
+908 tests (au 02/01/2027), en deux familles, plus 228 tests de bout en bout (voir plus bas) :
 
 - **Sans base** : validation des objets ChartDB (`tests/test_import_diagramme.py`, `tests/test_table_ajout.py`),
   traduction en lignes de tables, route de santé avec une session factice.
@@ -722,7 +726,7 @@ Troisième niveau, au-dessus des deux familles précédentes : l'API est testée
 
 ## Conventions de code
 
-- Trois niveaux (route, service, schéma). Pas de SQL dans une route.
+- Quatre niveaux (route, service, dépôt, base). Pas de SQL dans une route ni dans un service.
 - Domaine et commentaires **en français** (`projet`, `table`, `colonne`, `participation`), avec la référence de la règle
   appliquée : `RG-10`, `P3`, `EX-05`…
 - Valeurs SQL toujours en **paramètres nommés**.

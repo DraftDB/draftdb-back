@@ -4,9 +4,8 @@ Contrat entre le **front** (éditeur ChartDB adapté) et le **back** (ce dépôt
 envoie, ce que le serveur renvoie, et dans quels cas il refuse. **Les exemples sont de vraies réponses du serveur**
 (sprint 1 au 22/11/2026 ; routes des versions au 15/12/2026 ; routes des CU 1.3 et 1.4 au 29/12/2026 ; prise de main, modification d'une relation et cohérence au 30/12/2026).
 
-Source : dossier de conception V1.2, chapitre 5.1, complété par ce qui a été réalisé ; pour le CU 1.3, les documents
-« CU 1.3 V2.1 » (§ 4.3) et « CU 1.2 à 1.4, ajouts au chapitre 05 » (§ 5.1.10 et 5.1.11) ; pour le CU 1.4, le § 4.4 et le § 5.1.12. Les écarts avec le dossier sont
-listés au [§ 5](#5-écarts-et-choix-par-rapport-au-dossier). Toute modification de ce contrat se discute avec le
+Source : dossier de conception V1.8, chapitres 4 et 5, complété par ce qui a été réalisé. Certains numéros de paragraphe cités
+plus bas sont ceux des versions V1.2 à V1.6, en vigueur quand la route a été écrite. Les écarts avec le dossier sont listés au [§ 5](#5-écarts-et-choix-par-rapport-au-dossier). Toute modification de ce contrat se discute avec le
 développeur du front **avant** d'être codée.
 
 Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITECTURE.md) (comment c'est construit).
@@ -22,7 +21,7 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | [`POST /api/projets/{id_projet}/tables`](#35-post-apiprojetsid_projettables-cu-21) | CU 2.1 | concepteur |
 | [`PATCH /api/projets/{id_projet}/tables/{id_table}`](#37-patch-apiprojetsid_projettablesid_table-cu-22) | CU 2.2 | concepteur |
 | [`DELETE /api/projets/{id_projet}/tables/{id_table}`](#36-delete-apiprojetsid_projettablesid_table-cu-23) | CU 2.3 | concepteur |
-| [`POST /api/projets/{id_projet}/relations`](#37-post-apiprojetsid_projetrelations-cu-24) | CU 2.4 | concepteur |
+| [`POST /api/projets/{id_projet}/relations`](#37-bis-post-apiprojetsid_projetrelations-cu-24) | CU 2.4 | concepteur |
 | [`DELETE /api/projets/{id_projet}/relations/{id_relation}`](#38-delete-apiprojetsid_projetrelationsid_relation-suite-du-cu-24) | suite du CU 2.4 | concepteur |
 | [`PUT /api/projets/{id_projet}/relations/{id_relation}`](#322-put-apiprojetsid_projetrelationsid_relation-suite-du-cu-24) | suite du CU 2.4 | concepteur |
 | [`GET /api/projets/{id_projet}/coherence`](#323-get-apiprojetsid_projetcoherence-cu-25) | CU 2.5 | participant |
@@ -48,7 +47,7 @@ Voir aussi : [`API.md`](API.md) (vue d'ensemble) et [`ARCHITECTURE.md`](ARCHITEC
 | Autres identifiants | UUID (projet, import, utilisateur) |
 | Dates | Dans le diagramme renvoyé, `createdAt` et `updatedAt` sont des **millisecondes depuis 1970** (comme ChartDB) |
 | Droits | Vérifiés côté serveur à chaque requête. Un utilisateur qui ne participe pas au projet reçoit **403** |
-| Ordre des contrôles | **401, puis 403, puis 404 / 422 / 409.** Une route qui écrit n'écrit **rien** en cas d'erreur |
+| Ordre des contrôles | **401, 404 (projet), 403 (droits), 409 `MAIN_DETENUE`, 422 (corps), puis 404 (élément), 422 (règles) et 409 (confirmation)** ; détail au [§ 4](#4-ordre-des-contrôles-route-par-route). Une route qui écrit n'écrit **rien** en cas d'erreur |
 | Transactions | Une requête qui écrit est « tout ou rien » |
 
 ### Format des erreurs
@@ -233,9 +232,10 @@ dialecte n'est pas demandé : il est fixé plus tard (import ou export).
 | Code | Cas |
 |---|---|
 | 401 | Utilisateur non identifié (`"Utilisateur non identifié : jeton d'accès absent, invalide ou expiré."`) |
-| 422 | `nom` absent, vide ou de plus de 100 caractères ; `description` de plus de 500 caractères ; valeur refusée par la base (caractère NUL) |
+| 422 | `nom` absent, vide ou de plus de 100 caractères ; `description` de plus de 500 caractères ; valeur refusée par la base (caractère NUL) ; **nom déjà porté par un autre projet** |
 
-Deux projets peuvent porter le même nom : aucune règle n'impose un nom unique.
+Le nom d'un projet est **unique sur tout le serveur**, même entre deux responsables différents (comparaison exacte, casse
+comprise) : un nom déjà pris donne un 422 et rien n'est créé.
 
 ---
 
@@ -653,7 +653,7 @@ Le 403 passe avant la validation du corps et avant le 404 : un non-concepteur ne
 
 ---
 
-### 3.7 `POST /api/projets/{id_projet}/relations` (CU 2.4)
+### 3.7 bis `POST /api/projets/{id_projet}/relations` (CU 2.4)
 
 Relie deux colonnes par une **clé étrangère** (une relation, au format ChartDB `DBRelationship`). Le serveur relit les
 deux tables et les deux colonnes dans la base, sous le verrou du projet (type, clé primaire, unicité : il ne se fie pas à ce
@@ -959,7 +959,7 @@ l'inscription échoue, rien ne reste).
 | 404 | Version inexistante **ou d'un autre projet** : `{"detail": "Version introuvable."}` (son existence n'est pas révélée) |
 | 422 | `id_projet` ou `id_version` n'est pas un UUID (`detail` en liste) |
 
-Les discussions de l'époque (EX-13) ne sont pas encore jointes : elles viendront avec les CU 2.8 à 2.11.
+Les discussions de l'époque (EX-13) ne sont pas encore jointes : elles viendront avec les CU 2.8 à 2.11 (sprint 4).
 
 ---
 
@@ -1504,7 +1504,7 @@ ci-dessous sont **à valider** (voir le [§ 5](#5-écarts-et-choix-par-rapport-a
 **Droits** : **concepteur** du projet.
 
 **Entrée** : `id_projet` et `id_relation` (chemin), `Authorization` (en-tête), et le corps : la relation **entière** après le
-changement, au même format que l'ajout ([§ 3.7](#37-post-apiprojetsid_projetrelations-cu-24)), tous les champs obligatoires.
+changement, au même format que l'ajout ([§ 3.7 bis](#37-bis-post-apiprojetsid_projetrelations-cu-24)), tous les champs obligatoires.
 
 ```json
 {
@@ -1554,8 +1554,7 @@ changement, au même format que l'ajout ([§ 3.7](#37-post-apiprojetsid_projetre
 Parcourt **tout** le schéma actuel et liste ses problèmes. **Lecture seule** : rien n'est écrit, aucune opération n'est
 numérotée, rien n'est diffusé. Une prise de main n'empêche pas de vérifier.
 
-**Droits** : tout **participant** du projet, relecteur compris (**à valider**, voir le
-[§ 5](#5-écarts-et-choix-par-rapport-au-dossier)).
+**Droits** : tout **participant** du projet, relecteur compris.
 
 **Entrée** : `id_projet` (chemin), `Authorization` (en-tête). Ni corps ni paramètre.
 
@@ -1640,7 +1639,7 @@ numérotée, rien n'est diffusé. Une prise de main n'empêche pas de vérifier.
 
 ## 5. Écarts et choix par rapport au dossier
 
-Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
+Le dossier (V1.8) fait foi. Ces points précisent ou complètent ce qu'il dit.
 
 | Sujet | Choix réalisé |
 |---|---|
@@ -1670,10 +1669,12 @@ Le dossier V1.2 fait foi. Ces points précisent ou complètent ce qu'il dit.
 | Identifiant de relation (P3) | La fiche dit « déjà utilisé dans le projet » ; la clé primaire de `relation` est globale, le refus l'est donc aussi. Pas de restauration |
 | Nom d'une relation (RG-10) | Unique par projet sans tenir compte de la casse ; une relation masquée par la suppression de sa table réserve son nom |
 | Cible d'une relation | `unique` de la colonne ou clé primaire simple ; une clé primaire composite et un index unique mono-colonne ne comptent pas |
-| Modification d'une relation | Le dossier ne la décrit pas. Choix à valider (§ 3.22) : `PUT` de la relation entière ; seuls le nom et les cardinalités changent ; RG-13 n'est contrôlée que si les cardinalités changent et donnent une clé étrangère ; une relation importée en `one → many` est remise dans le sens du serveur (la règle « le serveur n'inverse rien » du § 4.7.4 reste entière à la création) |
-| Suppression d'une relation | Le dossier ne la décrit pas (seul le § 3 cite l'action `suppression` d'une opération et l'appel `deleteRelationship` de ChartDB). Choix à valider : un seul appel sans confirmation ; la ligne `relation` est **retirée** (la table `relation` n'a pas de date de suppression et P4 ne vise que les tables et les colonnes), l'état avant reste dans l'opération ; nom et identifiant redeviennent libres (annuler = renvoyer la relation par `POST`) ; 404 pour une relation masquée par la suppression de sa table |
-| Colonnes orphelines (CU 2.5) | Citées par le cahier des charges (§ 3.3.5) sans être définies. Choix à valider : colonne nommée comme la clé d'une autre table, sans relation qui la relie ; c'est donc un **avertissement**, car le nom seul ne prouve rien |
-| Droit de vérifier (CU 2.5) | Tout participant, comme le front l'a prévu (DRAFTDB-18). La matrice des droits du dossier V1.3 le réserve au concepteur : à trancher |
+| Modification d'une relation | Choix à valider (§ 3.22) : `PUT` de la relation entière ; seuls le nom et les cardinalités changent ; RG-13 n'est contrôlée que si les cardinalités changent et donnent une clé étrangère ; une relation importée en `one → many` est remise dans le sens du serveur (la règle « le serveur n'inverse rien » du § 4.7.4 reste entière à la création) |
+| Suppression d'une relation | Choix à valider : un seul appel sans confirmation ; la ligne `relation` est **retirée** (la table `relation` n'a pas de date de suppression et P4 ne vise que les tables et les colonnes), l'état avant reste dans l'opération ; nom et identifiant redeviennent libres (annuler = renvoyer la relation par `POST`) ; 404 pour une relation masquée par la suppression de sa table |
+| Colonnes orphelines (CU 2.5) | **Écart.** Le dossier (CU 2.5) retient toute colonne sans clé, relation ni index. Le serveur ne signale qu'une colonne nommée comme la clé d'une autre table, sans relation qui la relie ; c'est donc un **avertissement**, car le nom seul ne prouve rien |
+| Droit de vérifier (CU 2.5) | Tout participant, relecteur compris, comme le dossier (CU 2.5) |
+| Journal, vues et types (CU 2.5) | **Écart.** Le dossier demande d'inscrire la vérification au journal, de signaler une vue sans clé primaire et de donner `TYPE_INCONNU` : le serveur ne le fait pas |
+| Modification sans changement (CU 2.4) | **Écart.** Le dossier demande 200 sans écriture : le serveur enregistre quand même une opération |
 | Classement des alertes (CU 2.5) | Erreur si le script SQL échouerait, avertissement sinon ; `CIBLE_NON_UNIQUE` est ajouté, l'import ne contrôlant pas la cible. Choix à valider |
 | Relations et index à la suppression d'une table | Non traités, ils disparaissent du schéma avec leur table (dossier, § 4.5.11) |
 | Forme du PATCH (CU 2.2) | Un changement par requête, nature dans `nature`, propriétés d'une colonne dans `champs`, clé primaire dans `ids_colonnes` : **format du front** (`table-changes.ts`), aligné sur lui ; l'alternative (envoyer la table entière et calculer la différence) n'est pas retenue |
