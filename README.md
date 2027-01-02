@@ -260,6 +260,19 @@ docker compose -f docker-compose.demo.yml up -d --build --wait
 Puis http://localhost:8080. Les comptes de test y sont chargés : ne pas l'exposer sur Internet. Swagger ne s'affiche pas à
 travers nginx (sa politique de sécurité bloque les scripts externes) : l'ouvrir sur le serveur de développement, port 8000.
 
+### Image publiée
+
+Quand tous les tests passent, la CI publie l'image de l'API sur `ghcr.io/draftdb/draftdb-back`. Une PR ne publie rien.
+
+| Événement | Tags de l'image |
+|---|---|
+| Push ou merge sur `develop` (préproduction) | `develop`, `sha-<commit>` |
+| Push ou merge sur `main` | `main`, `latest`, `sha-<commit>` |
+| Tag `v1.2.3` (production : viser `1.2.3`, qui ne change pas) | `1.2.3`, `1.2`, `latest`, `sha-<commit>` |
+
+L'image ne contient ni secret ni base : les variables de la section [Configuration](#configuration) se donnent au démarrage, et
+le schéma vient de `db/01_schema.sql`. Aucun déploiement n'est encore automatique.
+
 ---
 
 ## Configuration
